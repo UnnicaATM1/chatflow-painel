@@ -4,6 +4,17 @@
   "main": "dist/server/index.js",
   "compatibility_date": "2026-11-01",
   "keep_vars": true,
+  // Produção (nível raiz).
+  "workers_dev": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "chatflow-prod",
+      "database_id": "eb6327a1-6512-402d-b809-444c01b0d2a0",
+      "migrations_dir": "src/d1/migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "chatflow-prod" }],
   "env": {
     "staging": {
       "name": "chatflow-painel-staging",
