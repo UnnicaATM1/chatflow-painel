@@ -1,0 +1,22 @@
+{
+  // Cloudflare Workers. Segredos ficam no painel da Cloudflare, nunca neste arquivo.
+  "name": "chatflow-painel",
+  "main": "dist/server/index.js",
+  "compatibility_date": "2026-11-01",
+  "keep_vars": true,
+  "env": {
+    "staging": {
+      "name": "chatflow-painel-staging",
+      "workers_dev": true,
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "chatflow-staging",
+          "database_id": "94efea37-64dd-4022-b18f-115696d86e89",
+          "migrations_dir": "src/d1/migrations"
+        }
+      ],
+      "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "chatflow-staging" }]
+    }
+  }
+}
