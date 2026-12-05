@@ -27,6 +27,8 @@ Regras deste bloco, sempre seguir:
 
 ## 📍 Onde paramos
 
+Cloudflare (2026-12-05, branch `staging`): `wrangler.jsonc` criado; app `chatflow-painel-staging` ligado à branch `staging`, com D1 e R2 `chatflow-staging`. O comando de implantação aplica as migrações e publica. Pendente: conferir o build e o acesso, cadastrar segredos no painel, testar; só depois configurar produção e domínio.
+
 Último trabalho (2026-11-27): **reserva pela conversa do NicoChat com nome, telefone e observação**. Site (commitado e enviado para `main`, **ainda sem publicar**): campo `observacao` na reserva (uma linha, até 300), em nova reserva, edição, lista, mapa, API, histórico e desfazer; migração `0005_reserva_observacao` (SQLite e D1); `/contexto` troca `{{data_hora_atual}}`; Rust paritário (corrigido: o Rust não registrava no histórico a mudança que só apagava um campo). Verificação: `npm test` (202), `api.test.js` em SQLite (65), contra o binário Rust (43, 22 internos pulados), worker (44), worker D1 (45), cargo test/clippy/fmt, diferenciais 132 e 65 sem diferença; tela local conferida pelo conteúdo da página. NicoChat **já publicado**: ver "Reserva pela conversa" em `nicochat/fluxos/ONE/README.md`. Antes, no mesmo dia: a descrição das mesas passou a valer no NicoChat (testada em sandbox; `one_reservas` chega como `1`; `idle_minutes` do bloco do `#one` em 1440); o site publicado estava na `main` 7dbbc41.
 
 Estado que continua valendo: feature 002 (usuários por camada), o menu "Estrutura de Negócio" e a camada de permissões (`src/permissoes.js` e `permissoes.rs`, matriz em `tests/permissoes.test.js`) estão em `main`. `git push` NÃO publica o site `https://chatflow-painel.joaolopes.chatgpt.site` (publicação pelo plugin Sites/Codex).
