@@ -5,7 +5,8 @@ import { writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-const base = (process.env.CHATFLOW_URL || 'https://chatflow-painel.joaolopes.chatgpt.site').replace(/\/$/, '');
+if (!process.env.CHATFLOW_URL) throw new Error('Defina CHATFLOW_URL com o endereço do painel');
+const base = process.env.CHATFLOW_URL.replace(/\/$/, '');
 const token = process.env.CHATFLOW_CHAVE_INTEGRACAO;
 if (!token) { console.error('Defina CHATFLOW_CHAVE_INTEGRACAO (chave com nível de integração).'); process.exit(1); }
 const EMPRESAS = ['PARK FOZ', 'BOUTIQUE DE CARNES BETO CUNHA', 'BLACK BILL SMOKERHOUSE'];
