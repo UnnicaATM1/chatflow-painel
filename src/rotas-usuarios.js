@@ -1,7 +1,7 @@
-// Gestão de usuários (só superadmin): GET/POST /usuarios, PATCH /usuarios/:id e POST /usuarios/:id/senha.
+// Gestão de usuários (só adm): GET/POST /usuarios, PATCH /usuarios/:id e POST /usuarios/:id/senha.
 // Devolve a resposta do núcleo ou null quando a rota não é daqui (o despachante em nucleo.js segue adiante).
 // Sem Node aqui. c = mesmo contexto de rotas-sessao.js.
-import { criarCredencial, validarNovoUsuario, validarSenhaNova, PAPEIS_USUARIO } from './usuarios.js';
+import { criarCredencial, validarNovoUsuario, validarSenhaNova, PAPEIS_USUARIO, normalizarPapel } from './usuarios.js';
 
 export async function rotasUsuarios(c) {
   const { req, ctx, store, resp, partes } = c;
@@ -29,7 +29,7 @@ export async function rotasUsuarios(c) {
       const b = await c.lerCorpo(req);
       const m = {};
       if (b.nome !== undefined) { if (typeof b.nome !== 'string' || !b.nome.trim() || b.nome.trim().length > 80) return resp(400, { erro: 'nome de 1 a 80 caracteres' }); m.nome = b.nome.trim(); }
-      if (b.papel !== undefined) { if (!PAPEIS_USUARIO.includes(b.papel)) return resp(400, { erro: 'papel deve ser equipe, admin ou superadmin' }); m.papel = b.papel; }
+      if (b.papel !== undefined) { const novoPapel = normalizarPapel(b.papel); if (!PAPEIS_USUARIO.includes(novoPapel)) return resp(400, { erro: 'papel deve ser equipe, gestor ou adm' }); m.papel = novoPapel; }
       if (b.ativo !== undefined) { if (typeof b.ativo !== 'boolean') return resp(400, { erro: 'ativo deve ser verdadeiro ou falso' }); m.ativo = b.ativo; }
       if (b.empresas !== undefined) {
         if (!Array.isArray(b.empresas) || b.empresas.some((x) => typeof x !== 'string')) return resp(400, { erro: 'empresas deve ser uma lista de ids' });
@@ -38,10 +38,10 @@ export async function rotasUsuarios(c) {
         if (desconhecida) return resp(400, { erro: `empresa inexistente: ${desconhecida}` });
         m.empresas = [...new Set(b.empresas)];
       }
-      // Nunca ficar sem superadmin ativo.
-      const deixaDeSer = alvo.papel === 'superadmin' && alvo.ativo && ((m.papel && m.papel !== 'superadmin') || m.ativo === false);
+      // Nunca ficar sem adm ativo.
+      const deixaDeSer = alvo.papel === 'adm' && alvo.ativo && ((m.papel && m.papel !== 'adm') || m.ativo === false);
       if (deixaDeSer && (await store.usuarioSuperadminsAtivos()).filter((i) => i !== alvo.id).length === 0) {
-        return resp(409, { erro: 'precisa existir pelo menos um superadmin ativo' });
+        return resp(409, { erro: 'precisa existir pelo menos um adm ativo' });
       }
       const r = await store.usuarioAtualizar(uid, m);
       if (m.ativo === false || (m.papel && m.papel !== alvo.papel)) await store.sessoesRemoverDoUsuario(uid);

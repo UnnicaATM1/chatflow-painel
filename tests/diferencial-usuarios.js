@@ -38,8 +38,8 @@ async function roteiro(base) {
   const e2 = (await chamar('empresa 2', 'POST', '/empresas', { ...su, corpo: { nome: 'Beta' } })).corpo.id;
   const novo = (n, papel, empresas) => chamar('criar ' + n, 'POST', '/usuarios', { ...su, corpo: { nome: n, email: `${n.toLowerCase()}@x.com`, papel, senha: SENHA, empresas } });
   const ana = (await novo('Ana', 'equipe', [e1])).corpo;
-  await novo('Bia', 'admin', [e1]);
-  const cris = (await novo('Cris', 'superadmin', [])).corpo;
+  await novo('Bia', 'gestor', [e1]);
+  const cris = (await novo('Cris', 'adm', [])).corpo;
   await chamar('email repetido', 'POST', '/usuarios', { ...su, corpo: { nome: 'X', email: 'ana@x.com', papel: 'equipe', senha: SENHA } });
   await chamar('senha curta', 'POST', '/usuarios', { ...su, corpo: { nome: 'X', email: 'x@x.com', papel: 'equipe', senha: 'curta' } });
   await chamar('papel inválido', 'POST', '/usuarios', { ...su, corpo: { nome: 'X', email: 'x@x.com', papel: 'dono', senha: SENHA } });
@@ -79,8 +79,8 @@ async function roteiro(base) {
   await chamar('desativar ana', 'PATCH', `/usuarios/${ana.id}`, { ...su, corpo: { ativo: false } });
   await chamar('ana derrubada', 'GET', '/eu', { token: ta });
   await chamar('ana inativa não entra', 'POST', '/login', { corpo: { email: 'ana@x.com', senha: SENHA } });
-  await chamar('último superadmin ativo', 'PATCH', `/usuarios/${cris.id}`, { ...su, corpo: { ativo: false } });
-  await chamar('último superadmin papel', 'PATCH', `/usuarios/${cris.id}`, { ...su, corpo: { papel: 'admin' } });
+  await chamar('último adm ativo', 'PATCH', `/usuarios/${cris.id}`, { ...su, corpo: { ativo: false } });
+  await chamar('último adm papel', 'PATCH', `/usuarios/${cris.id}`, { ...su, corpo: { papel: 'gestor' } });
   await chamar('patch inválido', 'PATCH', `/usuarios/${cris.id}`, { ...su, corpo: { papel: 'dono' } });
   await chamar('patch empresas', 'PATCH', `/usuarios/${cris.id}`, { ...su, corpo: { nome: 'Cris B', empresas: [e1, e2] } });
   await chamar('usuário inexistente', 'PATCH', '/usuarios/nao-existe', { ...su, corpo: { nome: 'x' } });

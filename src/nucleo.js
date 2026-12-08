@@ -15,10 +15,12 @@ import * as conhecimento from './conhecimento.js';
 import { contexto, recursosDe } from './contexto.js';
 import { fusoDe } from './tempo.js';
 import { codigoReservaValido } from './plataforma.js';
-import { conferirSenha, ehSuperadmin } from './usuarios.js';
+import { conferirSenha, ehAdm } from './usuarios.js';
 import { podeFazer } from './permissoes.js';
 import { rotaLogin, rotasSessao } from './rotas-sessao.js';
 import { rotasUsuarios } from './rotas-usuarios.js';
+import { rotasAcessoPublicas, rotasAcessoAutenticadas, PREFIXO_SESSAO_ACESSO, COOKIE_ACESSO } from './rotas-acesso.js';
+import { mailerNulo } from './mailer.js';
 
 export const LIMITE_CORPO = 512 * 1024; // 5 campos de texto somam até ~49 mil caracteres
 export const LIMITE_CORPO_ARQUIVO = 6 * 1024 * 1024; // documento de até 4 MB em base64
@@ -37,8 +39,35 @@ async function lerCorpo(req, limite = LIMITE_CORPO) {
 // tokens: { chat, cliente, integracao } (strings). Papéis:
 //  chat: lê config e reserva | cliente/integracao: lê, vê mapa, edita (conforme permissão do campo)
 // Devolve { papel, empresaEscopo? } ou null. Chave de API de empresa vale só para aquela empresa e só com poderes do chat.
+// Cookie de sessão do iFrame (HttpOnly, SameSite=None): só vale com o cabeçalho X-ChatFlow-Acesso: 1, que um site de fora não
+// consegue enviar sem passar pelo CORS (defesa contra CSRF). O mesmo token também vale em Authorization (plano B para iFrame).
+function tokenDeAcesso(req, m) {
+  if (m) return m[1].startsWith(PREFIXO_SESSAO_ACESSO) ? m[1] : null;
+  if (req.headers['x-chatflow-acesso'] !== '1') return null;
+  for (const parte of String(req.headers.cookie || '').split(';')) {
+    const i = parte.indexOf('=');
+    if (i > 0 && parte.slice(0, i).trim() === COOKIE_ACESSO) return parte.slice(i + 1).trim();
+  }
+  return null;
+}
+
+async function autenticarAcesso(token, ctx) {
+  const { plat, store } = ctx;
+  if (!store.acessoSessaoPorHash || !token.startsWith(PREFIXO_SESSAO_ACESSO)) return null;
+  const hash = await plat.sha256Hex(token);
+  const s = await store.acessoSessaoPorHash(hash);
+  if (!s || !(Date.parse(s.expiraEm) > ctx.agora())) return null;
+  const m = s.membroId ? await store.membroObter(s.workspaceId, s.membroId) : null;
+  if (!m || !m.ativo) return null;
+  return { papel: s.papel, sessaoHash: hash, reautenticadoEm: s.reautenticadoEm,
+    acesso: { workspaceId: s.workspaceId, membroId: s.membroId, email: s.email },
+    usuario: { id: s.membroId, nome: m.nome, email: s.email, empresas: s.empresas || [] } };
+}
+
 async function autenticar(req, ctx) {
   const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
+  const tokenAcesso = tokenDeAcesso(req, m);
+  if (tokenAcesso) return autenticarAcesso(tokenAcesso, ctx);
   if (!m) return null;
   const { plat, tokens, store } = ctx;
   for (const papel of Object.keys(tokens)) {
@@ -64,7 +93,7 @@ async function autenticar(req, ctx) {
 // Quem fez: papel do token (confiável) + operador informado no cabeçalho X-Operador (rótulo, não prova de identidade).
 function quem(req, papel, auth) {
   // Usuário logado: nome e id vêm da sessão; o cabeçalho X-Operador é ignorado (ninguém se passa por outro).
-  if (auth && auth.usuario) return { papel, operador: auth.usuario.nome, usuarioId: auth.usuario.id, usuarioNome: auth.usuario.nome };
+  if (auth && auth.usuario) return { papel, operador: auth.usuario.nome, usuarioId: auth.usuario.id, usuarioNome: auth.usuario.nome, usuarioEmail: auth.usuario.email };
   let operador = '';
   try { operador = decodeURIComponent(req.headers['x-operador'] || ''); } catch { operador = ''; }
   return { papel, operador: operador.trim().slice(0, 60) || null };
@@ -189,20 +218,20 @@ async function criarReservaComHistorico(store, dados, ator) {
 
 const PERMISSAO_PADRAO = ['nome', 'descricao', 'personalidade', 'habilidades', 'produtos', 'restricoes'];
 
-async function criarEmpresaComHistorico(store, b, ator) {
-  if (store.transacao) return store.transacao((tx) => criarEmpresaComHistorico(tx, b, ator));
+async function criarEmpresaComHistorico(store, b, ator, workspaceId) {
+  if (store.transacao) return store.transacao((tx) => criarEmpresaComHistorico(tx, b, ator, workspaceId));
   const v = await validarNome(store, b.nome);
   if (v.erro) return [v.codigo, { erro: v.erro }];
   const vm = validarModulos(b.modulos);
   if (vm.erro) return [400, { erro: vm.erro }];
   const id = await store.empresaProximoId();
   const criada = await addEmpresa(store, {
-    id, nome: v.nome, ambientes: [], modulos: vm.modulos,
+    id, nome: v.nome, ambientes: [], modulos: vm.modulos, ...(workspaceId ? { workspaceId } : {}),
     agente: { nome: '', descricao: '', personalidade: '', habilidades: '', produtos: '', restricoes: '',
       editavelPor: Object.fromEntries(PERMISSAO_PADRAO.map((c) => [c, ['cliente', 'integracao']])) },
   });
-  await registrar(store, { empresaId: id, entidade: 'empresa', entidadeId: id, acao: 'criada', ...ator, depois: { nome: v.nome } });
-  return [201, { id, nome: v.nome, modulos: criada.modulos }];
+  await registrar(store, { empresaId: id, entidade: 'empresa', entidadeId: id, acao: 'criada', ...ator, depois: { nome: v.nome, ...(workspaceId ? { workspaceId } : {}) } });
+  return [201, { id, nome: v.nome, workspaceId: workspaceId || null, modulos: criada.modulos }];
 }
 
 // Valida o nome de uma empresa: 1 a 60 caracteres e único entre as empresas.
@@ -263,7 +292,7 @@ function ipDe(req, confiarProxy) {
   return req.ip || 'desconhecido';
 }
 
-const CORS_METODOS = 'GET, POST, PATCH, DELETE, OPTIONS';
+const CORS_METODOS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const CORS_CABECALHOS = 'Authorization, Content-Type, Idempotency-Key, X-Operador';
 
 
@@ -277,6 +306,8 @@ export function criarContexto(opcoes = {}) {
   const plat = opcoes.plat || store.plat;
   return {
     store, plat, tokens,
+    mailer: opcoes.mailer || mailerNulo(), // entrega de convite e redefinição (src/mailer.js); o padrão não envia nada
+    frameAncestors: fontesDeFrame(opcoes.frameAncestors), // CHATFLOW_FRAME_ANCESTORS: quem pode embutir o painel em iFrame
     adminSenha: opcoes.adminSenha || null, // CHATFLOW_ADMIN_SENHA: sem ela, excluir empresa fica desativado
     corsOrigens: new Set((opcoes.corsOrigens || []).map((o) => String(o).trim()).filter(Boolean)), // lista exata (CHATFLOW_CORS_ORIGENS)
     confiarProxy: opcoes.confiarProxy === true, // CHATFLOW_CONFIAR_PROXY=1: usar X-Forwarded-For
@@ -290,6 +321,18 @@ export function criarContexto(opcoes = {}) {
 
 // CORS: só com a origem na lista exata; nunca "*" nem credenciais. Sem lista, nenhum cabeçalho.
 // O adaptador reaproveita isto nas respostas estáticas.
+// Quem pode embutir o painel em iFrame. Só fontes bem formadas (https://host, 'self'); o domínio do NicoChat quem informa é o João.
+export function fontesDeFrame(valor) {
+  const lista = (Array.isArray(valor) ? valor : String(valor || '').split(/[\s,]+/)).map((x) => String(x).trim()).filter(Boolean);
+  return lista.filter((f) => f === "'self'" || /^https:\/\/(\*\.)?[a-z0-9.-]+(:\d+)?$/i.test(f));
+}
+
+// Cabeçalhos de segurança do HTML do painel. Sem X-Frame-Options (ele não aceita lista); frame-ancestors faz o papel.
+export function cabecalhosPagina(ctx) {
+  const fontes = ctx.frameAncestors && ctx.frameAncestors.length ? ctx.frameAncestors.join(' ') : "'self'";
+  return { 'Content-Security-Policy': `frame-ancestors ${fontes}` };
+}
+
 export function cabecalhosCors(ctx, req) {
   const h = {};
   if (!ctx.corsOrigens.size) return h;
@@ -318,7 +361,7 @@ export async function tratar(req, ctx) {
   };
   const semPermissao = () => resp(403, { erro: 'sem permissão' });
   // Contexto entregue aos módulos de rotas (src/rotas-*.js); o que depende da autenticação é completado depois dela.
-  const rota = { req, ctx, store, plat, resp, semPermissao, limitarLogin, hashChave, lerCorpo, ip: ipDe(req, ctx.confiarProxy) };
+  const rota = { req, ctx, store, plat, resp, semPermissao, limitarLogin, hashChave, lerCorpo, criarEmpresa: (b, ator, workspaceId) => criarEmpresaComHistorico(store, b, ator, workspaceId), ip: ipDe(req, ctx.confiarProxy) };
   try {
     // Preflight: sempre 204 (sem cabeçalhos CORS quando a origem não é permitida ou a variável não existe)
     if (req.metodo === 'OPTIONS') return resp(204, null);
@@ -327,9 +370,12 @@ export async function tratar(req, ctx) {
     // POST /login (src/rotas-sessao.js): sem autenticação prévia
     const respLogin = await rotaLogin(rota);
     if (respLogin) return respLogin;
+    // rotas /api/acesso: login por workspace e e-mail (iFrame do NicoChat), também sem autenticação prévia
+    const respAcesso = await rotasAcessoPublicas(rota);
+    if (respAcesso) return respAcesso;
     const auth = await autenticar(req, ctx);
     const limite = auth
-      ? ctx.limiteValidas.contar(await hashChave(req.headers.authorization), ctx.agora())
+      ? ctx.limiteValidas.contar(await hashChave(req.headers.authorization || auth.sessaoHash || ''), ctx.agora())
       : ctx.limiteInvalidas.contar(ipDe(req, ctx.confiarProxy), ctx.agora());
     if (!limite.ok) return resp(429, { erro: 'muitas requisições; tente novamente em instantes' }, { 'Retry-After': String(limite.retryAfter) });
     if (!auth) return resp(401, { erro: 'não autenticado' });
@@ -338,27 +384,29 @@ export async function tratar(req, ctx) {
     const url = new URL(req.url, 'http://x');
     const partes = url.pathname.split('/').filter(Boolean); // empresas/:id/<recurso>
     const idDe = (i) => decodeURIComponent(partes[i]); // segmento do caminho já decodificado
-    const pode = (acao) => podeFazer(papel, acao); // quem pode o quê: src/permissoes.js
+    // Sessão de acesso (iFrame) vale para UM workspace e só para as empresas permitidas: nunca gere usuários globais nem veja as excluídas.
+    const SO_GLOBAL = ['usuarios.gerir', 'historico.excluidas', 'empresas.todas'];
+    const pode = (acao) => !(auth.acesso && SO_GLOBAL.includes(acao)) && podeFazer(papel, acao); // quem pode o quê: src/permissoes.js
     const staff = pode('painel.usar');
-    const base = ehSuperadmin(papel) ? 'integracao' : 'cliente'; // papel legado das regras de edição do agente
+    const base = ehAdm(papel) ? 'integracao' : 'cliente'; // papel legado das regras de edição do agente
     const doUsuario = Boolean(auth.usuario);
-    // Usuário que não é superadmin só enxerga as empresas liberadas para ele.
+    // Usuário que não é adm só enxerga as empresas liberadas para ele.
     if (doUsuario && !pode('empresas.todas') && partes[0] === 'empresas' && partes[1] && !auth.usuario.empresas.includes(idDe(1))) {
       return resp(403, { erro: 'empresa não liberada' });
     }
-    // Configuração sensível: equipe e admin reautenticam com a própria senha (vale 5 min); superadmin e tokens do env dispensam.
+    // Configuração sensível: equipe e gestor reautenticam com a própria senha (vale 5 min); adm e tokens do env dispensam.
     const reautenticado = !doUsuario || pode('configuracao.sem-senha') || (auth.reautenticadoEm && ctx.agora() - Date.parse(auth.reautenticadoEm) <= REAUTENTICACAO_MS);
     const exigirReautenticacao = () => resp(403, { erro: 'digite novamente a sua senha para continuar', reautenticar: true });
     // A senha informada é a do usuário logado? (só faz sentido para sessões de usuário)
-    const senhaDoUsuarioConfere = async (senha) => typeof senha === 'string' && conferirSenha(senha, await store.usuarioObter(auth.usuario.id), plat.iguaisTempoConstante);
+    const senhaDoUsuarioConfere = async (senha) => typeof senha === 'string' && conferirSenha(senha, auth.acesso ? await store.membroObter(auth.acesso.workspaceId, auth.acesso.membroId) : await store.usuarioObter(auth.usuario.id), plat.iguaisTempoConstante);
     // chave de API de uma empresa só alcança as rotas dessa empresa
     if (auth.empresaEscopo && !(partes[0] === 'empresas' && partes[1] && idDe(1) === auth.empresaEscopo)) {
       return resp(403, { erro: 'esta chave só acessa a própria empresa' });
     }
 
-    Object.assign(rota, { auth, papel, partes, idDe, doUsuario, pode, senhaDoUsuarioConfere });
+    Object.assign(rota, { auth, papel, partes, idDe, doUsuario, pode, senhaDoUsuarioConfere, ator: quem(req, papel, auth) });
     // Sessão do usuário e gestão de usuários (src/rotas-sessao.js e src/rotas-usuarios.js)
-    const respSessao = (await rotasSessao(rota)) || (await rotasUsuarios(rota));
+    const respSessao = (await rotasSessao(rota)) || (await rotasUsuarios(rota)) || (await rotasAcessoAutenticadas(rota));
     if (respSessao) return respSessao;
     // GET /historico/excluidas: resumo das empresas excluídas (o instantâneo completo fica gravado no histórico)
     if (partes[0] === 'historico' && partes[1] === 'excluidas' && partes.length === 2 && req.metodo === 'GET') {
@@ -372,7 +420,14 @@ export async function tratar(req, ctx) {
     if (partes[0] === 'empresas' && partes.length === 1 && req.metodo === 'POST') {
       if (!pode('empresa.criar')) return semPermissao();
       const b = await lerCorpo(req);
-      return resp(...await criarEmpresaComHistorico(store, b, quem(req, papel, auth)));
+      // Sessão do iFrame: só o ADM, e a empresa nasce no próprio workspace. Painel/ambiente: workspace_id opcional.
+      let workspaceId = null;
+      if (auth.acesso) { if (papel !== 'adm') return semPermissao(); workspaceId = auth.acesso.workspaceId; }
+      else if (b.workspace_id !== undefined && b.workspace_id !== null && b.workspace_id !== '') {
+        workspaceId = String(b.workspace_id);
+        if (!(await store.workspaceObter(workspaceId))) return resp(404, { erro: 'workspace inexistente' });
+      }
+      return resp(...await criarEmpresaComHistorico(store, b, quem(req, papel, auth), workspaceId));
     }
     // Chave de API da empresa (só equipe de integração). A chave aparece uma única vez, ao gerar; só o hash fica guardado.
     if (partes[0] === 'empresas' && partes[2] === 'api' && (partes.length === 3 || (partes.length === 4 && partes[3] === 'chave'))) {
@@ -400,7 +455,7 @@ export async function tratar(req, ctx) {
       if (!staff) return semPermissao();
       return resp(200, (await store.empresaListar({ incluirConhecimento: false }))
         .filter((l) => !doUsuario || pode('empresas.todas') || auth.usuario.empresas.includes(l.id))
-        .map((l) => ({ id: l.id, nome: l.nome, modulos: { ...l.modulos } })));
+        .map((l) => ({ id: l.id, nome: l.nome, workspaceId: l.workspaceId ?? null, modulos: { ...l.modulos } })));
     }
     // PATCH /empresas/:id  { nome }  (renomear a empresa)
     if (partes[0] === 'empresas' && partes.length === 2 && req.metodo === 'PATCH') {
@@ -616,7 +671,7 @@ export async function tratar(req, ctx) {
     // POST /empresas/:id/excluir { senha, confirmarNome }: exige a senha do administrador. Irreversível; grava instantâneo no histórico.
     if (recurso === 'excluir' && req.metodo === 'POST') {
       if (!staff) return semPermissao();
-      if (!pode('empresa.excluir')) return resp(403, { erro: 'somente admin ou superadmin exclui empresa' });
+      if (!pode('empresa.excluir')) return resp(403, { erro: 'somente gestor ou adm exclui empresa' });
       const l = await empresa(store, empresaId);
       // Usuário logado confirma com a PRÓPRIA senha; o token do env usa CHATFLOW_ADMIN_SENHA.
       if (!doUsuario && !adminSenha) return resp(503, { erro: 'exclusão de empresa desativada: a senha do administrador não está configurada no servidor' });

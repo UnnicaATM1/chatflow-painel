@@ -9,7 +9,7 @@ use axum::response::Response;
 use http_body_util::BodyExt;
 use one_core::{
     Config, Contexto, CorpoResp, FonteCorpo, LIMITE_CORPO_ARQUIVO, Req, Tokens, cabecalhos_cors,
-    tratar,
+    cabecalhos_pagina, fontes_de_frame, tratar,
 };
 use one_store::{Empresa, Json, Memoria, Plataforma};
 use serde_json::json;
@@ -158,6 +158,7 @@ async fn estatico(
     caminho: &str,
     query: Option<&str>,
     cors: &[(String, String)],
+    cfg: &Config,
 ) -> Response {
     if caminho == "/app" {
         let mut h = cors.to_vec();
@@ -186,6 +187,7 @@ async fn estatico(
     match lido {
         Some(bytes) => {
             let mut h = cors.to_vec();
+            h.extend(cabecalhos_pagina(cfg));
             h.push(("Content-Type".into(), (*tipo).to_string()));
             montar(200, &h, CorpoResp::Bytes(bytes))
         }
@@ -215,7 +217,7 @@ async fn atender(
     };
     if metodo == "GET" && (caminho == "/app" || caminho.starts_with("/app/")) {
         let cors = cabecalhos_cors(&ctx.cfg, &metodo, headers.get("origin").map(String::as_str));
-        return estatico(web, &caminho, query.as_deref(), &cors).await;
+        return estatico(web, &caminho, query.as_deref(), &cors, &ctx.cfg).await;
     }
     let compartilhado = Arc::new(Mutex::new(Some(req.into_body())));
     let mut r = Req {
@@ -337,7 +339,11 @@ async fn main() {
         match Empresa::de_json(e) {
             Ok(emp) => {
                 use one_store::Repositorio;
+                let emp_id = emp.id.clone();
                 repo.empresa_criar(emp).await;
+                if let Some(ws) = e.get("nicochatWorkspaceId").and_then(Json::as_str) {
+                    let _ = repo.empresa_nicochat_definir(&emp_id, Some(ws)).await;
+                }
             }
             Err(msg) => {
                 eprintln!("empresa inicial inválida: {msg}");
@@ -367,6 +373,8 @@ async fn main() {
         .and_then(|v| v.parse().ok())
         .filter(|n| *n > 0)
         .unwrap_or(cfg.limite_invalidas);
+    cfg.frame_ancestors =
+        fontes_de_frame(&std::env::var("CHATFLOW_FRAME_ANCESTORS").unwrap_or_default());
     cfg.fuso = one_core::tempo::fuso_de(std::env::var("CHATFLOW_FUSO").ok().as_deref());
     let ctx = match Contexto::novo(repo, plat, cfg) {
         Ok(c) => c,

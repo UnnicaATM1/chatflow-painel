@@ -1,4 +1,4 @@
-import { cabecalhosCors, criarContexto, tratar } from '../src/nucleo.js';
+import { cabecalhosCors, cabecalhosPagina, criarContexto, fontesDeFrame, tratar } from '../src/nucleo.js';
 import { criarStoreD1 } from '../src/d1/repositorio.js';
 import { criarStore } from '../src/store.js';
 import painel from 'chatflow:assets';
@@ -93,7 +93,7 @@ export function criarWorker(abrirStore = abrirStoreWorker) {
         const nome = pathname === '/app/' ? 'index.html' : pathname.slice(5);
         const asset = painel.get(nome);
         if (!asset) return responder(404, cors, { erro: 'arquivo inexistente' });
-        return responder(200, { ...cors, 'Content-Type': asset.tipo }, asset.bytes);
+        return responder(200, { ...cors, ...cabecalhosPagina({ frameAncestors: fontesDeFrame(env.CHATFLOW_FRAME_ANCESTORS) }), 'Content-Type': asset.tipo }, asset.bytes);
       }
 
       contexto ??= Promise.resolve(abrirStore(env)).then((store) => criarContexto({
@@ -102,6 +102,7 @@ export function criarWorker(abrirStore = abrirStoreWorker) {
         permitirSemTokenEquipe: true,
         adminSenha: env.CHATFLOW_ADMIN_SENHA,
         corsOrigens,
+        frameAncestors: env.CHATFLOW_FRAME_ANCESTORS,
         fuso: env.CHATFLOW_FUSO,
       })).catch((erro) => {
         contexto = undefined;

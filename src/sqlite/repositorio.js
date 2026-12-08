@@ -8,6 +8,7 @@ import { prepararReservaSemeada } from '../reservas.js';
 import { fusoDe, minutosAbsolutos, parede } from '../tempo.js';
 import { limparIdempotencia } from './idempotencia-limpeza.js';
 import { aplicarMigracoesSqlite } from './migracoes.js';
+import { operacoesAcessoSql, idDeWorkspace } from '../acesso.js';
 import { operacoesUsuariosSqlite } from './usuarios.js';
 
 const MODULOS_PADRAO = { reservas: true, conhecimento: true };
@@ -167,7 +168,7 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
   const lerMesa = ({ mesa_id, capacidade, reservavel, descricao }) => ({ id: mesa_id, capacidade, reservavel: Boolean(reservavel), ...(descricao ? { descricao } : {}) });
   function lerEmpresa(linha, incluirConhecimento) {
     if (!linha) return null;
-    const { id, nome, agente, chave, modulos, prox_conhecimento } = linha;
+    const { id, nome, agente, chave, modulos, prox_conhecimento, workspace_id } = linha;
     const ambientes = listar('SELECT id, nome FROM ambientes WHERE empresa_id = ? ORDER BY id', id).map((a) => ({
       nome: a.nome,
       mesas: listar('SELECT * FROM mesas WHERE empresa_id = ? AND ambiente_id = ? ORDER BY ordem', id, a.id).map(lerMesa),
@@ -175,6 +176,7 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
     return {
       id, nome, agente: JSON.parse(agente), ambientes, chave: JSON.parse(chave),
       modulos: JSON.parse(modulos), conhecimento: incluirConhecimento ? listarConhecimento(id, true) : [], proxConhecimento: prox_conhecimento,
+      workspaceId: workspace_id ?? null,
     };
   }
 
@@ -242,8 +244,9 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
     const evento = { boot, quando: new Date(p.agora()).toISOString(), ...JSON.parse(JSON.stringify(ev)) };
     const { empresaId, entidade, entidadeId, acao, refSeq } = evento;
     const { lastInsertRowid: seq } = gravar(
-      'INSERT INTO historico (empresa_id, entidade, entidade_id, acao, ref_seq, evento) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO historico (empresa_id, entidade, entidade_id, acao, ref_seq, evento, ator_email, ator_nome) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       empresaId, entidade, entidadeId == null ? null : String(entidadeId), acao, refSeq ?? null, JSON.stringify(evento),
+      evento.usuarioEmail ?? null, evento.usuarioNome ?? null,
     );
     const e = congelar({ seq, ...evento });
     transacaoAtual.eventos.push(e);
@@ -260,13 +263,26 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
     async empresaListar({ incluirConhecimento = true } = {}) {
       return transacionar(() => listar('SELECT * FROM empresas ORDER BY rowid').map((e) => lerEmpresa(e, incluirConhecimento)), inicioLeitura(incluirConhecimento));
     },
-    async empresaCriar({ id, nome, agente, ambientes, modulos, reservas: sementes = [] }) {
+    async empresaListarDoWorkspace(workspaceId, { incluirConhecimento = true } = {}) {
+      return transacionar(() => listar('SELECT * FROM empresas WHERE workspace_id = ? ORDER BY rowid', idDeWorkspace(workspaceId))
+        .map((e) => lerEmpresa(e, incluirConhecimento)), inicioLeitura(incluirConhecimento));
+    },
+    // workspaceId ausente preserva o vínculo da empresa. nicochatWorkspaceId é o vínculo antigo: o id vira workspace (nome = id).
+    async empresaCriar({ id, nome, agente, ambientes, modulos, reservas: sementes = [], workspaceId, nicochatWorkspaceId }) {
       return transacionar(() => {
         const modulosFinais = { ...MODULOS_PADRAO, ...(modulos || {}) };
-        gravar(`INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos) VALUES (?, ?, ?, ?, ?)
+        const compat = idDeWorkspace(nicochatWorkspaceId);
+        const ws = idDeWorkspace(workspaceId) ?? compat;
+        if (compat !== null) gravar('INSERT INTO workspaces (id, nome) VALUES (?, ?) ON CONFLICT (id) DO NOTHING', compat, compat);
+        else if (ws !== null && !obter('SELECT 1 FROM workspaces WHERE id = ?', ws)) throw new Error('workspace inexistente');
+        const antes = obter('SELECT workspace_id FROM empresas WHERE id = ?', id);
+        if (antes && ws !== null && antes.workspace_id !== ws) gravar('DELETE FROM membro_empresas WHERE empresa_id = ?', id);
+        gravar(`INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos, nicochat_workspace_id, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (id) DO UPDATE SET nome = excluded.nome, nome_normalizado = excluded.nome_normalizado, agente = excluded.agente,
-          modulos = excluded.modulos, chave = NULL, prox_conhecimento = 1`,
-        id, nome, nome.toLowerCase(), JSON.stringify(agente), JSON.stringify(modulosFinais));
+          modulos = excluded.modulos, chave = NULL, prox_conhecimento = 1,
+          nicochat_workspace_id = COALESCE(excluded.nicochat_workspace_id, empresas.nicochat_workspace_id),
+          workspace_id = COALESCE(excluded.workspace_id, empresas.workspace_id)`,
+        id, nome, nome.toLowerCase(), JSON.stringify(agente), JSON.stringify(modulosFinais), compat, ws);
         gravar('DELETE FROM ambientes WHERE empresa_id = ?', id);
         descartarArquivosDaEmpresa(id);
         gravar('DELETE FROM conhecimento WHERE empresa_id = ?', id);
@@ -522,6 +538,7 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
     },
     async tentativasAdminObter() { return { ...(obter('SELECT n, ate FROM tentativas_admin WHERE id = 1') || { n: 0, ate: 0 }) }; },
     ...operacoesUsuariosSqlite({ obter, listar, gravar, transacionar, p }),
+    ...operacoesAcessoSql({ obter: (sql, ...params) => obter(sql, ...params) ?? null, listar, gravar: (sql, ...params) => gravar(sql, ...params).changes, p }),
     async tentativasAdminGravar({ n, ate }) {
       gravar('INSERT INTO tentativas_admin (id, n, ate) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET n = excluded.n, ate = excluded.ate', n, ate);
     },

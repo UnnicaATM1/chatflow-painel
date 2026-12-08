@@ -4,27 +4,25 @@
 //! O núcleo só pergunta `pode_fazer(papel, "acao")`. Mudou aqui? Mude também `src/permissoes.js`
 //! e rode `node tests/diferencial-usuarios.js`.
 //!
-//! Camadas: `equipe`, `admin`, `superadmin` (usuários com login), `cliente` (chave de acesso do painel),
-//! `integracao` (equivale a superadmin) e `chat` (chave `k1_…` de uma empresa: não está em nenhuma lista).
+//! Camadas: `equipe`, `gestor`, `adm` (usuários com login), `cliente` (chave de acesso do painel),
+//! `integracao` (equivale a adm) e `chat` (chave `k1_…` de uma empresa: não está em nenhuma lista).
 
-const TODOS_DO_PAINEL: &[&str] = &["equipe", "admin", "superadmin", "cliente", "integracao"];
-const DE_ADMIN_PARA_CIMA: &[&str] = &["admin", "superadmin", "cliente", "integracao"];
-const SO_SUPERADMIN: &[&str] = &["superadmin", "integracao"];
+const TODOS_DO_PAINEL: &[&str] = &["equipe", "gestor", "adm", "cliente", "integracao"];
+const DE_GESTOR_PARA_CIMA: &[&str] = &["gestor", "adm", "cliente", "integracao"];
+const SO_ADM: &[&str] = &["adm", "integracao"];
 
 pub const PERMISSOES: &[(&str, &[&str])] = &[
     ("painel.usar", TODOS_DO_PAINEL),
-    ("historico.ver", DE_ADMIN_PARA_CIMA),
-    ("historico.desfazer", DE_ADMIN_PARA_CIMA),
-    (
-        "historico.excluidas",
-        &["superadmin", "integracao", "cliente"],
-    ),
-    ("empresa.criar", &["superadmin", "integracao", "cliente"]),
-    ("empresa.excluir", DE_ADMIN_PARA_CIMA),
-    ("api.gerir", SO_SUPERADMIN),
-    ("usuarios.gerir", SO_SUPERADMIN),
-    ("empresas.todas", SO_SUPERADMIN),
-    ("configuracao.sem-senha", SO_SUPERADMIN),
+    ("historico.ver", DE_GESTOR_PARA_CIMA),
+    ("historico.desfazer", DE_GESTOR_PARA_CIMA),
+    ("historico.excluidas", &["adm", "integracao", "cliente"]),
+    ("empresa.criar", &["adm", "integracao", "cliente"]),
+    ("empresa.excluir", DE_GESTOR_PARA_CIMA),
+    ("api.gerir", SO_ADM),
+    ("usuarios.gerir", SO_ADM),
+    ("empresas.todas", SO_ADM),
+    ("configuracao.sem-senha", SO_ADM),
+    ("membros.gerir", DE_GESTOR_PARA_CIMA),
 ];
 
 /// `true` se a camada pode fazer a ação. Ação desconhecida é erro de programação (panic).
@@ -39,16 +37,9 @@ pub fn pode_fazer(papel: &str, acao: &str) -> bool {
 mod testes {
     use super::*;
 
-    const PAPEIS: [&str; 6] = [
-        "equipe",
-        "admin",
-        "superadmin",
-        "cliente",
-        "integracao",
-        "chat",
-    ];
+    const PAPEIS: [&str; 6] = ["equipe", "gestor", "adm", "cliente", "integracao", "chat"];
     // 1 = pode; colunas na ordem de PAPEIS (mesma matriz de tests/permissoes.test.js).
-    const MATRIZ: [(&str, [u8; 6]); 10] = [
+    const MATRIZ: [(&str, [u8; 6]); 11] = [
         ("painel.usar", [1, 1, 1, 1, 1, 0]),
         ("historico.ver", [0, 1, 1, 1, 1, 0]),
         ("historico.desfazer", [0, 1, 1, 1, 1, 0]),
@@ -59,6 +50,7 @@ mod testes {
         ("usuarios.gerir", [0, 0, 1, 0, 1, 0]),
         ("empresas.todas", [0, 0, 1, 0, 1, 0]),
         ("configuracao.sem-senha", [0, 0, 1, 0, 1, 0]),
+        ("membros.gerir", [0, 1, 1, 1, 1, 0]),
     ];
 
     #[test]

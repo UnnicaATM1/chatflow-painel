@@ -16,3 +16,9 @@ desktop.ini
 ehthumbs.db
 $RECYCLE.BIN/
 .demo-historico.jsonl
+
+# Backups do destino (contêm hashes de senha e chaves de API): nunca versionar
+/backups/
+backups/
+*.backup.json
+*.backup.sql

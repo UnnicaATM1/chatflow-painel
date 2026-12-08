@@ -55,6 +55,86 @@
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) { var e = new Error(j.erro || 'Erro ' + r.status); e.status = r.status; throw e; } return j; }); });
   }
 
+  // Acesso pelo iFrame do NicoChat: /app/?workspace_id=...&user_email=...&token=... (nomes exatos). Os parâmetros são lidos uma vez
+  // e o e-mail e o token saem da barra de endereço (history.replaceState); o e-mail fica só na memória da página.
+  var PARAMS_ACESSO = (function () {
+    try {
+      var u = new URL(location.href), ws = u.searchParams.get('workspace_id'), em = u.searchParams.get('user_email'), tk = u.searchParams.get('token');
+      if (!ws || !em) return null;
+      u.searchParams.delete('user_email'); u.searchParams.delete('token');
+      history.replaceState(null, '', u.pathname + (u.searchParams.toString() ? '?' + u.searchParams.toString() : '') + u.hash);
+      return { workspace: ws, email: em, token: tk || '' };
+    } catch (e) { return null; }
+  })();
+
+  function chamarAcesso(rota, corpo) {
+    return fetch(BASE + '/api/acesso/' + rota, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-ChatFlow-Acesso': '1' }, body: JSON.stringify(corpo) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) { var e = new Error(j.erro || 'Erro ' + r.status); e.status = r.status; throw e; } return j; }); });
+  }
+
+  function AcessoNico(p) {
+    var P = PARAMS_ACESSO;
+    var sc = useState(null), ctxAcesso = sc[0], setCtxAcesso = sc[1];
+    var sn = useState(''), nome = sn[0], setNome = sn[1];
+    var ss = useState(''), senha = ss[0], setSenha = ss[1];
+    var sk = useState(P.token), codigo = sk[0], setCodigo = sk[1];
+    var sm = useState(P.token ? 'definir' : 'entrar'), modo = sm[0], setModo = sm[1]; // entrar | definir
+    var se = useState(''), erro = se[0], setErro = se[1];
+    var si = useState(''), info = si[0], setInfo = si[1];
+    var sb = useState(false), ocupado = sb[0], setOcupado = sb[1];
+    var corpoBase = { workspace_id: P.workspace, email: P.email };
+    function carregar() {
+      chamarAcesso('contexto', corpoBase).then(function (c) { setCtxAcesso(c); setNome(c.nome || ''); if (c.estado === 'convidado') setModo('definir'); else if (c.estado === 'ativo' && !P.token) setModo('entrar'); })
+        .catch(function () { setCtxAcesso({ estado: 'sem_acesso', nome: null }); });
+    }
+    useEffect(carregar, []);
+    function depoisDeEntrar(r) {
+      gravarToken(r.token);
+      api(r.token, 'GET', '/empresas').then(function (empresas) { p.onEntrar(r.token, empresas); });
+    }
+    function entrar(ev) {
+      ev.preventDefault(); setErro(''); setOcupado(true);
+      chamarAcesso('entrar', Object.assign({ senha: senha }, corpoBase)).then(function (r) {
+        var trocou = nome.trim() && nome.trim() !== (ctxAcesso.nome || '');
+        return (trocou ? api(r.token, 'PATCH', '/api/acesso/nome', { nome: nome.trim() }) : Promise.resolve()).catch(function () {}).then(function () { depoisDeEntrar(r); });
+      }).catch(function (e) { setErro(e.status === 401 ? 'E-mail ou senha inválidos.' : e.status === 429 ? 'Muitas tentativas. Aguarde alguns minutos.' : e.message); setOcupado(false); });
+    }
+    function definir(ev) {
+      ev.preventDefault(); setErro(''); setOcupado(true);
+      chamarAcesso('definir-senha', Object.assign({ token: codigo.trim(), senha: senha, nome: nome.trim() }, corpoBase))
+        .then(function () { return chamarAcesso('entrar', Object.assign({ senha: senha }, corpoBase)); })
+        .then(depoisDeEntrar)
+        .catch(function (e) { setErro(e.message); setOcupado(false); });
+    }
+    function esqueci() {
+      setErro(''); setInfo('');
+      chamarAcesso('esqueci', corpoBase).then(function () { setInfo('Se este e-mail tem acesso, o link para criar uma senha foi enviado. Cole o código recebido abaixo.'); setModo('definir'); })
+        .catch(function (e) { setErro(e.message); });
+    }
+    if (!ctxAcesso) return h('div', { className: 'pagina' }, h(K.EmptyState, null, 'Carregando…'));
+    if (ctxAcesso.estado === 'sem_acesso') {
+      return h('div', { className: 'pagina', style: { maxWidth: 420, marginTop: 64 } }, h('div', { className: 'painel k1-stack' },
+        h('h1', null, 'Sem acesso'), h('div', null, 'Este e-mail não tem acesso a este workspace. Peça ao gestor para cadastrar você.')));
+    }
+    var definindo = modo === 'definir';
+    return h('div', { className: 'pagina', style: { maxWidth: 420, marginTop: 64 } },
+      h('div', { className: 'painel' },
+        h('form', { className: 'k1-stack', onSubmit: definindo ? definir : entrar },
+          h('h1', null, definindo ? 'Criar sua senha' : 'Entrar no ChatFlow Painel'),
+          h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'E-mail'),
+            h('input', { type: 'email', value: P.email, readOnly: true, 'aria-readonly': 'true', style: { background: 'var(--surface-sunken)' } })),
+          h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'Como quer ser chamado (aparece no histórico)'),
+            h('input', { type: 'text', value: nome, maxLength: 80, autoComplete: 'name', onChange: function (e) { setNome(e.target.value); } })),
+          definindo && h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'Código do convite'),
+            h('input', { type: 'text', value: codigo, autoComplete: 'off', onChange: function (e) { setCodigo(e.target.value); } })),
+          h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, definindo ? 'Nova senha (mínimo 10 caracteres)' : 'Senha'),
+            h('input', { type: 'password', value: senha, autoComplete: definindo ? 'new-password' : 'current-password', onChange: function (e) { setSenha(e.target.value); } })),
+          info && h('div', { className: 'rotulo', role: 'status' }, info),
+          erro && h('div', { className: 'erro', role: 'alert' }, erro),
+          h(K.Button, { type: 'submit', disabled: ocupado || !senha || (definindo && (!codigo.trim() || !nome.trim())) }, definindo ? 'Criar senha e entrar' : 'Entrar'),
+          h(K.Button, { variant: 'ghost', type: 'button', onClick: definindo ? function () { setModo('entrar'); setErro(''); setInfo(''); } : esqueci }, definindo ? 'Já tenho senha' : 'Esqueci minha senha'))));
+  }
+
   function Login(p) {
     var sm = useState('usuario'), modo = sm[0], setModo = sm[1];
     var st = useState(''), valor = st[0], setValor = st[1];
@@ -466,6 +546,98 @@
       msg && h('div', { className: msg === 'Salvo.' || msg === 'Salvando…' ? 'rotulo' : 'erro', role: 'status' }, msg));
   }
 
+  // Pré-cadastro de quem pode entrar pelo iFrame do NicoChat (gestor e ADM). O convite sai pelo Mailer quando a pessoa pede
+  // "esqueci minha senha" na tela de acesso; nada é enviado daqui.
+  var ROTULO_CAMADA = { equipe: 'Equipe', gestor: 'Gestor', adm: 'ADM' };
+  function MembrosEmpresa(p) {
+    var sl = useState(null), lista = sl[0], setLista = sl[1];
+    var sf = useState({ email: '', nome: '', papel: 'equipe', empresas: [p.empresa] }), f = sf[0], setF = sf[1];
+    var sm = useState(''), msg = sm[0], setMsg = sm[1];
+    var sr = useState(0), recarga = sr[0], setRecarga = sr[1];
+    var sx = useState(''), confRemover = sx[0], setConfRemover = sx[1];
+    var sc = useState(null), codigo = sc[0], setCodigo = sc[1];
+    var scp = useState(''), copiado = scp[0], setCopiado = scp[1];
+    var base = '/workspaces/' + encodeURIComponent(p.workspaceId) + '/membros';
+    // empresas do workspace que quem está logado enxerga: são as que podem ser concedidas
+    var doWs = (p.empresas || []).filter(function (e) { return e.workspaceId === p.workspaceId; });
+    var nomeDe = function (id) { var e = doWs.filter(function (x) { return x.id === id; })[0]; return e ? e.nome : id; };
+    // O código do convite só existe nesta tela, na memória, até a pessoa fechar o aviso ou trocar de empresa.
+    useEffect(function () { setCodigo(null); setCopiado(''); }, [p.empresa]);
+    useEffect(function () { api(p.token, 'GET', base).then(setLista).catch(function (e) { setLista([]); setMsg(e.message); }); }, [p.workspaceId, p.token, recarga]);
+    function recarregar() { setRecarga(recarga + 1); }
+    function criar(ev) {
+      ev.preventDefault();
+      api(p.token, 'POST', base, { email: f.email, nome: f.nome, papel: f.papel, empresas: f.papel === 'adm' ? [] : f.empresas })
+        .then(function (r) {
+          setF({ email: '', nome: '', papel: 'equipe', empresas: [p.empresa] }); setCopiado('');
+          setCodigo({ nome: r.nome, codigo: r.codigoConvite, expira: r.codigoExpiraEm });
+          setMsg('Cadastrado. Entregue o código abaixo à pessoa: ele não será mostrado de novo.'); recarregar();
+        })
+        .catch(function (e) { setMsg(e.message); });
+    }
+    function novoCodigo(m) {
+      setCopiado('');
+      api(p.token, 'POST', base + '/' + encodeURIComponent(m.id) + '/convite').then(function (r) { setCodigo({ nome: m.nome, codigo: r.codigoConvite, expira: r.codigoExpiraEm }); setMsg(''); recarregar(); }).catch(function (e) { setMsg(e.message); });
+    }
+    function copiar() {
+      var texto = codigo.codigo;
+      var ok = function () { setCopiado('Copiado.'); };
+      var falha = function () { setCopiado('Não deu para copiar sozinho: selecione o código e copie.'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto).then(ok, falha); else falha();
+    }
+    function mudar(m, corpo) { api(p.token, 'PATCH', base + '/' + encodeURIComponent(m.id), corpo).then(function () { setMsg(''); recarregar(); }).catch(function (e) { setMsg(e.message); }); }
+    function remover(m) { api(p.token, 'DELETE', base + '/' + encodeURIComponent(m.id)).then(function () { setConfRemover(''); recarregar(); }).catch(function (e) { setMsg(e.message); }); }
+    var camadas = p.ehAdm ? ['equipe', 'gestor', 'adm'] : ['equipe', 'gestor'];
+    return h('div', { className: 'k1-stack', style: { borderBottom: '1px solid var(--border)', paddingBottom: 16 } },
+      h('div', { className: 'rotulo' }, 'Quem pode entrar pelo NicoChat neste workspace (' + p.workspaceId + ')'),
+      lista && lista.length === 0 && h('div', { className: 'rotulo' }, 'Ninguém cadastrado ainda.'),
+      lista && lista.length > 0 && h('table', null,
+        h('thead', null, h('tr', null, ['Nome', 'E-mail', 'Camada', 'Empresas', 'Situação', ''].map(function (c, i) { return h('th', { key: i }, c); }))),
+        h('tbody', null, lista.map(function (m) {
+          return h('tr', { key: m.id, style: m.ativo ? null : { opacity: 0.55 } },
+            h('td', null, m.nome), h('td', { className: 'mono' }, m.email),
+            h('td', null, (m.papel === 'adm' && !p.ehAdm) ? ROTULO_CAMADA[m.papel] : h('select', { value: m.papel, 'aria-label': 'Camada de ' + m.nome, onChange: function (e) { mudar(m, { papel: e.target.value }); } },
+              camadas.map(function (x) { return h('option', { key: x, value: x }, ROTULO_CAMADA[x]); }))),
+            h('td', null, m.papel === 'adm' ? 'Todas' : h('details', null,
+              h('summary', null, (m.empresas || []).length === 0 ? 'Nenhuma' : (m.empresas || []).map(nomeDe).join(', ')),
+              doWs.map(function (e) {
+                var marcada = (m.empresas || []).indexOf(e.id) >= 0;
+                return h('label', { key: e.id, className: 'k1-row', style: { gap: 4, fontSize: 13 } },
+                  h('input', { type: 'checkbox', checked: marcada, 'aria-label': e.nome + ' para ' + m.nome, onChange: function () {
+                    var atual = m.empresas || [];
+                    mudar(m, { empresas: marcada ? atual.filter(function (x) { return x !== e.id; }) : atual.concat([e.id]) });
+                  } }), e.nome);
+              }))),
+            h('td', null, !m.ativo ? 'Desativado' : m.temSenha ? 'Ativo' : 'Convidado'),
+            h('td', null, h('span', { className: 'k1-row', style: { gap: 4 } },
+              confRemover === m.id
+                ? [h('span', { key: 't' }, 'Remover ' + m.nome + '?'), h(K.Button, { key: 'c', variant: 'danger', onClick: function () { remover(m); } }, 'Confirmar remoção'), h(K.Button, { key: 'n', variant: 'ghost', onClick: function () { setConfRemover(''); } }, 'Cancelar')]
+                : [m.ativo && h(K.Button, { key: 'k', variant: 'secondary', 'aria-label': 'Gerar novo código para ' + m.nome, onClick: function () { novoCodigo(m); } }, 'Gerar código'),
+                  h(K.Button, { key: 'a', variant: 'secondary', onClick: function () { mudar(m, { ativo: !m.ativo }); } }, m.ativo ? 'Desativar' : 'Reativar'),
+                  h(K.Button, { key: 'r', variant: 'danger', 'aria-label': 'Remover ' + m.nome, onClick: function () { setMsg(''); setConfRemover(m.id); } }, 'Remover')])));
+        }))),
+      codigo && h('div', { className: 'k1-stack', role: 'alert', style: { border: '1px solid var(--border)', borderRadius: 8, padding: 12 } },
+        h('strong', null, 'Código de acesso de ' + codigo.nome + ' (aparece só desta vez)'),
+        h('div', { className: 'k1-row' },
+          h('input', { type: 'text', readOnly: true, className: 'mono', value: codigo.codigo, 'aria-label': 'Código do convite', style: { flex: 1 }, onFocus: function (e) { e.target.select(); } }),
+          h(K.Button, { onClick: copiar }, 'Copiar'),
+          h(K.Button, { variant: 'ghost', onClick: function () { setCodigo(null); setCopiado(''); } }, 'Fechar')),
+        h('span', { style: { fontSize: 12, color: 'var(--ink-muted)' } }, 'Não será mostrado de novo. Passe à pessoa por um canal seguro; ela o digita na tela de acesso do NicoChat ao criar a senha. Vale por 72 horas e só uma vez. Gerar outro código cancela este.'),
+        copiado && h('span', { className: 'rotulo', role: 'status' }, copiado)),
+      h('form', { className: 'k1-row', onSubmit: criar },
+        h('input', { type: 'email', value: f.email, placeholder: 'e-mail', 'aria-label': 'E-mail do novo membro', onChange: function (e) { setF(Object.assign({}, f, { email: e.target.value })); } }),
+        h('input', { type: 'text', value: f.nome, maxLength: 80, placeholder: 'nome', 'aria-label': 'Nome do novo membro', onChange: function (e) { setF(Object.assign({}, f, { nome: e.target.value })); } }),
+        h('select', { value: f.papel, 'aria-label': 'Camada do novo membro', onChange: function (e) { setF(Object.assign({}, f, { papel: e.target.value })); } }, camadas.map(function (x) { return h('option', { key: x, value: x }, ROTULO_CAMADA[x]); })),
+        f.papel !== 'adm' && h('span', { className: 'k1-row', style: { gap: 8, fontSize: 13 } }, doWs.map(function (e) {
+          return h('label', { key: e.id, className: 'k1-row', style: { gap: 4 } },
+            h('input', { type: 'checkbox', checked: f.empresas.indexOf(e.id) >= 0, 'aria-label': 'Liberar ' + e.nome + ' para o novo membro', onChange: function () {
+              setF(Object.assign({}, f, { empresas: f.empresas.indexOf(e.id) >= 0 ? f.empresas.filter(function (x) { return x !== e.id; }) : f.empresas.concat([e.id]) }));
+            } }), e.nome);
+        })),
+        h(K.Button, { type: 'submit', disabled: !f.email.trim() || !f.nome.trim() || (f.papel !== 'adm' && f.empresas.length === 0) }, '+ Cadastrar')),
+      msg && h('div', { className: /^Cadastrado/.test(msg) ? 'rotulo' : 'erro', role: 'status' }, msg));
+  }
+
   function Configuracao(p) {
     var s = useState(null), est = s[0], setEst = s[1];
     var se = useState(''), erro = se[0], setErro = se[1];
@@ -474,9 +646,11 @@
     }, [p.empresa, p.token]);
     useEffect(function () { setEst(null); carregar(); }, [carregar]);
     var reservasOn = !!est && !(est.modulos && est.modulos.reservas === false);
+    var workspaceId = ((p.empresas || []).filter(function (e) { return e.id === p.empresa; })[0] || {}).workspaceId || null;
     return h('section', { className: 'painel k1-stack' },
       h('h2', null, 'Configuração · ' + (est && !reservasOn ? 'Empresa' : 'Empresa → Ambiente → Mesa')),
       est && h(NomeEmpresa, { key: est.nome, nome: est.nome, token: p.token, empresa: p.empresa, aoRenomear: p.aoRenomear }),
+      est && p.podeMembros && workspaceId && h(MembrosEmpresa, { key: workspaceId, token: p.token, empresa: p.empresa, empresas: p.empresas, workspaceId: workspaceId, ehAdm: p.ehAdm }),
       est && h(RecursosEmpresa, { modulos: est.modulos || SEM_MODULOS, token: p.token, empresa: p.empresa, aoMudar: function () { carregar(); p.aoRenomear(); } }),
       erro && h('div', { className: 'erro', role: 'alert' }, erro),
       reservasOn && est.ambientes.length === 0 && h(K.EmptyState, null, 'Nenhum ambiente cadastrado. Crie o primeiro abaixo para poder cadastrar mesas e receber reservas.'),
@@ -563,11 +737,11 @@
           msg.texto || (estourou.length ? 'Reduza o texto dos campos em vermelho para salvar.' : alterados.length ? alterados.length + ' campo(s) com alteração não salva' : ''))));
   }
 
-  var ROTULO = { criada: 'Criada', editada: 'Editada', cancelada: 'Cancelada', reativada: 'Reativada', desfeita: 'Desfeita', chave_gerada: 'Chave gerada', chave_revogada: 'Chave revogada', excluida: 'Excluída', exclusao_negada: 'Exclusão negada' };
+  var ROTULO = { criada: 'Criada', editada: 'Editada', cancelada: 'Cancelada', reativada: 'Reativada', desfeita: 'Desfeita', chave_gerada: 'Chave gerada', chave_revogada: 'Chave revogada', excluida: 'Excluída', exclusao_negada: 'Exclusão negada', criado: 'Cadastrado', editado: 'Editado', removido: 'Removido', senha_criada: 'Senha criada', convite_reemitido: 'Código de convite gerado', nicochat_vinculado: 'Vínculo com o NicoChat', senha_redefinida: 'Senha redefinida' };
   function objeto(e) {
-    return e.entidade === 'reserva' ? 'Reserva #' + e.entidadeId : e.entidade === 'mesa' ? 'Mesa ' + e.entidadeId : e.entidade === 'empresa' ? 'Empresa' : e.entidade === 'conhecimento' ? 'Conhecimento #' + e.entidadeId : e.entidade === 'ambiente' ? 'Ambiente ' + e.entidadeId : e.entidade === 'api' ? 'Chave da API' : e.entidade === 'empresa' ? 'Empresa' : 'Agente · ' + e.entidadeId;
+    return e.entidade === 'reserva' ? 'Reserva #' + e.entidadeId : e.entidade === 'mesa' ? 'Mesa ' + e.entidadeId : e.entidade === 'empresa' ? 'Empresa' : e.entidade === 'conhecimento' ? 'Conhecimento #' + e.entidadeId : e.entidade === 'ambiente' ? 'Ambiente ' + e.entidadeId : e.entidade === 'api' ? 'Chave da API' : e.entidade === 'membro' ? 'Membro' : e.entidade === 'empresa' ? 'Empresa' : 'Agente · ' + e.entidadeId;
   }
-  var PAPEL = { chat: 'Chat do agente', cliente: 'Equipe da empresa', integracao: 'Equipe de integração' };
+  var PAPEL = { chat: 'Chat do agente', cliente: 'Equipe da empresa', integracao: 'Equipe de integração', equipe: 'Equipe', gestor: 'Gestor', adm: 'ADM', admin: 'Gestor', superadmin: 'ADM' };
   function quandoBr(iso) {
     var d = new Date(iso);
     return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
@@ -605,7 +779,7 @@
           return h('tr', { key: e.seq },
             h('td', { className: 'mono' }, e.seq),
             h('td', { className: 'mono' }, quandoBr(e.quando)),
-            h('td', null, (e.operador ? e.operador + ' · ' : '') + (PAPEL[e.papel] || e.papel)),
+            h('td', null, (e.operador ? e.operador + ' · ' : '') + (PAPEL[e.papel] || e.papel) + (e.usuarioEmail ? ' · ' + e.usuarioEmail : '')),
             h('td', null, objeto(e) + ' · ' + (ROTULO[e.acao] || e.acao) + (e.refSeq ? ' (#' + e.refSeq + ')' : '')),
             h('td', { className: 'mono', style: { fontSize: 12 } }, e.acao === 'excluida' && e.entidade === 'conhecimento' ? 'removido: ' + e.antes.titulo : e.acao === 'criada' && e.entidade === 'reserva' ? 'pessoas ' + e.depois.pessoas + ', ' + e.depois.data + ' ' + e.depois.horario + ', ' + e.depois.mesaId : mudancas(e)),
             h('td', null, e.entidade === 'reserva' && !desfeitos[e.seq] && h(K.Button, { variant: 'secondary', onClick: function () { desfazer(e.seq); } }, 'Desfazer')));
@@ -977,20 +1151,72 @@
           h('pre', { className: 'mono', style: { fontSize: 12, background: 'var(--surface-sunken)', padding: 12, borderRadius: 8, maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap', margin: 0 } }, amostra.prompt))));
   }
 
+  // Workspaces do NicoChat (só o ADM, pelo painel): cada workspace_id vale para várias empresas, cada uma com a própria chave
+  // de API e o próprio canal. O ADM cria o workspace e as empresas dentro dele.
+  function Workspaces(p) {
+    var sl = useState(null), lista = sl[0], setLista = sl[1];
+    var sf = useState({ id: '', nome: '' }), f = sf[0], setF = sf[1];
+    var sm = useState(''), msg = sm[0], setMsg = sm[1];
+    var sn = useState({}), nomes = sn[0], setNomes = sn[1];
+    var sr = useState(0), recarga = sr[0], setRecarga = sr[1];
+    var sx = useState(''), confExcluir = sx[0], setConfExcluir = sx[1];
+    useEffect(function () { api(p.token, 'GET', '/workspaces').then(setLista).catch(function (e) { setLista([]); setMsg(e.message); }); }, [p.token, recarga]);
+    function recarregar() { setRecarga(recarga + 1); }
+    var idTexto = f.id.trim();
+    var idRuim = idTexto !== '' && !/^[A-Za-z0-9_.-]{1,64}$/.test(idTexto);
+    function criar(ev) {
+      ev.preventDefault();
+      api(p.token, 'POST', '/workspaces', { id: idTexto, nome: f.nome }).then(function () { setF({ id: '', nome: '' }); setMsg('Workspace criado. Agora crie as empresas dele.'); recarregar(); }).catch(function (e) { setMsg(e.status === 409 ? 'Já existe um workspace com esse id.' : e.message); });
+    }
+    function criarEmpresa(w) {
+      var nome = (nomes[w.id] || '').trim();
+      api(p.token, 'POST', '/workspaces/' + encodeURIComponent(w.id) + '/empresas', { nome: nome }).then(function (l) { setNomes(Object.assign({}, nomes, (function () { var o = {}; o[w.id] = ''; return o; })())); setMsg('Empresa criada.'); recarregar(); p.aoMudar(l.id); }).catch(function (e) { setMsg(e.message); });
+    }
+    function excluir(w) { api(p.token, 'DELETE', '/workspaces/' + encodeURIComponent(w.id)).then(function () { setConfExcluir(''); setMsg('Workspace excluído.'); recarregar(); p.aoMudar(); }).catch(function (e) { setConfExcluir(''); setMsg(e.message); }); }
+    return h('section', { className: 'painel k1-stack' },
+      h('h2', null, 'Workspaces do NicoChat'),
+      h('span', { style: { fontSize: 12, color: 'var(--ink-muted)' } }, 'O id é o workspace_id que o NicoChat envia ao abrir o painel no iFrame. Um workspace vale para várias empresas; cada empresa tem a própria chave de API e o próprio canal.'),
+      lista && lista.length === 0 && h('div', { className: 'rotulo' }, 'Nenhum workspace ainda. Crie o primeiro abaixo.'),
+      lista && lista.map(function (w) {
+        return h('div', { key: w.id, className: 'k1-stack', style: { borderBottom: '1px solid var(--border)', paddingBottom: 12 } },
+          h('div', { className: 'k1-row' }, h('strong', null, w.nome), h('span', { className: 'mono' }, w.id), h('span', { className: 'rotulo' }, w.empresas + (w.empresas === 1 ? ' empresa' : ' empresas'))),
+          h('div', { className: 'k1-row' },
+            h('input', { type: 'text', value: nomes[w.id] || '', maxLength: 60, placeholder: 'Nome da nova empresa', 'aria-label': 'Nome da nova empresa em ' + w.nome, onChange: function (e) { var o = {}; o[w.id] = e.target.value; setNomes(Object.assign({}, nomes, o)); setMsg(''); } }),
+            h(K.Button, { disabled: !(nomes[w.id] || '').trim(), onClick: function () { criarEmpresa(w); } }, '+ Criar empresa'),
+            w.empresas === 0 && (confExcluir === w.id
+              ? [h(K.Button, { key: 'c', variant: 'danger', onClick: function () { excluir(w); } }, 'Confirmar exclusão'), h(K.Button, { key: 'n', variant: 'ghost', onClick: function () { setConfExcluir(''); } }, 'Cancelar')]
+              : h(K.Button, { variant: 'danger', 'aria-label': 'Excluir workspace ' + w.nome, onClick: function () { setConfExcluir(w.id); } }, 'Excluir'))));
+      }),
+      h('form', { className: 'k1-row', onSubmit: criar },
+        h('input', { type: 'text', className: 'mono', value: f.id, maxLength: 64, placeholder: 'workspace_id (ex.: 119255)', 'aria-label': 'workspace_id do NicoChat', onChange: function (e) { setF(Object.assign({}, f, { id: e.target.value })); setMsg(''); } }),
+        h('input', { type: 'text', value: f.nome, maxLength: 60, placeholder: 'nome do workspace', 'aria-label': 'Nome do workspace', onChange: function (e) { setF(Object.assign({}, f, { nome: e.target.value })); setMsg(''); } }),
+        h(K.Button, { type: 'submit', disabled: !idTexto || idRuim || !f.nome.trim() }, '+ Criar workspace')),
+      idRuim && h('div', { className: 'erro', role: 'alert' }, 'Use só letras, números, ponto, hífen ou sublinhado, sem espaços (até 64).'),
+      msg && h('div', { className: /^(Workspace criado|Empresa criada|Workspace excluído)/.test(msg) ? 'rotulo' : 'erro', role: 'status' }, msg));
+  }
+
   function NovaEmpresa(p) {
     var sa = useState(false), aberto = sa[0], setAberto = sa[1];
     var sv = useState(''), v = sv[0], setV = sv[1];
     var sr = useState(true), reservas = sr[0], setReservas = sr[1];
     var sk = useState(true), conh = sk[0], setConh = sk[1];
     var sm = useState(''), msg = sm[0], setMsg = sm[1];
+    var sw = useState([]), workspaces = sw[0], setWorkspaces = sw[1];
+    var sk2 = useState(''), ws = sk2[0], setWs = sk2[1];
+    // ADM do painel escolhe o workspace; quem entrou pelo iFrame cria sempre no próprio (o servidor força).
+    useEffect(function () {
+      if (!aberto || !p.escolherWorkspace) return;
+      api(p.token, 'GET', '/workspaces').then(function (l) { setWorkspaces(l); setWs(function (a) { return a || (l[0] && l[0].id) || ''; }); }).catch(function () {});
+    }, [aberto]);
     function criar(ev) {
       ev.preventDefault();
-      api(p.token, 'POST', '/empresas', { nome: v, modulos: { reservas: reservas, conhecimento: conh } }).then(function (l) { setV(''); setMsg(''); setAberto(false); p.aoCriar(l.id); })
+      api(p.token, 'POST', '/empresas', Object.assign({ nome: v, modulos: { reservas: reservas, conhecimento: conh } }, p.escolherWorkspace && ws ? { workspace_id: ws } : {})).then(function (l) { setV(''); setMsg(''); setAberto(false); p.aoCriar(l.id); })
         .catch(function (e) { setMsg(e.message); });
     }
     if (!aberto) return h(K.Button, { variant: 'secondary', onClick: function () { setAberto(true); } }, '+ Nova empresa');
     return h('form', { className: 'k1-row', onSubmit: criar },
       h('input', { type: 'text', value: v, maxLength: 60, autoFocus: true, placeholder: 'Nome da empresa', 'aria-label': 'Nome da nova empresa', onChange: function (e) { setV(e.target.value); setMsg(''); } }),
+      p.escolherWorkspace && workspaces.length > 0 && h('select', { value: ws, 'aria-label': 'Workspace da nova empresa', onChange: function (e) { setWs(e.target.value); } }, workspaces.map(function (w) { return h('option', { key: w.id, value: w.id }, w.nome + ' (' + w.id + ')'); })),
       h('label', { className: 'k1-row', style: { gap: 4, fontSize: 13 } }, h('input', { type: 'checkbox', checked: reservas, onChange: function (e) { setReservas(e.target.checked); } }), 'Reservas e mapa de mesas'),
       h('label', { className: 'k1-row', style: { gap: 4, fontSize: 13 } }, h('input', { type: 'checkbox', checked: conh, onChange: function (e) { setConh(e.target.checked); } }), 'Base de conhecimento'),
       h(K.Button, { type: 'submit', disabled: !v.trim() }, 'Criar'),
@@ -998,7 +1224,7 @@
       msg && h('span', { className: 'erro', role: 'alert' }, msg));
   }
 
-  // Configuração: equipe e admin digitam a própria senha de novo (o servidor confere e guarda por 5 min); o superadmin entra direto.
+  // Configuração: equipe e gestor digitam a própria senha de novo (o servidor confere e guarda por 5 min); o ADM entra direto.
   function SenhaConfig(p) {
     var sv = useState(''), v = sv[0], setV = sv[1];
     var sm = useState(''), msg = sm[0], setMsg = sm[1];
@@ -1017,9 +1243,9 @@
         msg && h('span', { className: 'erro', role: 'alert' }, msg)));
   }
 
-  var ROTULO_PAPEL = { equipe: 'Equipe', admin: 'Admin', superadmin: 'Superadmin' };
+  var ROTULO_PAPEL = { equipe: 'Equipe', gestor: 'Gestor', adm: 'ADM' };
 
-  // Tela Usuários (só superadmin): cadastro individual com senha própria, camada e empresas liberadas.
+  // Tela Usuários (só ADM): cadastro individual com senha própria, camada e empresas liberadas.
   function Usuarios(p) {
     var sl = useState(null), lista = sl[0], setLista = sl[1];
     var sm = useState(''), msg = sm[0], setMsg = sm[1];
@@ -1069,9 +1295,9 @@
           h('input', { type: 'text', placeholder: 'Nome', value: f.nome, maxLength: 80, 'aria-label': 'Nome', onChange: function (e) { mudar('nome', e.target.value); } }),
           h('input', { type: 'email', placeholder: 'E-mail', value: f.email, 'aria-label': 'E-mail', autoComplete: 'off', onChange: function (e) { mudar('email', e.target.value); } }),
           h('select', { value: f.papel, 'aria-label': 'Camada', onChange: function (e) { mudar('papel', e.target.value); } },
-            ['equipe', 'admin', 'superadmin'].map(function (x) { return h('option', { key: x, value: x }, ROTULO_PAPEL[x]); })),
+            ['equipe', 'gestor', 'adm'].map(function (x) { return h('option', { key: x, value: x }, ROTULO_PAPEL[x]); })),
           h('input', { type: 'password', placeholder: 'Senha provisória (10+ caracteres)', value: f.senha, 'aria-label': 'Senha provisória', autoComplete: 'new-password', onChange: function (e) { mudar('senha', e.target.value); } })),
-        f.papel !== 'superadmin' && h('div', { className: 'k1-row' }, h('span', { className: 'rotulo' }, 'Empresas liberadas:'),
+        f.papel !== 'adm' && h('div', { className: 'k1-row' }, h('span', { className: 'rotulo' }, 'Empresas liberadas:'),
           empresas.map(function (e) {
             return h('label', { key: e.id, className: 'k1-row', style: { gap: 4, fontSize: 13 } },
               h('input', { type: 'checkbox', checked: f.empresas.indexOf(e.id) >= 0, onChange: function () { alternarEmpresa(e.id); } }), e.nome);
@@ -1082,7 +1308,7 @@
         h('input', { type: 'password', value: redef.senha, autoComplete: 'new-password', 'aria-label': 'Nova senha', onChange: function (e) { setRedef(Object.assign({}, redef, { senha: e.target.value })); } }),
         h(K.Button, { type: 'submit', disabled: redef.senha.length < 10 }, 'Redefinir'),
         h(K.Button, { variant: 'ghost', type: 'button', onClick: function () { setRedef(null); } }, 'Cancelar')),
-      lista && lista.length === 0 && h(K.EmptyState, null, 'Nenhum usuário ainda. Crie o primeiro superadmin acima.'),
+      lista && lista.length === 0 && h(K.EmptyState, null, 'Nenhum usuário ainda. Crie o primeiro ADM acima.'),
       lista && lista.length > 0 && h('table', null,
         h('thead', null, h('tr', null, ['Nome', 'E-mail', 'Camada', 'Empresas', 'Último acesso', ''].map(function (c, i) { return h('th', { key: i }, c); }))),
         h('tbody', null, lista.map(function (u) {
@@ -1090,8 +1316,8 @@
             h('td', null, u.nome + (u.ativo ? '' : ' (inativo)')),
             h('td', { className: 'mono', style: { fontSize: 12 } }, u.email),
             h('td', null, h('select', { value: u.papel, 'aria-label': 'Camada de ' + u.nome, onChange: function (e) { atualizar(u.id, { papel: e.target.value }); } },
-              ['equipe', 'admin', 'superadmin'].map(function (x) { return h('option', { key: x, value: x }, ROTULO_PAPEL[x]); }))),
-            h('td', null, u.papel === 'superadmin' ? 'Todas' : empresas.map(function (e) {
+              ['equipe', 'gestor', 'adm'].map(function (x) { return h('option', { key: x, value: x }, ROTULO_PAPEL[x]); }))),
+            h('td', null, u.papel === 'adm' ? 'Todas' : empresas.map(function (e) {
               return h('label', { key: e.id, className: 'k1-row', style: { gap: 4, fontSize: 12 } },
                 h('input', { type: 'checkbox', checked: (u.empresas || []).indexOf(e.id) >= 0, onChange: function () { alternarEmpresaDe(u, e.id); } }), e.nome);
             })),
@@ -1136,7 +1362,7 @@
       return function () { vivo = false; };
     }, [token]);
     var papelEu = eu ? eu.papel : null;
-    var superadmin = papelEu === 'superadmin' || papelEu === 'integracao';
+    var ehAdm = papelEu === 'adm' || papelEu === 'integracao';
     var sessaoUsuario = Boolean(eu && eu.id);
     useEffect(function () {
       if (!token) return;
@@ -1145,32 +1371,35 @@
     }, [token]);
     function aposExcluir() { api(token, 'GET', '/empresas').then(function (l) { setEmpresas(l); setEmpresa(l[0] ? l[0].id : null); setAba('Workspace'); }).catch(function () {}); }
     function recarregarEmpresas() { api(token, 'GET', '/empresas').then(setEmpresas).catch(function () {}); }
-    if (!token || !empresas) return token ? h('div', { className: 'pagina' }, h(K.EmptyState, null, 'Carregando…')) : h(Login, { onEntrar: function (t, l) { setToken(t); setEmpresas(l); setEmpresa(l[0] && l[0].id); } });
+    // depois de criar ou excluir workspace e empresas pela aba Workspaces
+    function aposMudarWorkspaces() { api(token, 'GET', '/empresas').then(function (l) { setEmpresas(l); setEmpresa(function (a) { return l.some(function (x) { return x.id === a; }) ? a : (l[0] && l[0].id) || null; }); }).catch(function () {}); }
+    if (!token || !empresas) return token ? h('div', { className: 'pagina' }, h(K.EmptyState, null, 'Carregando…')) : h(PARAMS_ACESSO ? AcessoNico : Login, { onEntrar: function (t, l) { setToken(t); setEmpresas(l); setEmpresa(l[0] && l[0].id); } });
     var nome = (empresas.filter(function (l) { return l.id === empresa; })[0] || {}).nome || '';
     if (empresas.length === 0) {
       return h('div', null,
         h(K.TopBar, { logoSrc: 'logo-chatflow.png', brandSub: 'Painel', unit: '', modules: ['Atendimento', 'Estrutura de Negócio'], active: 'Atendimento', user: (eu && eu.nome) || lerOperador() || 'Equipe', initials: ((eu && eu.nome) || lerOperador() || 'EQ').slice(0, 2).toUpperCase() }),
         h('main', { className: 'pagina' },
           h('h1', null, 'Nenhuma empresa'),
-          h(K.EmptyState, null, superadmin || !sessaoUsuario ? 'Crie a primeira empresa para começar.' : 'Nenhuma empresa liberada para você. Peça ao superadmin.'),
+          h(K.EmptyState, null, ehAdm || !sessaoUsuario ? 'Crie o primeiro workspace e a primeira empresa para começar.' : 'Nenhuma empresa liberada para você. Peça ao ADM.'),
+          ehAdm && !PARAMS_ACESSO && h(Workspaces, { token: token, aoMudar: aposMudarWorkspaces }),
           h('div', { className: 'k1-row' },
-            (superadmin || !sessaoUsuario) && h(NovaEmpresa, { token: token, aoCriar: function (id) { api(token, 'GET', '/empresas').then(function (l) { setEmpresas(l); setEmpresa(id); setAba('Configuração'); }); } }),
+            (ehAdm || !sessaoUsuario) && h(NovaEmpresa, { escolherWorkspace: ehAdm && !PARAMS_ACESSO, token: token, aoCriar: function (id) { api(token, 'GET', '/empresas').then(function (l) { setEmpresas(l); setEmpresa(id); setAba('Configuração'); }); } }),
             h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair'))));
     }
     var modAtual = (empresas.filter(function (l) { return l.id === empresa; })[0] || {}).modulos || { reservas: true, conhecimento: true };
-    var abas = [].concat(modAtual.reservas ? ['Workspace', 'Mapa de mesas'] : [], ['Configuração', 'Agentes'], modAtual.conhecimento ? ['Conhecimento'] : [], (superadmin ? ['API'] : []), (papelEu && papelEu !== 'equipe' ? ['Histórico'] : []), (superadmin ? ['Usuários'] : []));
+    var abas = [].concat(modAtual.reservas ? ['Workspace', 'Mapa de mesas'] : [], ['Configuração', 'Agentes'], modAtual.conhecimento ? ['Conhecimento'] : [], (ehAdm ? ['API'] : []), (papelEu && papelEu !== 'equipe' ? ['Histórico'] : []), (ehAdm ? ['Usuários'] : []), (ehAdm && !PARAMS_ACESSO ? ['Workspaces'] : []));
     var abaAtual = abas.indexOf(aba) >= 0 ? aba : abas[0];
-    var tela = abaAtual === 'Workspace' ? Reservas : abaAtual === 'Mapa de mesas' ? Mapa : abaAtual === 'Configuração' ? Configuracao : abaAtual === 'Histórico' ? Historico : abaAtual === 'API' ? ApiEmpresa : abaAtual === 'Usuários' ? Usuarios : abaAtual === 'Conhecimento' ? Conhecimento : Agentes;
+    var tela = abaAtual === 'Workspace' ? Reservas : abaAtual === 'Mapa de mesas' ? Mapa : abaAtual === 'Configuração' ? Configuracao : abaAtual === 'Histórico' ? Historico : abaAtual === 'API' ? ApiEmpresa : abaAtual === 'Usuários' ? Usuarios : abaAtual === 'Workspaces' ? Workspaces : abaAtual === 'Conhecimento' ? Conhecimento : Agentes;
     return h('div', null,
       h(K.TopBar, { logoSrc: 'logo-chatflow.png', brandSub: 'Painel', unit: nome, modules: modAtual.reservas ? ['Atendimento', 'Estrutura de Negócio'] : ['Atendimento'], active: modAtual.reservas && ['Workspace', 'Mapa de mesas', 'Configuração'].indexOf(abaAtual) >= 0 ? 'Estrutura de Negócio' : 'Atendimento', user: (eu && eu.nome) || lerOperador() || 'Equipe', initials: ((eu && eu.nome) || lerOperador() || 'EQ').slice(0, 2).toUpperCase() }),
       h(K.Tabs, { items: abas, value: abaAtual, onChange: setAba }),
       h('main', { className: 'pagina' },
         h('div', { className: 'k1-row' }, h('h1', null, abaAtual + ' · ' + nome),
           h('div', { style: { maxWidth: '100%', overflowX: 'auto' } }, h(K.Segmented, { items: empresas.map(function (l) { return l.nome; }), value: nome, onChange: function (n) { var l = empresas.filter(function (x) { return x.nome === n; })[0]; if (l) setEmpresa(l.id); } })),
-          h(NovaEmpresa, { token: token, aoCriar: function (id) { api(token, 'GET', '/empresas').then(function (l) { setEmpresas(l); setEmpresa(id); setAba('Configuração'); }); } }),
+          (ehAdm || !sessaoUsuario) && h(NovaEmpresa, { escolherWorkspace: ehAdm && !PARAMS_ACESSO, token: token, aoCriar: function (id) { api(token, 'GET', '/empresas').then(function (l) { setEmpresas(l); setEmpresa(id); setAba('Configuração'); }); } }),
           sessaoUsuario && h(MinhaConta, { token: token }),
           h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')),
-        h(abaAtual === 'Configuração' && !superadmin && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoExcluir: aposExcluir, key: abaAtual + empresa })));
+        h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })));
   }
 
   ReactDOM.createRoot(document.getElementById('root')).render(h(App));

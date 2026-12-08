@@ -6,11 +6,15 @@ const { criarStore: criarStoreMemoria, addEmpresa } = require('../src/store');
 const { criarServidor } = require('../src/api');
 
 const usarSqlite = process.env.CHATFLOW_BANCO === 'sqlite';
+// CHATFLOW_BANCO=postgres roda a suíte sobre o repositório Postgres em PGlite (sem servidor, sem rede).
+// Os testes que sobem src/server.js como processo filho continuam em memória (o filho precisa de uma URL real).
+const usarPostgres = process.env.CHATFLOW_BANCO === 'postgres';
 const criarRepositorioSqlite = usarSqlite ? require('../src/sqlite/repositorio').criarRepositorioSqlite : null;
+const criarRepositorioPostgresLocal = usarPostgres ? require('./auxiliar/postgres.cjs').criarRepositorioPostgresLocal : null;
 const repositorios = [];
 function criarStore(opcoes) {
-  if (!usarSqlite) return criarStoreMemoria(opcoes);
-  const store = criarRepositorioSqlite(opcoes);
+  if (!usarSqlite && !usarPostgres) return criarStoreMemoria(opcoes);
+  const store = usarPostgres ? criarRepositorioPostgresLocal(opcoes) : criarRepositorioSqlite(opcoes);
   repositorios.push(store);
   return store;
 }
@@ -207,7 +211,7 @@ test('edição e mapa só para staff, com permissão por campo', async () => {
 test('listagens, estrutura, edição de mesa e front estático', async () => {
   const { f, fechar } = await subir();
   assert.strictEqual((await f('/empresas', { token: T.chat })).status, 403);
-  assert.deepStrictEqual(await (await f('/empresas', { token: T.cliente })).json(), [{ id: 'empresa_1', nome: 'empresa_1', modulos: { reservas: true, conhecimento: true } }]);
+  assert.deepStrictEqual(await (await f('/empresas', { token: T.cliente })).json(), [{ id: 'empresa_1', nome: 'empresa_1', workspaceId: null, modulos: { reservas: true, conhecimento: true } }]);
   await f('/empresas/empresa_1/reservas', { token: T.chat, method: 'POST', body: res, headers: { 'Idempotency-Key': 'a' } });
   const lista = await (await f('/empresas/empresa_1/reservas?data=2026-11-20', { token: T.cliente })).json();
   assert.strictEqual(lista.length, 1);
@@ -571,7 +575,7 @@ test('nome do agente e renomear empresa', async () => {
   const ok = await ren(T.cliente, '  Cantina Central ');
   assert.strictEqual(ok.status, 200);
   assert.deepStrictEqual(await ok.json(), { id: 'empresa_1', nome: 'Cantina Central', modulos: { reservas: true, conhecimento: true } });
-  assert.deepStrictEqual(await (await f('/empresas', { token: T.cliente })).json(), [{ id: 'empresa_1', nome: 'Cantina Central', modulos: { reservas: true, conhecimento: true } }]);
+  assert.deepStrictEqual(await (await f('/empresas', { token: T.cliente })).json(), [{ id: 'empresa_1', nome: 'Cantina Central', workspaceId: null, modulos: { reservas: true, conhecimento: true } }]);
   assert.strictEqual((await f('/empresas/XX', { token: T.cliente, method: 'PATCH', body: { nome: 'a' } })).status, 404);
   const h = await (await f('/empresas/empresa_1/historico?entidade=empresa', { token: T.cliente })).json();
   assert.deepStrictEqual([h[0].antes, h[0].depois], [{ nome: 'empresa_1' }, { nome: 'Cantina Central' }]);
@@ -1043,7 +1047,7 @@ test('CORS: preflight de origem permitida responde 204 com métodos, cabeçalhos
   const r = await f('/empresas/empresa_1/reservas', { method: 'OPTIONS', headers: { Origin: 'https://b.exemplo.com', 'Access-Control-Request-Method': 'POST' } });
   assert.strictEqual(r.status, 204);
   assert.strictEqual(r.headers.get('access-control-allow-origin'), 'https://b.exemplo.com');
-  assert.strictEqual(r.headers.get('access-control-allow-methods'), 'GET, POST, PATCH, DELETE, OPTIONS');
+  assert.strictEqual(r.headers.get('access-control-allow-methods'), 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   assert.strictEqual(r.headers.get('access-control-allow-headers'), 'Authorization, Content-Type, Idempotency-Key, X-Operador');
   assert.strictEqual(r.headers.get('access-control-max-age'), '600');
   assert.strictEqual(r.headers.get('access-control-allow-credentials'), null);
@@ -1389,6 +1393,15 @@ test('D1: a bateria do núcleo preserva respostas e ordem de chaves da memória'
   assert.strictEqual(JSON.stringify(d1), JSON.stringify(esperado));
 });
 
+test('Postgres: a bateria do núcleo preserva respostas e ordem de chaves da memória', INTERNO, async (t) => {
+  const { abrirPostgres } = require('./auxiliar/postgres.cjs');
+  const { abrir } = await abrirPostgres(t);
+  const ctx = nucleoMod.criarContexto({ store: abrir(), tokens: { integracao: 'ti-bat' } });
+  const esperado = await bateria(chamarTratar(ctxCom(plataformaNode())));
+  const pg = await bateria(chamarTratar(ctx));
+  assert.strictEqual(JSON.stringify(pg), JSON.stringify(esperado));
+});
+
 test('núcleo: a mesma bateria pelo servidor Node (adaptador) devolve a mesma transcrição', INTERNO, async () => {
   const noNucleo = await bateria(chamarTratar(ctxCom(plataformaNode())));
   const s = criarStore();
@@ -1439,7 +1452,7 @@ test('núcleo sem Node: nenhum arquivo de src/ (fora de src/node/) usa require(,
   const dir = path.join(__dirname, '..', 'src');
   const arquivos = fs.readdirSync(dir).filter((f) => f.endsWith('.js'));
   assert.ok(arquivos.includes('nucleo.js') && arquivos.includes('repositorio.js') && arquivos.includes('plataforma.js'));
-  const semComentarios = (txt) => txt.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.replace(/(^|[^:'"`\\])\/\/.*$/, '$1')).join('\n');
+  const semComentarios = (txt) => txt.replace(/\/\*[\s\S]*?\*\//g, '').split(/\r?\n/).map((l) => l.replace(/(^|[^:'"`\\])\/\/.*$/, '$1')).join('\n');
   const proibidos = [/\brequire\(/, /node:/, /\bBuffer\b/, /\bprocess\./];
   for (const f of arquivos) {
     const codigo = semComentarios(fs.readFileSync(path.join(dir, f), 'utf8'));
@@ -1455,6 +1468,11 @@ function testeRepositorio(nome, verificar) {
     const { abrirD1 } = require('./auxiliar/d1.cjs');
     const d1 = await abrirD1(t);
     await verificar(d1.abrir);
+  });
+  test(`Postgres: ${nome}`, INTERNO, async (t) => {
+    const { abrirPostgres } = require('./auxiliar/postgres.cjs');
+    const pg = await abrirPostgres(t);
+    await verificar(pg.abrir);
   });
 }
 

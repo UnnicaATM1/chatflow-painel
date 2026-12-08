@@ -4,7 +4,16 @@
 use one_store::{Credencial, Json};
 use sha2::{Digest, Sha256};
 
-pub const PAPEIS_USUARIO: [&str; 3] = ["equipe", "admin", "superadmin"];
+pub const PAPEIS_USUARIO: [&str; 3] = ["equipe", "gestor", "adm"];
+
+/// Nomes antigos (superadmin, admin) continuam aceitos na entrada: viram adm e gestor.
+pub fn normalizar_papel(papel: &str) -> &str {
+    match papel {
+        "superadmin" => "adm",
+        "admin" => "gestor",
+        outro => outro,
+    }
+}
 /// Teto do Workers; o mesmo valor do JavaScript.
 pub const ITERACOES_PBKDF2: u32 = 100_000;
 pub const SENHA_MINIMA: usize = 10;
@@ -168,9 +177,9 @@ pub fn validar_novo_usuario(b: &Json) -> Result<NovoUsuario, String> {
     if !email_valido(&email) {
         return Err("e-mail inválido".into());
     }
-    let papel = o.get("papel").and_then(Json::as_str).unwrap_or("");
+    let papel = normalizar_papel(o.get("papel").and_then(Json::as_str).unwrap_or(""));
     if !PAPEIS_USUARIO.contains(&papel) {
-        return Err("papel deve ser equipe, admin ou superadmin".into());
+        return Err("papel deve ser equipe, gestor ou adm".into());
     }
     if let Some(e) = validar_senha_nova(o.get("senha")) {
         return Err(e);
@@ -201,8 +210,8 @@ pub fn lista_de_ids(v: Option<&Json>) -> Option<Vec<String>> {
     Some(saida)
 }
 
-pub fn eh_superadmin(papel: &str) -> bool {
-    papel == "superadmin" || papel == "integracao"
+pub fn eh_adm(papel: &str) -> bool {
+    normalizar_papel(papel) == "adm" || papel == "integracao"
 }
 
 #[cfg(test)]

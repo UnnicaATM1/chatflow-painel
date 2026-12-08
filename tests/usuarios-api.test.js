@@ -64,6 +64,18 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     assert.equal(ultimo.status, 429);
   });
 
+  test(`nomes antigos das camadas (superadmin, admin) ainda são aceitos e viram adm e gestor (${modo})`, async (t) => {
+    const { chamar, criarUsuario, su } = await preparar(modo, t);
+    assert.equal((await criarUsuario('Ana', 'superadmin', [])).papel, 'adm');
+    const bia = await criarUsuario('Bia', 'admin', []);
+    assert.equal(bia.papel, 'gestor');
+    const r = await chamar('PATCH', `/usuarios/${bia.id}`, { ...su, corpo: { papel: 'superadmin' } });
+    assert.equal(r.corpo.papel, 'adm');
+    const ruim = await chamar('POST', '/usuarios', { ...su, corpo: { nome: 'Cris', email: 'cris@x.com', papel: 'dono', senha: 'senha-longa-123', empresas: [] } });
+    assert.equal(ruim.status, 400);
+    assert.deepEqual(ruim.corpo, { erro: 'papel deve ser equipe, gestor ou adm' });
+  });
+
   test(`equipe: só vê a empresa liberada e não acessa API, Histórico, usuários nem criar empresa (${modo})`, async (t) => {
     const { chamar, e1, e2, criarUsuario, entrar } = await preparar(modo, t);
     await criarUsuario('Ana', 'equipe', [e1]);
@@ -84,10 +96,10 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     assert.deepEqual(eu.corpo.empresas, [e1]);
   });
 
-  test(`Configuração pede a senha de novo para equipe e admin; superadmin não (${modo})`, async (t) => {
+  test(`Configuração pede a senha de novo para equipe e gestor; adm não (${modo})`, async (t) => {
     const { chamar, e1, relogio, criarUsuario, entrar } = await preparar(modo, t);
     await criarUsuario('Ana', 'equipe', [e1]);
-    await criarUsuario('Cris', 'superadmin', []);
+    await criarUsuario('Cris', 'adm', []);
     const ana = (await entrar('Ana')).corpo.token;
     const antes = await chamar('PATCH', `/empresas/${e1}`, { token: ana, corpo: { nome: 'Alfa 2' } });
     assert.equal(antes.status, 403);
@@ -103,7 +115,7 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
 
   test(`histórico grava o nome real e ignora X-Operador (${modo})`, async (t) => {
     const { chamar, e1, criarUsuario, entrar } = await preparar(modo, t);
-    await criarUsuario('Bia', 'admin', [e1]);
+    await criarUsuario('Bia', 'gestor', [e1]);
     const bia = (await entrar('Bia')).corpo.token;
     await chamar('POST', '/eu/reautenticar', { token: bia, corpo: { senha: SENHA } });
     const r = await chamar('PATCH', `/empresas/${e1}`, { token: bia, corpo: { nome: 'Alfa Bia' }, headers: { 'x-operador': 'Cris' } });
@@ -113,14 +125,14 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     const ev = hist.corpo.find((e) => e.acao === 'editada');
     assert.equal(ev.operador, 'Bia');
     assert.equal(ev.usuarioNome, 'Bia');
-    assert.equal(ev.papel, 'admin');
+    assert.equal(ev.papel, 'gestor');
     assert.ok(ev.usuarioId);
   });
 
-  test(`desativar usuário derruba a sessão na hora e o último superadmin não sai (${modo})`, async (t) => {
+  test(`desativar usuário derruba a sessão na hora e o último adm não sai (${modo})`, async (t) => {
     const { chamar, e1, su, criarUsuario, entrar } = await preparar(modo, t);
     const ana = await criarUsuario('Ana', 'equipe', [e1]);
-    const cris = await criarUsuario('Cris', 'superadmin', []);
+    const cris = await criarUsuario('Cris', 'adm', []);
     const token = (await entrar('Ana')).corpo.token;
     assert.equal((await chamar('GET', '/eu', { token })).status, 200);
     assert.equal((await chamar('PATCH', `/usuarios/${ana.id}`, { ...su, corpo: { ativo: false } })).status, 200);
@@ -128,7 +140,7 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     assert.equal((await entrar('Ana')).status, 401, 'usuário inativo não entra');
     const bloqueio = await chamar('PATCH', `/usuarios/${cris.id}`, { ...su, corpo: { ativo: false } });
     assert.equal(bloqueio.status, 409);
-    const rebaixar = await chamar('PATCH', `/usuarios/${cris.id}`, { ...su, corpo: { papel: 'admin' } });
+    const rebaixar = await chamar('PATCH', `/usuarios/${cris.id}`, { ...su, corpo: { papel: 'gestor' } });
     assert.equal(rebaixar.status, 409);
   });
 
@@ -148,10 +160,10 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     assert.equal((await chamar('GET', '/eu', { token: a })).status, 401);
   });
 
-  test(`excluir empresa: admin confirma com a própria senha; equipe não pode (${modo})`, async (t) => {
+  test(`excluir empresa: gestor confirma com a própria senha; equipe não pode (${modo})`, async (t) => {
     const { chamar, e1, criarUsuario, entrar } = await preparar(modo, t);
     await criarUsuario('Ana', 'equipe', [e1]);
-    await criarUsuario('Bia', 'admin', [e1]);
+    await criarUsuario('Bia', 'gestor', [e1]);
     const ana = (await entrar('Ana')).corpo.token;
     const bia = (await entrar('Bia')).corpo.token;
     assert.equal((await chamar('POST', `/empresas/${e1}/excluir`, { token: ana, corpo: { senha: SENHA, confirmarNome: 'Alfa' } })).status, 403);

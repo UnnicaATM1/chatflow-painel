@@ -53,9 +53,9 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
   test(`usuários: atualizar nome, papel, ativo e empresas; ignorar empresa inexistente (${modo})`, async (t) => {
     const s = await criar(modo, t);
     const u = await s.usuarioCriar(novo());
-    const a = await s.usuarioAtualizar(u.id, { nome: 'Ana B', papel: 'admin', ativo: false, empresas: ['empresa_2', 'empresa_inexistente'] });
+    const a = await s.usuarioAtualizar(u.id, { nome: 'Ana B', papel: 'gestor', ativo: false, empresas: ['empresa_2', 'empresa_inexistente'] });
     assert.equal(a.nome, 'Ana B');
-    assert.equal(a.papel, 'admin');
+    assert.equal(a.papel, 'gestor');
     assert.equal(a.ativo, false);
     assert.deepEqual(a.empresas, ['empresa_2']);
     assert.equal(await s.usuarioAtualizar('nada', { nome: 'x' }), null);
@@ -64,7 +64,7 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
 
   test(`usuários: senha, login e superadmins ativos (${modo})`, async (t) => {
     const s = await criar(modo, t);
-    const u = await s.usuarioCriar(novo({ papel: 'superadmin' }));
+    const u = await s.usuarioCriar(novo({ papel: 'adm' }));
     assert.equal(await s.usuarioSenhaDefinir(u.id, { senhaHash: 'c'.repeat(64), salt: 'd'.repeat(32), iteracoes: 100000 }), true);
     assert.equal((await s.usuarioObter(u.id)).senhaHash, 'c'.repeat(64));
     assert.equal(await s.usuarioSenhaDefinir('nada', cred), false);

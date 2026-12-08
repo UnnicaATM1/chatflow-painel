@@ -1,7 +1,10 @@
 // Usuários: senha (PBKDF2-SHA256 por Web Crypto), validações e papéis. Só JS padrão e Web API:
 // roda no Node, no Worker e no navegador. Nenhuma senha, hash ou token é registrado em log.
 
-export const PAPEIS_USUARIO = ['equipe', 'admin', 'superadmin'];
+export const PAPEIS_USUARIO = ['equipe', 'gestor', 'adm'];
+// Nomes antigos (superadmin, admin) continuam aceitos na leitura e na entrada: viram adm e gestor.
+const PAPEIS_ANTIGOS = Object.freeze({ superadmin: 'adm', admin: 'gestor' });
+export const normalizarPapel = (p) => (typeof p === 'string' && Object.hasOwn(PAPEIS_ANTIGOS, p) ? PAPEIS_ANTIGOS[p] : p);
 export const ITERACOES_PBKDF2 = 100000; // teto do Workers
 export const SENHA_MINIMA = 10;
 export const SENHA_MAXIMA = 200;
@@ -52,14 +55,15 @@ export function validarNovoUsuario(b) {
   if (!nome || nome.length > 80) return { erro: 'nome de 1 a 80 caracteres' };
   const email = normalizarEmail(b.email);
   if (!emailValido(email)) return { erro: 'e-mail inválido' };
-  if (!PAPEIS_USUARIO.includes(b.papel)) return { erro: 'papel deve ser equipe, admin ou superadmin' };
+  const papel = normalizarPapel(b.papel);
+  if (!PAPEIS_USUARIO.includes(papel)) return { erro: 'papel deve ser equipe, gestor ou adm' };
   const erroSenha = validarSenhaNova(b.senha);
   if (erroSenha) return { erro: erroSenha };
   const empresas = b.empresas === undefined ? [] : b.empresas;
   if (!Array.isArray(empresas) || empresas.some((x) => typeof x !== 'string')) return { erro: 'empresas deve ser uma lista de ids' };
-  return { nome, email, papel: b.papel, empresas: [...new Set(empresas)] };
+  return { nome, email, papel, empresas: [...new Set(empresas)] };
 }
 
-// Papéis de sessão: equipe < admin < superadmin. Os tokens do env mapeiam: cliente = equipe de emergência, integracao = superadmin.
-export const ehSuperadmin = (papel) => papel === 'superadmin' || papel === 'integracao';
-export const ehAdmin = (papel) => papel === 'admin' || ehSuperadmin(papel);
+// Papéis de sessão: equipe < gestor < adm. Os tokens do env mapeiam: cliente = equipe de emergência, integracao = adm.
+export const ehAdm = (papel) => normalizarPapel(papel) === 'adm' || papel === 'integracao';
+export const ehGestor = (papel) => normalizarPapel(papel) === 'gestor' || ehAdm(papel);

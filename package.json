@@ -16,7 +16,9 @@
     "node": ">=22.13.0 <23 || >=23.4.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.2",
     "esbuild": "0.28.2",
-    "miniflare": "4.20260730.0"
+    "miniflare": "4.20260730.0",
+    "pg": "8.23.1"
   }
 }
