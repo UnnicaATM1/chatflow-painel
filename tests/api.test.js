@@ -211,7 +211,7 @@ test('edição e mapa só para staff, com permissão por campo', async () => {
 test('listagens, estrutura, edição de mesa e front estático', async () => {
   const { f, fechar } = await subir();
   assert.strictEqual((await f('/empresas', { token: T.chat })).status, 403);
-  assert.deepStrictEqual(await (await f('/empresas', { token: T.cliente })).json(), [{ id: 'empresa_1', nome: 'empresa_1', modulos: { reservas: true, conhecimento: true } }]);
+  assert.deepStrictEqual(await (await f('/empresas', { token: T.cliente })).json(), [{ id: 'empresa_1', nome: 'empresa_1', workspaceId: null, modulos: { reservas: true, conhecimento: true } }]);
   await f('/empresas/empresa_1/reservas', { token: T.chat, method: 'POST', body: res, headers: { 'Idempotency-Key': 'a' } });
   const lista = await (await f('/empresas/empresa_1/reservas?data=2026-11-20', { token: T.cliente })).json();
   assert.strictEqual(lista.length, 1);
@@ -575,7 +575,7 @@ test('nome do agente e renomear empresa', async () => {
   const ok = await ren(T.cliente, '  Cantina Central ');
   assert.strictEqual(ok.status, 200);
   assert.deepStrictEqual(await ok.json(), { id: 'empresa_1', nome: 'Cantina Central', modulos: { reservas: true, conhecimento: true } });
-  assert.deepStrictEqual(await (await f('/empresas', { token: T.cliente })).json(), [{ id: 'empresa_1', nome: 'Cantina Central', modulos: { reservas: true, conhecimento: true } }]);
+  assert.deepStrictEqual(await (await f('/empresas', { token: T.cliente })).json(), [{ id: 'empresa_1', nome: 'Cantina Central', workspaceId: null, modulos: { reservas: true, conhecimento: true } }]);
   assert.strictEqual((await f('/empresas/XX', { token: T.cliente, method: 'PATCH', body: { nome: 'a' } })).status, 404);
   const h = await (await f('/empresas/empresa_1/historico?entidade=empresa', { token: T.cliente })).json();
   assert.deepStrictEqual([h[0].antes, h[0].depois], [{ nome: 'empresa_1' }, { nome: 'Cantina Central' }]);

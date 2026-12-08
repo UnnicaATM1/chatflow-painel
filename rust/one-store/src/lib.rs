@@ -10,7 +10,7 @@ pub mod plataforma;
 pub use memoria::{Memoria, iguais_tempo_constante};
 pub use modelo::{
     Ambiente, Chave, Credencial, Empresa, Membro, Mesa, Modulos, Reserva, Sessao, SessaoAcesso,
-    TokenConsumido, Usuario,
+    TokenConsumido, Usuario, Workspace,
 };
 pub use plataforma::{Plataforma, iso_ms};
 pub use serde_json::Value as Json;
@@ -254,69 +254,99 @@ pub trait Repositorio: Send + Sync {
         exceto: Option<&str>,
     ) -> impl Future<Output = ()> + Send;
 
-    // ---------- acesso pelo iFrame do NicoChat (contrato F, docs/contrato-acesso.md) ----------
-    /// Id da empresa vinculada a este workspace do NicoChat.
-    fn workspace_id_por_nicochat(
+    // ---------- acesso pelo iFrame do NicoChat (contrato F v2, docs/contrato-acesso.md) ----------
+    // Membros, tokens, sessões e tentativas são POR WORKSPACE; a empresa só carrega o `workspace_id`.
+    /// `Err("workspace_existente")`.
+    fn workspace_criar(
         &self,
-        nicochat: &str,
-    ) -> impl Future<Output = Option<String>> + Send;
-    /// Workspace do NicoChat vinculado à empresa, se houver.
+        id: &str,
+        nome: &str,
+    ) -> impl Future<Output = Result<Workspace, &'static str>> + Send;
+    fn workspace_obter(&self, id: &str) -> impl Future<Output = Option<Workspace>> + Send;
+    fn workspace_listar(&self) -> impl Future<Output = Vec<Workspace>> + Send;
+    fn workspace_renomear(
+        &self,
+        id: &str,
+        nome: &str,
+    ) -> impl Future<Output = Option<Workspace>> + Send;
+    /// `Err("workspace_com_empresas" | "nao_encontrado")`. Remove membros, tokens e sessões.
+    fn workspace_remover(&self, id: &str) -> impl Future<Output = Result<(), &'static str>> + Send;
+    fn empresa_listar_do_workspace(
+        &self,
+        workspace: &str,
+    ) -> impl Future<Output = Vec<Empresa>> + Send;
+    /// `Err("nao_encontrado" | "workspace_inexistente")`. Mover a empresa tira as permissões dela nos membros.
+    fn empresa_workspace_definir(
+        &self,
+        empresa: &str,
+        workspace: Option<&str>,
+    ) -> impl Future<Output = Result<(), &'static str>> + Send;
+    /// Compatibilidade: workspace da empresa.
     fn empresa_nicochat_obter(&self, empresa: &str) -> impl Future<Output = Option<String>> + Send;
-    /// `Err("nicochat_em_uso" | "nao_encontrado")`. `None` desvincula.
+    /// Compatibilidade: liga a empresa ao workspace (criando-o, com o id por nome, se não existir). `None` desliga.
+    /// `Err("nao_encontrado")`.
     fn empresa_nicochat_definir(
         &self,
         empresa: &str,
         nicochat: Option<&str>,
     ) -> impl Future<Output = Result<(), &'static str>> + Send;
-    /// `Err(())` se o e-mail (em minúsculas) já existe na empresa. Nasce ativo e sem senha.
+    /// `Err("email_duplicado" | "empresa_fora_do_workspace" | "workspace_inexistente")`. Nasce ativo e sem senha.
+    /// Para `adm` a lista de empresas é ignorada (fica vazia).
     fn membro_criar(
         &self,
-        empresa: &str,
+        workspace: &str,
         email: &str,
         nome: &str,
         papel: &str,
-    ) -> impl Future<Output = Result<Membro, ()>> + Send;
+        empresas: &[String],
+    ) -> impl Future<Output = Result<Membro, &'static str>> + Send;
     fn membro_por_email(
         &self,
-        empresa: &str,
+        workspace: &str,
         email: &str,
     ) -> impl Future<Output = Option<Membro>> + Send;
-    fn membro_obter(&self, empresa: &str, id: &str) -> impl Future<Output = Option<Membro>> + Send;
-    fn membro_listar(&self, empresa: &str) -> impl Future<Output = Vec<Membro>> + Send;
+    fn membro_obter(
+        &self,
+        workspace: &str,
+        id: &str,
+    ) -> impl Future<Output = Option<Membro>> + Send;
+    fn membro_listar(&self, workspace: &str) -> impl Future<Output = Vec<Membro>> + Send;
+    /// `Ok(None)` se o membro não existe; `Err("empresa_fora_do_workspace")`.
     fn membro_atualizar(
         &self,
-        empresa: &str,
+        workspace: &str,
         id: &str,
         nome: Option<String>,
         papel: Option<String>,
         ativo: Option<bool>,
-    ) -> impl Future<Output = Option<Membro>> + Send;
+        empresas: Option<Vec<String>>,
+    ) -> impl Future<Output = Result<Option<Membro>, &'static str>> + Send;
     /// Grava senha e, se vier, o nome na mesma operação.
     fn membro_senha_definir(
         &self,
-        empresa: &str,
+        workspace: &str,
         id: &str,
         c: Credencial,
         nome: Option<String>,
     ) -> impl Future<Output = bool> + Send;
     fn membro_nome_definir(
         &self,
-        empresa: &str,
+        workspace: &str,
         id: &str,
         nome: &str,
     ) -> impl Future<Output = Option<Membro>> + Send;
     fn membro_login_marcar(
         &self,
-        empresa: &str,
+        workspace: &str,
         id: &str,
         quando: &str,
     ) -> impl Future<Output = ()> + Send;
-    fn membro_remover(&self, empresa: &str, id: &str) -> impl Future<Output = bool> + Send;
+    fn membro_remover(&self, workspace: &str, id: &str) -> impl Future<Output = bool> + Send;
     fn adm_email_existe(&self, email: &str) -> impl Future<Output = bool> + Send;
     fn adm_email_adicionar(&self, email: &str) -> impl Future<Output = ()> + Send;
     fn token_senha_criar(
         &self,
-        empresa: &str,
+        workspace: &str,
         membro_id: &str,
         tipo: &str,
         token_hash: &str,
@@ -324,7 +354,7 @@ pub trait Repositorio: Send + Sync {
     ) -> impl Future<Output = ()> + Send;
     fn tokens_senha_invalidar(
         &self,
-        empresa: &str,
+        workspace: &str,
         membro_id: &str,
     ) -> impl Future<Output = ()> + Send;
     /// Uso único: devolve o token uma só vez; vencido, usado ou inexistente dá `None`.
@@ -347,25 +377,25 @@ pub trait Repositorio: Send + Sync {
     fn acesso_sessao_remover(&self, hash: &str) -> impl Future<Output = ()> + Send;
     fn acesso_sessoes_remover_do_membro(
         &self,
-        empresa: &str,
+        workspace: &str,
         membro_id: &str,
     ) -> impl Future<Output = ()> + Send;
     /// `(n erros, bloqueado até ms)`.
     fn tentativas_login_obter(
         &self,
-        empresa: &str,
+        workspace: &str,
         email: &str,
     ) -> impl Future<Output = Option<(u32, i64)>> + Send;
     fn tentativas_login_registrar(
         &self,
-        empresa: &str,
+        workspace: &str,
         email: &str,
         n: u32,
         ate: i64,
     ) -> impl Future<Output = ()> + Send;
     fn tentativas_login_limpar(
         &self,
-        empresa: &str,
+        workspace: &str,
         email: &str,
     ) -> impl Future<Output = ()> + Send;
 

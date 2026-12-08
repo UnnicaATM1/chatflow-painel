@@ -50,6 +50,8 @@ pub struct Empresa {
     pub ambientes: Vec<Ambiente>,
     pub modulos: Modulos,
     pub chave: Option<Chave>,
+    /// Workspace do NicoChat a que a empresa pertence (`None` só no legado).
+    pub workspace_id: Option<String>,
 }
 
 impl Empresa {
@@ -67,6 +69,7 @@ impl Empresa {
             ambientes,
             modulos,
             chave: None,
+            workspace_id: None,
         }
     }
 
@@ -130,13 +133,13 @@ impl Empresa {
             .get("agente")
             .cloned()
             .unwrap_or_else(|| Json::Object(serde_json::Map::new()));
-        Ok(Self::nova(
-            &texto("id")?,
-            &texto("nome")?,
-            agente,
-            ambientes,
-            modulos,
-        ))
+        let mut e = Self::nova(&texto("id")?, &texto("nome")?, agente, ambientes, modulos);
+        e.workspace_id = v
+            .get("workspaceId")
+            .and_then(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        Ok(e)
     }
 }
 
@@ -206,6 +209,15 @@ pub struct Membro {
     pub salt: Option<String>,
     pub iteracoes: Option<u32>,
     pub ultimo_login: Option<String>,
+    /// Empresas que o membro pode ver (vazio para adm: ele vê todas as do workspace).
+    pub empresas: Vec<String>,
+}
+
+/// Workspace do NicoChat: unidade de login (o id é o `workspace_id` que o NicoChat envia).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Workspace {
+    pub id: String,
+    pub nome: String,
 }
 
 impl Membro {
@@ -217,7 +229,7 @@ impl Membro {
     pub fn publico(&self) -> crate::Json {
         serde_json::json!({
             "id": self.id, "email": self.email, "nome": self.nome, "papel": self.papel,
-            "ativo": self.ativo, "temSenha": self.tem_senha(),
+            "ativo": self.ativo, "temSenha": self.tem_senha(), "empresas": self.empresas,
         })
     }
 }
@@ -232,6 +244,8 @@ pub struct SessaoAcesso {
     pub criada_em: String,
     pub expira_em: String,
     pub reautenticado_em: Option<String>,
+    /// Empresas permitidas, resolvidas na hora da leitura (adm = todas do workspace). Ao criar, vai vazio.
+    pub empresas: Vec<String>,
 }
 
 /// O que um token de convite ou redefinição consumido revela.

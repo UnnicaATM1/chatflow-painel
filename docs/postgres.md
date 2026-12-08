@@ -125,3 +125,19 @@ foi executado contra o D1 nem contra um Postgres de verdade.
 `tests/contrato-acesso.test.js` roda os mesmos testes nos 4 modos. **A 0007 do D1 e do SQLite precisa ser aplicada antes de
 publicar** o código novo (o `empresaCriar` e o histórico já usam as colunas `nicochat_workspace_id` e `ator_*`).
 No SQLite/D1 as sessões novas ficam em `sessoes_acesso` (as tabelas `sessoes` e `usuarios` antigas continuam como estão).
+
+## Workspace com várias empresas (TASK-009, migração 0008)
+
+`docs/contrato-acesso.md` versão 2. A migração `0008_workspaces.sql` existe nos três bancos (`db/migrations`,
+`src/d1/migrations`, `db/postgres/migrations`) e preserva os dados:
+
+- **Postgres:** a tabela antiga `workspaces` (que era a empresa) vira `empresas`; `workspace_id` vira `empresa_id` nas tabelas de
+  negócio (ambientes, mesas, reservas, reservas_codigos, idempotencia, conhecimento, historico); nasce a `workspaces` nova.
+  `membros`, `tokens_senha`, `sessoes` e `tentativas_login` são recriadas por workspace, e `membro_empresas` guarda as empresas
+  que cada gestor ou equipe vê (FK composta: a empresa tem de ser do mesmo workspace). RLS e FORCE valem nas tabelas novas.
+- **Dados antigos:** cada empresa com `nicochat_workspace_id` vira (ou entra em) o workspace de mesmo id (nome = o id);
+  empresa sem vínculo fica com `workspace_id` nulo (legado). Membros de empresa legado são removidos junto com seus tokens e
+  sessões; gestor e equipe passam a ver a empresa onde estavam; o adm não tem linhas em `membro_empresas` (vê todas).
+- `nicochat_workspace_id` deixa de ser único e fica só de compatibilidade (`empresaNicochatDefinir` cria o workspace e liga a empresa).
+- `scripts/d1-para-postgres.mjs` exige a origem com a 0008 aplicada; usuários antigos viram um membro por (workspace, e-mail).
+- Testes: `tests/contrato-acesso.test.js` (4 modos), `tests/migracao-workspaces.test.js` (SQLite e PGlite, com dados antigos).

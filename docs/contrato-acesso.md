@@ -1,48 +1,44 @@
-# Contrato F: membros, convites, sessões de acesso e tentativas (TASK-007)
+# Contrato F, versão 2: workspace com várias empresas (TASK-009)
 
-Interface async IGUAL nos repositórios memória, SQLite, D1 e Postgres. `empresa` = id da empresa = workspace do ChatFlow.
-`papel` no JS é `adm | gestor | equipe` (no Postgres a coluna se chama `camada`; conversão em `src/postgres/camadas.js`).
-Datas são strings ISO. Nada daqui registra senha ou token em claro: só `senhaHash`/`tokenHash`. Toda consulta é filtrada por empresa.
+Interface async IGUAL nos repositórios memória, SQLite, D1 e Postgres. Substitui a versão 1 (TASK-007), em que workspace = empresa.
+Datas ISO; `ate` das tentativas em ms. `papel` = `adm | gestor | equipe` (no Postgres a coluna é `camada`, ver `src/postgres/camadas.js`).
+Nada registra senha ou token em claro: só `senhaHash`/`tokenHash`.
 
-## Vínculo com o NicoChat
-- `workspaceIdPorNicochat(nicochatWorkspaceId)` -> id da empresa | null
-- `empresaNicochatObter(empresa)` -> valor do vínculo | null
-- `empresaNicochatDefinir(empresa, nicochatWorkspaceId|null)` -> `{ ok:true }` | `{ erro:'nicochat_em_uso' | 'nao_encontrado' }`
-- `empresaCriar({... nicochatWorkspaceId})` aceita o vínculo (ausente preserva o existente).
+## Modelo
+- **workspace**: id = workspace_id do NicoChat (texto, ex.: o de teste) + nome. É a unidade de login: membros, senha, convites, tokens, sessões e tentativas são POR WORKSPACE.
+- **empresa**: continua como hoje (agente, ambientes, mesas, reservas, chave de API, canal NicoChat, histórico). Ganha `workspaceId` (anulável só para legado). Todo dado de negócio continua isolado por `empresa_id`.
+- **membro**: pertence a um workspace; e-mail único por workspace; `adm` enxerga todas as empresas do workspace; `gestor` e `equipe` só as listadas em `membro_empresas`.
+- **Legado**: empresa com `workspaceId = null` só é vista pelo adm global (e-mail em `adm_emails`) e pelos tokens do ambiente. A camada de rotas decide; o repositório só filtra o que lhe pedem.
+- Postgres: a tabela `workspaces` DEIXA de ser a empresa. A migração 0008 renomeia a antiga para `empresas` (colunas de negócio `workspace_id` -> `empresa_id`) e cria a nova `workspaces`.
 
-## Membros (pré-cadastro por gestor ou adm; nasce sem senha = convidado)
-- `membroCriar(empresa, { id?, email, nome, papel, senhaHash?, salt?, iteracoes? })` -> `{ id, email, nome, papel, ativo, temSenha }` | `{ erro:'email_duplicado' }` (e-mail em minúsculas, único por empresa)
-- `membroPorEmail(empresa, email)` -> `{ id, email, nome, papel, ativo, temSenha, senhaHash, salt, iteracoes, ultimoLogin }` | null (só para a camada de rotas; nunca devolver as credenciais)
-- `membroObter(empresa, id)` -> igual | null
-- `membroListar(empresa)` -> `[{ id, email, nome, papel, ativo, temSenha }]` sem credenciais
-- `membroAtualizar(empresa, id, { nome?, papel?, ativo? })` -> membro público | null
-- `membroSenhaDefinir(empresa, id, { senhaHash, salt, iteracoes, nome? })` -> boolean (com `nome`, grava senha e nome na mesma operação)
-- `membroNomeDefinir(empresa, id, nome)` -> membro público | null
-- `membroLoginMarcar(empresa, id, iso)`; `membroRemover(empresa, id)` -> boolean (apaga sessões e tokens do membro)
+## Workspaces
+- `workspaceCriar({ id, nome })` -> `{ id, nome }` | `{ erro:'workspace_existente' }`
+- `workspaceObter(id)` -> `{ id, nome }` | null; `workspaceListar()` -> lista; `workspaceRenomear(id, nome)` -> workspace | null
+- `workspaceRemover(id)` -> `{ ok:true }` | `{ erro:'workspace_com_empresas' }` (só vazio de empresas; remove membros, tokens, sessões)
+- `empresaListarDoWorkspace(workspaceId)` -> empresas (mesma forma de `empresaListar`)
+- `empresaWorkspaceDefinir(empresa, workspaceId|null)` -> `{ ok:true }` | `{ erro:'nao_encontrado' | 'workspace_inexistente' }`. Mover empresa de workspace remove as permissões dela em `membro_empresas`.
+- `empresaCriar({... workspaceId})` aceita o vínculo (ausente preserva).
+- Compatibilidade: `workspaceIdPorNicochat(id)` -> id do workspace se existir, senão null (antes devolvia empresa). `empresaNicochatDefinir(empresa, id|null)` continua: cria o workspace se não existir (nome = id) e liga a empresa; `null` desliga. Rota antiga pode virar compatibilidade.
 
-## E-mails ADM (acesso total; a tabela só tem e-mails, nunca no código)
-- `admEmailExiste(email)` -> boolean (e-mail em minúsculas)
-- `admEmailAdicionar(email)` -> void (idempotente; usado por script e testes)
-Um ADM sem pré-cadastro entra em qualquer workspace: a camada de rotas cria o membro `adm` convidado na hora (membroCriar) e segue o fluxo de convite.
+## Membros (todas as funções recebem `workspace`, não empresa)
+- `membroCriar(workspace, { id?, email, nome, papel, empresas?, senhaHash?, salt?, iteracoes? })` -> `{ id, email, nome, papel, ativo, temSenha, empresas }` | `{ erro:'email_duplicado' | 'empresa_fora_do_workspace' }`
+- `membroPorEmail(workspace, email)` -> membro + `senhaHash, salt, iteracoes, ultimoLogin` | null
+- `membroObter(workspace, id)`, `membroListar(workspace)` (sem credenciais; `empresas` = ids permitidas, vazio para adm)
+- `membroAtualizar(workspace, id, { nome?, papel?, ativo?, empresas? })` -> membro | null | `{ erro:'empresa_fora_do_workspace' }`
+- `membroEmpresasDefinir(workspace, id, empresaIds)` -> `{ ok:true }` | `{ erro:'nao_encontrado' | 'empresa_fora_do_workspace' }` (substitui a lista)
+- `membroSenhaDefinir(workspace, id, { senhaHash, salt, iteracoes, nome? })`, `membroNomeDefinir(workspace, id, nome)`, `membroLoginMarcar(workspace, id, iso)`, `membroRemover(workspace, id)`
+- `admEmailExiste(email)`, `admEmailAdicionar(email)`
 
-## Tokens de convite e redefinição (uso único)
-- `tokenSenhaCriar(empresa, { id?, membroId, tipo:'convite'|'redefinicao', tokenHash, expiraEm })` -> void
-- `tokensSenhaInvalidar(empresa, membroId)` -> void (apaga os pendentes; chamar antes de emitir um novo)
-- `tokenSenhaConsumir(tokenHash, agoraIso)` -> `{ workspaceId, membroId, tipo }` uma única vez, atômico; vencido, usado ou inexistente: `null`
+## Tokens, sessões e tentativas (por workspace)
+- `tokenSenhaCriar(workspace, { id?, membroId, tipo, tokenHash, expiraEm })`, `tokensSenhaInvalidar(workspace, membroId)`
+- `tokenSenhaConsumir(tokenHash, agoraIso)` -> `{ workspaceId, membroId, tipo }` | null (atômico, uso único, hash único global)
+- `acessoSessaoCriar(workspace, { tokenHash, membroId|null, email, papel, criadaEm, expiraEm })`
+- `acessoSessaoPorHash(tokenHash)` -> `{ workspaceId, membroId, email, nome, papel, empresas, criadaEm, expiraEm, reautenticadoEm }` | null. `empresas` = ids permitidas resolvidos na hora da leitura: adm = todas do workspace; gestor/equipe = as listadas que ainda existem no workspace.
+- `acessoSessaoReautenticar`, `acessoSessaoRemover`, `acessoSessoesRemoverDoMembro(workspace, membroId, exceto)`, `acessoSessoesExpiradasRemover(agoraIso)`
+- `tentativasLoginObter(workspace, email)`, `tentativasLoginRegistrar(workspace, email, { n, ate })`, `tentativasLoginLimpar(workspace, email)`
 
-## Sessões de acesso (opaco; só o hash)
-- `acessoSessaoCriar(empresa, { tokenHash, membroId|null, email, papel, criadaEm, expiraEm })` -> void
-- `acessoSessaoPorHash(tokenHash)` -> `{ workspaceId, membroId, email, nome, papel, criadaEm, expiraEm, reautenticadoEm }` | null (sessão expirada já volta `null`; `nome` é o nome de tratamento do membro, ou o e-mail se não houver membro)
-- `acessoSessaoReautenticar(tokenHash, iso)`; `acessoSessaoRemover(tokenHash)`
-- `acessoSessoesRemoverDoMembro(empresa, membroId, exceto = null)`; `acessoSessoesExpiradasRemover(agoraIso)`
-As sessões e usuários globais antigos (`usuario*`, `sessao*`) continuam como estão; no Postgres seguem recusando com 501 (o fluxo novo não os usa).
+## Histórico
+Evento com `usuarioEmail`/`usuarioNome` (ator) e `empresaId` como hoje.
 
-## Tentativas de login (por empresa + e-mail)
-- `tentativasLoginObter(empresa, email)` -> `{ n, ate }` | null (`ate` = número em milissegundos, como `tentativasAdmin`); `tentativasLoginRegistrar(empresa, email, { n, ate })`; `tentativasLoginLimpar(empresa, email)`
-A regra (limite, bloqueio) fica na rota, como já é com `tentativasAdmin*`.
-
-## Histórico com autor
-O evento passado a `historicoRegistrar` pode trazer `usuarioEmail` e `usuarioNome` (cópia do momento). São guardados (Postgres: colunas `ator_email`, `ator_nome`; SQLite/D1: colunas novas `ator_email`, `ator_nome`) e `historicoListar/Obter` devolvem os mesmos campos. Sem eles, nada muda.
-
-## Migrações
-Postgres: já em `db/postgres/migrations` (0003). SQLite: `db/migrations/0007_acesso.sql`; D1: `src/d1/migrations/0007_acesso.sql` (empresas.nicochat_workspace_id UNIQUE, membros, adm_emails, tokens_senha, sessoes_acesso, tentativas_login, historico.ator_*).
+## Migração 0008 (SQLite: `db/migrations`, D1: `src/d1/migrations`, Postgres: `db/postgres/migrations`)
+Preserva tudo. Para cada empresa com `nicochat_workspace_id`: cria o workspace com esse id (nome = o id) e liga a empresa. Empresas sem vínculo ficam `workspace_id NULL` (legado). Os membros existentes passam ao workspace da sua empresa e ganham a linha em `membro_empresas` (gestor/equipe); membros de empresa sem workspace não têm como entrar e são removidos (relatar a contagem). `tokens_senha`, `sessoes_acesso` e `tentativas_login` MIGRAM com o membro para o workspace dele (sessões e tokens válidos continuam válidos; nada é esvaziado). Sessão sem membro (adm sem pré-cadastro) segue o workspace da sua empresa; se a empresa não tem workspace, a sessão é removida (relatar a contagem). `nicochat_workspace_id` fica só como coluna de compatibilidade. Empresa legado (`workspaceId` nulo) continua listada por `empresaListar` com `workspaceId: null`: a camada de rotas a mostra só ao adm e aos tokens do ambiente.

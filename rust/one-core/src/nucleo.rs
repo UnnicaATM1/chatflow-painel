@@ -290,7 +290,7 @@ struct UsuarioSessao {
 }
 
 struct AcessoSessao {
-    empresa: String,
+    workspace: String,
     membro: String,
 }
 
@@ -395,7 +395,7 @@ async fn autenticar_acesso<R: Repositorio>(ctx: &Contexto<R>, token: &str) -> Op
     }
     Some(Auth {
         acesso: Some(AcessoSessao {
-            empresa: s.workspace_id.clone(),
+            workspace: s.workspace_id.clone(),
             membro: mid.clone(),
         }),
         papel: s.papel.clone(),
@@ -404,7 +404,7 @@ async fn autenticar_acesso<R: Repositorio>(ctx: &Contexto<R>, token: &str) -> Op
             id: mid,
             nome: m.nome,
             email: s.email.clone(),
-            empresas: vec![s.workspace_id.clone()],
+            empresas: s.empresas.clone(),
         }),
         sessao_hash: Some(hash),
         reautenticado_em: s.reautenticado_em,
@@ -516,6 +516,63 @@ fn validar_modulos(b: Option<&Json>) -> Result<(Option<bool>, Option<bool>), Str
 }
 
 /// Valida o nome de uma empresa: 1 a 60 caracteres e único entre as empresas.
+/// Cria a empresa (nasce com agente vazio, sem ambientes e sem chave de API), com histórico. `workspace` liga a empresa a um workspace.
+pub(crate) async fn criar_empresa<R: Repositorio>(
+    repo: &R,
+    cors: &[(String, String)],
+    ator: &Ator,
+    b: &Json,
+    workspace: Option<&str>,
+) -> Res<Resp> {
+    let nome = validar_nome(repo, b.get("nome"), None).await?;
+    let (mr, mc) = validar_modulos(b.get("modulos")).map_err(|e| err(400, e))?;
+    let id = repo.empresa_proximo_id().await;
+    let mut modulos = Modulos::default();
+    modulos.reservas = mr.unwrap_or(modulos.reservas);
+    modulos.conhecimento = mc.unwrap_or(modulos.conhecimento);
+    let mut ag = Map::new();
+    for c in [
+        "nome",
+        "descricao",
+        "personalidade",
+        "habilidades",
+        "produtos",
+        "restricoes",
+    ] {
+        ag.insert(c.into(), "".into());
+    }
+    ag.insert(
+        "editavelPor".into(),
+        Json::Object(
+            PERMISSAO_PADRAO
+                .iter()
+                .map(|c| ((*c).to_string(), json!(["cliente", "integracao"])))
+                .collect(),
+        ),
+    );
+    let mut nova = Empresa::nova(&id, &nome, Json::Object(ag), Vec::new(), modulos);
+    nova.workspace_id = workspace.map(str::to_string);
+    let criada = repo.empresa_criar(nova).await;
+    let mut ev = vec![
+        ("empresaId", Json::from(id.clone())),
+        ("entidade", "empresa".into()),
+        ("entidadeId", id.clone().into()),
+        ("acao", "criada".into()),
+    ];
+    ev.extend(ator.pares());
+    let mut depois = json!({ "nome": nome });
+    if let Some(w) = workspace {
+        depois["workspaceId"] = w.into();
+    }
+    ev.push(("depois", depois));
+    registrar(repo, evento(ev)).await;
+    passa(
+        cors,
+        201,
+        json!({ "id": id, "nome": nome, "workspaceId": workspace, "modulos": modulos_json(criada.modulos) }),
+    )
+}
+
 async fn validar_nome<R: Repositorio>(
     repo: &R,
     bruto: Option<&Json>,
@@ -873,13 +930,8 @@ async fn rotear<R: Repositorio>(
 
     let partes: Vec<&str> = caminho.split('/').filter(|s| !s.is_empty()).collect();
     let p = |i: usize| partes.get(i).copied();
-    // Sessão do iFrame vale para UMA empresa: nunca gere usuários globais, crie empresas nem veja as excluídas.
-    let so_global = [
-        "usuarios.gerir",
-        "empresa.criar",
-        "historico.excluidas",
-        "empresas.todas",
-    ];
+    // Sessão do iFrame vale para UM workspace e só para as empresas permitidas: nunca gere usuários globais nem veja as excluídas.
+    let so_global = ["usuarios.gerir", "historico.excluidas", "empresas.todas"];
     let acesso_ativo = auth.acesso.is_some();
     let pode = |acao: &str| !(acesso_ativo && so_global.contains(&acao)) && pode_fazer(papel, acao); // quem pode o quê: permissoes.rs
     let staff = pode("painel.usar");
@@ -987,7 +1039,7 @@ async fn rotear<R: Repositorio>(
         let b = ler_corpo(req, LIMITE_CORPO).await?;
         let cred = match &auth.acesso {
             Some(a) => repo
-                .membro_obter(&a.empresa, &a.membro)
+                .membro_obter(&a.workspace, &a.membro)
                 .await
                 .and_then(|c| Some((c.salt?, c.iteracoes?, c.senha_hash?))),
             None => repo
@@ -1212,55 +1264,27 @@ async fn rotear<R: Repositorio>(
     if p(0) == Some("empresas") && partes.len() == 1 && m == "POST" {
         so_staff(pode("empresa.criar"))?;
         let b = ler_corpo(req, LIMITE_CORPO).await?;
-        let nome = validar_nome(repo, b.get("nome"), None).await?;
-        let (mr, mc) = validar_modulos(b.get("modulos")).map_err(|e| err(400, e))?;
-        let id = repo.empresa_proximo_id().await;
-        let mut modulos = Modulos::default();
-        modulos.reservas = mr.unwrap_or(modulos.reservas);
-        modulos.conhecimento = mc.unwrap_or(modulos.conhecimento);
-        let mut ag = Map::new();
-        for c in [
-            "nome",
-            "descricao",
-            "personalidade",
-            "habilidades",
-            "produtos",
-            "restricoes",
-        ] {
-            ag.insert(c.into(), "".into());
+        // Sessão do iFrame: só o ADM, e a empresa nasce no próprio workspace. Painel/ambiente: workspace_id opcional.
+        let mut workspace: Option<String> = None;
+        if let Some(a) = &auth.acesso {
+            if papel != "adm" {
+                return erro(403, "sem permissão");
+            }
+            workspace = Some(a.workspace.clone());
+        } else if let Some(v) = b.get("workspace_id").filter(|v| !v.is_null()) {
+            let w = match v {
+                Json::String(s) => s.clone(),
+                Json::Number(n) => n.to_string(),
+                _ => return erro(404, "workspace inexistente"),
+            };
+            if !w.is_empty() {
+                if repo.workspace_obter(&w).await.is_none() {
+                    return erro(404, "workspace inexistente");
+                }
+                workspace = Some(w);
+            }
         }
-        ag.insert(
-            "editavelPor".into(),
-            Json::Object(
-                PERMISSAO_PADRAO
-                    .iter()
-                    .map(|c| ((*c).to_string(), json!(["cliente", "integracao"])))
-                    .collect(),
-            ),
-        );
-        let criada = repo
-            .empresa_criar(Empresa::nova(
-                &id,
-                &nome,
-                Json::Object(ag),
-                Vec::new(),
-                modulos,
-            ))
-            .await;
-        let mut ev = vec![
-            ("empresaId", Json::from(id.clone())),
-            ("entidade", "empresa".into()),
-            ("entidadeId", id.clone().into()),
-            ("acao", "criada".into()),
-        ];
-        ev.extend(ator.pares());
-        ev.push(("depois", json!({ "nome": nome })));
-        registrar(repo, evento(ev)).await;
-        return passa(
-            cors,
-            201,
-            json!({ "id": id, "nome": nome, "modulos": modulos_json(criada.modulos) }),
-        );
+        return criar_empresa(repo, cors, &ator, &b, workspace.as_deref()).await;
     }
     // Chave de API da empresa (só equipe de integração). A chave aparece uma única vez, ao gerar; só o hash fica guardado.
     if p(0) == Some("empresas")
@@ -1338,7 +1362,7 @@ async fn rotear<R: Repositorio>(
                     .as_ref()
                     .is_none_or(|u| pode("empresas.todas") || u.empresas.contains(&l.id))
             })
-            .map(|l| json!({ "id": l.id, "nome": l.nome, "modulos": modulos_json(l.modulos) }))
+            .map(|l| json!({ "id": l.id, "nome": l.nome, "workspaceId": l.workspace_id, "modulos": modulos_json(l.modulos) }))
             .collect();
         return passa(cors, 200, Json::Array(lista));
     }

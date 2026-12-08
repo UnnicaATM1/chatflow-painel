@@ -2,7 +2,7 @@ import { gerarCodigoReserva, plataformaWeb } from '../plataforma.js';
 import { IDEMPOTENCIA_MAX_PADRAO, IDEMPOTENCIA_TTL_PADRAO_MS } from '../repositorio.js';
 import { prepararReservaSemeada } from '../reservas.js';
 import { fusoDe, minutosAbsolutos, parede } from '../tempo.js';
-import { operacoesAcessoSql, nicochatDe } from '../acesso.js';
+import { operacoesAcessoSql, idDeWorkspace } from '../acesso.js';
 import { operacoesUsuariosD1 } from './usuarios.js';
 
 const MODULOS = { reservas: true, conhecimento: true };
@@ -146,7 +146,7 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
 
     async function lerEmpresa(linha, incluirConhecimento) {
       if (!linha) return null;
-      const { id, nome, agente, chave, modulos, prox_conhecimento } = linha;
+      const { id, nome, agente, chave, modulos, prox_conhecimento, workspace_id } = linha;
       const layout = await listar(`SELECT a.id AS ambiente_id, a.nome, m.mesa_id, m.capacidade, m.reservavel, m.descricao
         FROM ambientes a LEFT JOIN mesas m ON m.ambiente_id = a.id AND m.empresa_id = a.empresa_id
         WHERE a.empresa_id = ? ORDER BY a.id, m.ordem`, id);
@@ -160,7 +160,7 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
         for (const item of await conhecimentoDaEmpresa(id)) conhecimento.push(await carregarItem(item, true));
       }
       return { id, nome, agente: JSON.parse(agente), ambientes: [...ambientes.values()], chave: JSON.parse(chave),
-        modulos: JSON.parse(modulos), conhecimento, proxConhecimento: prox_conhecimento };
+        modulos: JSON.parse(modulos), conhecimento, proxConhecimento: prox_conhecimento, workspaceId: workspace_id ?? null };
     }
 
     async function idemObter(empresa, chave) {
@@ -207,6 +207,11 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
       async empresaListar({ incluirConhecimento = true } = {}) {
         const empresas = [];
         for (const linha of await listar('SELECT * FROM empresas ORDER BY rowid')) empresas.push(await lerEmpresa(linha, incluirConhecimento));
+        return empresas;
+      },
+      async empresaListarDoWorkspace(workspaceId, { incluirConhecimento = true } = {}) {
+        const empresas = [];
+        for (const linha of await listar('SELECT * FROM empresas WHERE workspace_id = ? ORDER BY rowid', idDeWorkspace(workspaceId))) empresas.push(await lerEmpresa(linha, incluirConhecimento));
         return empresas;
       },
       async empresaProximoId() {
@@ -268,13 +273,20 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
     };
 
     const escritas = {
-      async empresaCriar({ id, nome, agente, ambientes, modulos, reservas = [], nicochatWorkspaceId }) {
+      async empresaCriar({ id, nome, agente, ambientes, modulos, reservas = [], workspaceId, nicochatWorkspaceId }) {
         const finais = { ...MODULOS, ...modulos };
-        gravar(`INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos, nicochat_workspace_id) VALUES (?, ?, ?, ?, ?, ?)
+        const compat = idDeWorkspace(nicochatWorkspaceId);
+        const ws = idDeWorkspace(workspaceId) ?? compat;
+        if (compat !== null) gravar('INSERT INTO workspaces (id, nome) VALUES (?, ?) ON CONFLICT (id) DO NOTHING', compat, compat);
+        else if (ws !== null && !(await obter('SELECT 1 AS um FROM workspaces WHERE id = ?', ws))) throw new Error('workspace inexistente');
+        const antes = await obter('SELECT workspace_id FROM empresas WHERE id = ?', id);
+        if (antes && ws !== null && antes.workspace_id !== ws) gravar('DELETE FROM membro_empresas WHERE empresa_id = ?', id);
+        gravar(`INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos, nicochat_workspace_id, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (id) DO UPDATE SET nome = excluded.nome, nome_normalizado = excluded.nome_normalizado,
           agente = excluded.agente, modulos = excluded.modulos, chave = NULL, prox_conhecimento = 1,
-          nicochat_workspace_id = COALESCE(excluded.nicochat_workspace_id, empresas.nicochat_workspace_id)`,
-        id, nome, nome.toLowerCase(), JSON.stringify(agente), JSON.stringify(finais), nicochatDe(nicochatWorkspaceId));
+          nicochat_workspace_id = COALESCE(excluded.nicochat_workspace_id, empresas.nicochat_workspace_id),
+          workspace_id = COALESCE(excluded.workspace_id, empresas.workspace_id)`,
+        id, nome, nome.toLowerCase(), JSON.stringify(agente), JSON.stringify(finais), compat, ws);
         gravar('DELETE FROM ambientes WHERE empresa_id = ?', id);
         for (const { arquivoChave } of await conhecimentoDaEmpresa(id)) if (arquivoChave) tx.descartar.push(arquivoChave);
         gravar('DELETE FROM conhecimento WHERE empresa_id = ?', id);
@@ -296,7 +308,7 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
         }
         return { id, nome, agente, ambientes: ambientes.map((a) => ({ nome: a.nome,
           mesas: a.mesas.map((m) => ({ id: m.id, capacidade: m.capacidade, reservavel: Boolean(m.reservavel), ...(m.descricao ? { descricao: m.descricao } : {}) })) })),
-        chave: null, modulos: finais, conhecimento: [], proxConhecimento: 1 };
+        chave: null, modulos: finais, conhecimento: [], proxConhecimento: 1, workspaceId: ws ?? antes?.workspace_id ?? null };
       },
       async empresaRenomear(id, nome) {
         const { nome: antes } = await obter('SELECT nome FROM empresas WHERE id = ?', id);
@@ -490,7 +502,7 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
       store[nome] = (...args) => transacao((interno) => interno[nome](...args));
     }
     // A validação da revisão também cobre leituras compostas e a troca de anexos no R2.
-    for (const nome of ['empresaObter', 'empresaListar', 'empresaProximoId', 'conhecimentoListar', 'conhecimentoObter']) {
+    for (const nome of ['empresaObter', 'empresaListar', 'empresaListarDoWorkspace', 'empresaProximoId', 'conhecimentoListar', 'conhecimentoObter']) {
       store[nome] = (...args) => transacao((interno) => interno[nome](...args));
     }
     return store;

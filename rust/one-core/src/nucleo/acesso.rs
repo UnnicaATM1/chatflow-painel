@@ -1,7 +1,7 @@
 //! Acesso pelo iFrame do NicoChat (espelha `src/rotas-acesso.js`, contrato em `docs/contrato-acesso.md`).
 //!
 //! Públicas: `POST /api/acesso/contexto|entrar|definir-senha|esqueci`. Autenticadas: `PATCH /api/acesso/nome` e a gestão
-//! de membros em `/empresas/:id/membros`. `sem_acesso` é uma resposta só; token e senha nunca vão para log.
+//! de membros em `/workspaces/:wid/membros`, a criação de workspaces e das empresas dentro deles. `sem_acesso` é uma resposta só; token e senha nunca vão para log.
 
 use super::*;
 use crate::mailer::EntregaAcesso;
@@ -47,15 +47,16 @@ struct Ident {
     ws: String,
     email: String,
     valido: bool,
-    empresa: Option<String>,
+    workspace: Option<String>,
 }
 
 async fn identificar<R: Repositorio>(ctx: &Contexto<R>, b: &Json) -> Ident {
     let ws = texto_curto(Some(&Json::from(txt(b.get("workspace_id")))), 100);
     let email = normalizar_email(&txt(b.get("email")));
     let valido = !ws.is_empty() && crate::usuarios::email_valido(&email);
-    let empresa = if valido {
-        ctx.repo.workspace_id_por_nicochat(&ws).await
+    // O workspace_id que o NicoChat manda é o próprio id do workspace (contrato v2): sem mapear para uma empresa.
+    let workspace = if valido && ctx.repo.workspace_obter(&ws).await.is_some() {
+        Some(ws.clone())
     } else {
         None
     };
@@ -63,13 +64,13 @@ async fn identificar<R: Repositorio>(ctx: &Contexto<R>, b: &Json) -> Ident {
         ws,
         email,
         valido,
-        empresa,
+        workspace,
     }
 }
 
 /// `(estado, membro, adm sem cadastro)`; estado é `sem_acesso`, `convidado` ou `ativo`.
 async fn situacao<R: Repositorio>(ctx: &Contexto<R>, id: &Ident) -> (&'static str, Option<Membro>) {
-    let Some(emp) = &id.empresa else {
+    let Some(emp) = &id.workspace else {
         return ("sem_acesso", None);
     };
     if let Some(m) = ctx.repo.membro_por_email(emp, &id.email).await {
@@ -122,6 +123,31 @@ async fn emitir_token<R: Repositorio>(
         expira_em: expira.clone(),
     });
     (token, expira, tipo)
+}
+
+/// O histórico é por empresa. Evento de membro vai para cada empresa que ele enxerga; sem nenhuma (adm ou ainda sem
+/// permissões), vai para a primeira empresa do workspace; workspace sem empresas não tem onde registrar.
+async fn registrar_de_membro<R: Repositorio>(
+    repo: &R,
+    workspace: &str,
+    membro: &Membro,
+    ev: Vec<(&'static str, Json)>,
+) {
+    let mut alvos = membro.empresas.clone();
+    if alvos.is_empty() {
+        alvos = repo
+            .empresa_listar_do_workspace(workspace)
+            .await
+            .into_iter()
+            .take(1)
+            .map(|e| e.id)
+            .collect();
+    }
+    for e in alvos {
+        let mut v: Vec<(&str, Json)> = vec![("empresaId", e.into())];
+        v.extend(ev.iter().map(|(k, x)| (*k, x.clone())));
+        registrar(repo, evento(v)).await;
+    }
 }
 
 async fn falha_de_login<R: Repositorio>(ctx: &Contexto<R>, empresa: Option<&str>, email: &str) {
@@ -191,11 +217,11 @@ pub(super) async fn publicas<R: Repositorio>(
     }
 
     if rota == "entrar" {
-        let m = match (&id.empresa, id.valido) {
+        let m = match (&id.workspace, id.valido) {
             (Some(e), true) => repo.membro_por_email(e, &id.email).await,
             _ => None,
         };
-        let t = match &id.empresa {
+        let t = match &id.workspace {
             Some(e) => repo.tentativas_login_obter(e, &id.email).await,
             None => None,
         };
@@ -234,8 +260,8 @@ pub(super) async fn publicas<R: Repositorio>(
                 false
             }
         };
-        let (Some(m), true, Some(emp)) = (m, apto && ok, id.empresa.clone()) else {
-            falha_de_login(ctx, id.empresa.as_deref(), &id.email).await;
+        let (Some(m), true, Some(emp)) = (m, apto && ok, id.workspace.clone()) else {
+            falha_de_login(ctx, id.workspace.as_deref(), &id.email).await;
             return Ok(Some(resp(
                 401,
                 json!({ "erro": "e-mail ou senha inválidos" }),
@@ -262,13 +288,19 @@ pub(super) async fn publicas<R: Repositorio>(
                 criada_em: iso_ms(agora),
                 expira_em: iso_ms(agora + SESSAO_ACESSO_MS),
                 reautenticado_em: None,
+                empresas: Vec::new(),
             },
         )
         .await;
         repo.membro_login_marcar(&emp, &m.id, &iso_ms(agora)).await;
+        let empresas = repo
+            .acesso_sessao_por_hash(&sha256_hex(&token))
+            .await
+            .map(|s| s.empresas)
+            .unwrap_or_default();
         let r = resp(
             200,
-            json!({ "token": token, "usuario": { "id": m.id, "nome": m.nome, "email": id.email, "papel": papel, "workspaceId": emp, "empresas": [emp] } }),
+            json!({ "token": token, "usuario": { "id": m.id, "nome": m.nome, "email": id.email, "papel": papel, "workspaceId": emp, "empresas": empresas } }),
             cors,
         );
         return Ok(Some(com_cabecalho(
@@ -298,11 +330,11 @@ pub(super) async fn publicas<R: Repositorio>(
         let consumido = repo
             .token_senha_consumir(&sha256_hex(&token), &iso_ms(agora))
             .await;
-        let m = match (&consumido, &id.empresa) {
+        let m = match (&consumido, &id.workspace) {
             (Some(_), Some(e)) => repo.membro_por_email(e, &id.email).await,
             _ => None,
         };
-        let (Some(c), Some(m), Some(emp)) = (consumido, m, id.empresa.clone()) else {
+        let (Some(c), Some(m), Some(emp)) = (consumido, m, id.workspace.clone()) else {
             return invalido();
         };
         if !m.ativo || c.workspace_id != emp || c.membro_id != m.id {
@@ -318,10 +350,11 @@ pub(super) async fn publicas<R: Repositorio>(
         }
         repo.acesso_sessoes_remover_do_membro(&emp, &m.id).await;
         repo.tentativas_login_limpar(&emp, &id.email).await;
-        registrar(
+        registrar_de_membro(
             repo,
-            evento(vec![
-                ("empresaId", emp.clone().into()),
+            &emp,
+            &m,
+            vec![
                 ("entidade", "membro".into()),
                 ("entidadeId", m.id.clone().into()),
                 (
@@ -338,7 +371,7 @@ pub(super) async fn publicas<R: Repositorio>(
                 ("usuarioId", m.id.clone().into()),
                 ("usuarioNome", nome.into()),
                 ("usuarioEmail", id.email.clone().into()),
-            ]),
+            ],
         )
         .await;
         return Ok(Some(resp(200, json!({ "ok": true }), cors)));
@@ -351,15 +384,15 @@ pub(super) async fn publicas<R: Repositorio>(
         ("sem_acesso", None)
     };
     if estado != "sem_acesso"
-        && let Some(emp) = id.empresa.clone()
+        && let Some(emp) = id.workspace.clone()
     {
         let membro = match membro {
             Some(m) => Some(m),
             None => {
                 let nome: String = slice16(id.email.split('@').next().unwrap_or(""), 0, 80);
-                match repo.membro_criar(&emp, &id.email, &nome, "adm").await {
+                match repo.membro_criar(&emp, &id.email, &nome, "adm", &[]).await {
                     Ok(m) => Some(m),
-                    Err(()) => repo.membro_por_email(&emp, &id.email).await,
+                    Err(_) => repo.membro_por_email(&emp, &id.email).await,
                 }
             }
         };
@@ -370,12 +403,51 @@ pub(super) async fn publicas<R: Repositorio>(
     Ok(Some(resp(200, json!({ "ok": true }), cors)))
 }
 
-const MSG_WORKSPACE_INVALIDO: &str =
-    "workspace_id: só letras, números, ponto, hífen e sublinhado, sem espaços (até 64)";
+const ID_WORKSPACE_MSG: &str =
+    "id do workspace: só letras, números, ponto, hífen e sublinhado, sem espaços (até 64)";
+
+fn id_workspace_valido(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 64
+        && v.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
+}
+
+fn nome_workspace(v: Option<&Json>) -> String {
+    let n = v.and_then(Json::as_str).map_or("", str::trim);
+    if n.is_empty() || n.chars().count() > 60 {
+        String::new()
+    } else {
+        n.to_string()
+    }
+}
 
 fn papel_valido(v: Option<&Json>) -> Option<String> {
     let p = normalizar_papel(v.and_then(Json::as_str).unwrap_or(""));
     PAPEIS_USUARIO.contains(&p).then(|| p.to_string())
+}
+
+/// `None` = ausente; `Some(Err)` = inválida; `Some(Ok)` = lista de ids sem repetição.
+fn empresas_do_corpo(v: Option<&Json>) -> Option<Result<Vec<String>, ()>> {
+    let v = v?;
+    let Json::Array(l) = v else {
+        return Some(Err(()));
+    };
+    if l.len() > 200 {
+        return Some(Err(()));
+    }
+    let mut saida: Vec<String> = Vec::new();
+    for e in l {
+        match e.as_str() {
+            Some(s) if !s.is_empty() && s.chars().count() <= 100 => {
+                if !saida.iter().any(|x| x == s) {
+                    saida.push(s.to_string());
+                }
+            }
+            _ => return Some(Err(())),
+        }
+    }
+    Some(Ok(saida))
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -392,117 +464,221 @@ pub(super) async fn autenticadas<R: Repositorio>(
     let repo = &ctx.repo;
     let m = req.metodo.clone();
     let m = m.as_str();
+    let erro_json = |s: u16, e: &str| Ok(Some(resp(s, json!({ "erro": e }), cors)));
     if partes.len() == 3 && partes[0] == "api" && partes[1] == "acesso" && partes[2] == "nome" {
         if m != "PATCH" {
-            return Ok(Some(resp(
-                405,
-                json!({ "erro": "método não permitido" }),
-                cors,
-            )));
+            return erro_json(405, "método não permitido");
         }
         let Some(a) = &auth.acesso else {
-            return erro(403, "sem permissão");
+            return erro_json(403, "sem permissão");
         };
         let b = ler_corpo(req, LIMITE_CORPO).await?;
         let nome = texto_curto(b.get("nome"), 80);
         if nome.is_empty() {
-            return erro(400, "nome de 1 a 80 caracteres");
+            return erro_json(400, "nome de 1 a 80 caracteres");
         }
-        return match repo.membro_nome_definir(&a.empresa, &a.membro, &nome).await {
-            Some(x) => Ok(Some(resp(200, json!({ "nome": x.nome }), cors))),
-            None => erro(404, "membro inexistente"),
-        };
-    }
-    // GET/PUT /empresas/:id/nicochat: vínculo da empresa com o workspace_id do NicoChat. Só adm (como a chave de API)
-    // e só por login do painel: quem entrou pelo iFrame não troca o próprio vínculo.
-    if partes.len() == 3 && partes[0] == "empresas" && partes[2] == "nicochat" {
-        if m != "GET" && m != "PUT" {
-            return erro(405, "método não permitido");
-        }
-        if auth.acesso.is_some() || !pode("api.gerir") {
-            return erro(403, "sem permissão");
-        }
-        let empresa = dec(partes[1])?;
-        if repo.empresa_obter(&empresa).await.is_none() {
-            return erro(404, "empresa inexistente");
-        }
-        let atual = repo.empresa_nicochat_obter(&empresa).await;
-        if m == "GET" {
-            return Ok(Some(resp(200, json!({ "workspace_id": atual }), cors)));
-        }
-        let b = ler_corpo(req, LIMITE_CORPO).await?;
-        let valor: Option<String> = match b.get("workspace_id") {
-            None | Some(Json::Null) => None,
-            Some(Json::String(s)) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
-            Some(Json::Number(n)) => Some(n.to_string()),
-            Some(_) => return erro(400, MSG_WORKSPACE_INVALIDO),
-        };
-        if let Some(v) = &valor
-            && !(v.len() <= 64
-                && v.bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-')))
-        {
-            return erro(400, MSG_WORKSPACE_INVALIDO);
-        }
-        match repo
-            .empresa_nicochat_definir(&empresa, valor.as_deref())
+        return match repo
+            .membro_nome_definir(&a.workspace, &a.membro, &nome)
             .await
         {
-            Err("nicochat_em_uso") => {
-                return erro(
-                    409,
-                    "este workspace do NicoChat já está ligado a outra empresa",
-                );
-            }
-            Err(_) => return erro(404, "empresa inexistente"),
-            Ok(()) => {}
-        }
-        if atual != valor {
-            let mut v: Vec<(&str, Json)> = vec![
-                ("empresaId", empresa.clone().into()),
-                ("entidade", "empresa".into()),
-                ("entidadeId", empresa.clone().into()),
-                ("acao", "nicochat_vinculado".into()),
-            ];
-            v.extend(ator.pares());
-            v.push(("antes", json!({ "workspace_id": atual })));
-            v.push(("depois", json!({ "workspace_id": valor })));
-            registrar(repo, evento(v)).await;
-        }
-        return Ok(Some(resp(200, json!({ "workspace_id": valor }), cors)));
+            Some(x) => Ok(Some(resp(200, json!({ "nome": x.nome }), cors))),
+            None => erro_json(404, "membro inexistente"),
+        };
     }
-    if !(partes.first() == Some(&"empresas") && partes.get(2) == Some(&"membros")) {
+    if partes.first() != Some(&"workspaces") {
+        return Ok(None);
+    }
+    // Quem pode mexer em qual workspace. global = tokens do ambiente e ADM do painel (enxergam tudo); sessão do iFrame só
+    // no próprio workspace; usuário comum do painel só nos workspaces das empresas liberadas. limite = empresas que o ator
+    // pode conceder (None = qualquer empresa do workspace).
+    let global = auth.usuario.is_none() || pode("empresas.todas");
+    let adm = ["adm", "integracao", "cliente"].contains(&papel);
+    let escopo = |wid: String| async move {
+        if global {
+            return (true, None);
+        }
+        let Some(u) = &auth.usuario else {
+            return (false, None);
+        };
+        if let Some(a) = &auth.acesso {
+            return if a.workspace == wid {
+                (
+                    true,
+                    if papel == "adm" {
+                        None
+                    } else {
+                        Some(u.empresas.clone())
+                    },
+                )
+            } else {
+                (false, None)
+            };
+        }
+        let mut dele = Vec::new();
+        for e in &u.empresas {
+            if let Some(l) = repo.empresa_obter(e).await
+                && l.workspace_id.as_deref() == Some(wid.as_str())
+            {
+                dele.push(e.clone());
+            }
+        }
+        if dele.is_empty() {
+            (false, None)
+        } else {
+            (true, Some(dele))
+        }
+    };
+
+    // GET /workspaces e POST /workspaces { id, nome }
+    if partes.len() == 1 {
+        if m == "GET" {
+            let lista = if global {
+                repo.workspace_listar().await
+            } else if let Some(a) = &auth.acesso {
+                repo.workspace_obter(&a.workspace)
+                    .await
+                    .into_iter()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let mut saida = Vec::new();
+            for w in lista {
+                let n = repo.empresa_listar_do_workspace(&w.id).await.len();
+                saida.push(json!({ "id": w.id, "nome": w.nome, "empresas": n }));
+            }
+            return Ok(Some(resp(200, Json::Array(saida), cors)));
+        }
+        if m == "POST" {
+            if auth.acesso.is_some() || !pode("api.gerir") {
+                return erro_json(403, "sem permissão");
+            }
+            let b = ler_corpo(req, LIMITE_CORPO).await?;
+            let id = match b.get("id") {
+                Some(Json::String(s)) => s.trim().to_string(),
+                Some(Json::Number(n)) => n.to_string(),
+                _ => String::new(),
+            };
+            let nome = nome_workspace(b.get("nome"));
+            if !id_workspace_valido(&id) {
+                return erro_json(400, ID_WORKSPACE_MSG);
+            }
+            if nome.is_empty() {
+                return erro_json(400, "nome do workspace deve ter de 1 a 60 caracteres");
+            }
+            return match repo.workspace_criar(&id, &nome).await {
+                Ok(w) => Ok(Some(resp(
+                    201,
+                    json!({ "id": w.id, "nome": w.nome, "empresas": 0 }),
+                    cors,
+                ))),
+                Err(_) => erro_json(409, "já existe um workspace com esse id"),
+            };
+        }
+        return Ok(None);
+    }
+
+    let wid = dec(partes[1])?;
+    let workspace = repo.workspace_obter(&wid).await;
+    let (visivel_ws, limite) = escopo(wid.clone()).await;
+    // Inexistente e fora do alcance respondem igual, para não revelar quais workspaces existem.
+    if workspace.is_none() || !visivel_ws {
+        return if !global && !visivel_ws {
+            erro_json(403, "sem permissão")
+        } else {
+            erro_json(404, "workspace inexistente")
+        };
+    }
+
+    // PATCH /workspaces/:wid { nome } e DELETE /workspaces/:wid: só ADM do painel
+    if partes.len() == 2 && (m == "PATCH" || m == "DELETE") {
+        if auth.acesso.is_some() || !pode("api.gerir") {
+            return erro_json(403, "sem permissão");
+        }
+        if m == "PATCH" {
+            let b = ler_corpo(req, LIMITE_CORPO).await?;
+            let nome = nome_workspace(b.get("nome"));
+            if nome.is_empty() {
+                return erro_json(400, "nome do workspace deve ter de 1 a 60 caracteres");
+            }
+            return match repo.workspace_renomear(&wid, &nome).await {
+                Some(w) => Ok(Some(resp(200, json!({ "id": w.id, "nome": w.nome }), cors))),
+                None => erro_json(404, "workspace inexistente"),
+            };
+        }
+        return match repo.workspace_remover(&wid).await {
+            Ok(()) => Ok(Some(resp(200, json!({ "ok": true }), cors))),
+            Err(_) => erro_json(
+                409,
+                "o workspace ainda tem empresas: exclua ou mova as empresas antes",
+            ),
+        };
+    }
+
+    // POST /workspaces/:wid/empresas { nome, modulos }: ADM cria a empresa dentro do workspace
+    if partes.len() == 3 && partes[2] == "empresas" && m == "POST" {
+        if !pode("empresa.criar") || (auth.acesso.is_some() && papel != "adm") {
+            return erro_json(403, "sem permissão");
+        }
+        let b = ler_corpo(req, LIMITE_CORPO).await?;
+        return Ok(Some(
+            super::criar_empresa(repo, cors, ator, &b, Some(&wid)).await?,
+        ));
+    }
+
+    if partes.get(2) != Some(&"membros") {
         return Ok(None);
     }
     if !pode("membros.gerir") {
-        return erro(403, "sem permissão");
+        return erro_json(403, "sem permissão");
     }
-    let empresa = dec(partes.get(1).copied().unwrap_or(""))?;
-    if repo.empresa_obter(&empresa).await.is_none() {
-        return erro(404, "empresa inexistente");
-    }
-    let adm_sessao = ["adm", "integracao", "cliente"].contains(&papel);
-    let pode_nesse = |p: &str| adm_sessao || p != "adm";
-    let ev = |id: &str, acao: &str, extra: Vec<(&'static str, Json)>| {
-        let mut v: Vec<(&str, Json)> = vec![
-            ("empresaId", empresa.clone().into()),
+    let dentro = |ids: &[String]| {
+        limite
+            .as_ref()
+            .is_none_or(|l| ids.iter().all(|e| l.contains(e)))
+    };
+    let pode_nesse = |p: &str| adm || p != "adm";
+    let pode_mexer = |mb: &Membro| pode_nesse(&mb.papel) && dentro(&mb.empresas);
+    let visivel = |mb: &Membro| {
+        mb.papel == "adm"
+            || mb.empresas.is_empty()
+            || limite
+                .as_ref()
+                .is_none_or(|l| mb.empresas.iter().any(|e| l.contains(e)))
+    };
+    let ao_alcance = |mb: &Membro| {
+        let mut j = mb.publico();
+        if let Some(l) = &limite {
+            j["empresas"] = json!(
+                mb.empresas
+                    .iter()
+                    .filter(|e| l.contains(e))
+                    .collect::<Vec<_>>()
+            );
+        }
+        j
+    };
+
+    let ev = |mb: &Membro, acao: &'static str, extra: Vec<(&'static str, Json)>| {
+        let mut v: Vec<(&'static str, Json)> = vec![
             ("entidade", "membro".into()),
-            ("entidadeId", id.to_string().into()),
+            ("entidadeId", mb.id.clone().into()),
             ("acao", acao.into()),
         ];
         v.extend(ator.pares());
         v.extend(extra);
-        evento(v)
+        v
     };
 
     if partes.len() == 3 && m == "GET" {
-        let l: Vec<Json> = repo
-            .membro_listar(&empresa)
+        let lista: Vec<Json> = repo
+            .membro_listar(&wid)
             .await
             .iter()
-            .map(Membro::publico)
+            .filter(|x| visivel(x))
+            .map(ao_alcance)
             .collect();
-        return Ok(Some(resp(200, Json::Array(l), cors)));
+        return Ok(Some(resp(200, Json::Array(lista), cors)));
     }
     if partes.len() == 3 && m == "POST" {
         let b = ler_corpo(req, LIMITE_CORPO).await?;
@@ -512,37 +688,55 @@ pub(super) async fn autenticadas<R: Repositorio>(
             None => papel_valido(Some(&Json::from("equipe"))),
             v => papel_valido(v),
         };
+        let empresas = empresas_do_corpo(b.get("empresas"));
         if !crate::usuarios::email_valido(&email) {
-            return erro(400, "e-mail inválido");
+            return erro_json(400, "e-mail inválido");
         }
         if nome.is_empty() {
-            return erro(400, "nome de 1 a 80 caracteres");
+            return erro_json(400, "nome de 1 a 80 caracteres");
         }
         let Some(papel_n) = papel_n else {
-            return erro(400, "papel deve ser equipe, gestor ou adm");
+            return erro_json(400, "papel deve ser equipe, gestor ou adm");
         };
-        if !pode_nesse(&papel_n) {
-            return erro(403, "sem permissão");
+        if matches!(empresas, Some(Err(()))) {
+            return erro_json(400, "empresas deve ser uma lista de ids");
         }
-        let Ok(novo) = repo.membro_criar(&empresa, &email, &nome, &papel_n).await else {
-            return erro(409, "e-mail já cadastrado neste workspace");
+        let empresas: Vec<String> = empresas.and_then(Result::ok).unwrap_or_default();
+        if !pode_nesse(&papel_n) || !dentro(&empresas) {
+            return erro_json(403, "sem permissão");
+        }
+        let lista = if papel_n == "adm" {
+            Vec::new()
+        } else {
+            empresas
         };
-        registrar(
+        let novo = match repo
+            .membro_criar(&wid, &email, &nome, &papel_n, &lista)
+            .await
+        {
+            Ok(n) => n,
+            Err("empresa_fora_do_workspace") => {
+                return erro_json(400, "empresa fora deste workspace");
+            }
+            Err(_) => return erro_json(409, "e-mail já cadastrado neste workspace"),
+        };
+        registrar_de_membro(
             repo,
+            &wid,
+            &novo,
             ev(
-                &novo.id,
+                &novo,
                 "criado",
-                vec![("depois", json!({ "nome": novo.nome, "papel": novo.papel }))],
+                vec![(
+                    "depois",
+                    json!({ "nome": novo.nome, "papel": novo.papel, "empresas": novo.empresas }),
+                )],
             ),
         )
         .await;
         // Solução temporária enquanto o Mailer real não existe: o código sai UMA vez, só para quem tem membros.gerir.
-        let ws = repo
-            .empresa_nicochat_obter(&empresa)
-            .await
-            .unwrap_or_default();
-        let (token, expira, _) = emitir_token(ctx, &ws, &email, &empresa, &novo).await;
-        let mut corpo = novo.publico();
+        let (token, expira, _) = emitir_token(ctx, &wid, &email, &wid, &novo).await;
+        let mut corpo = ao_alcance(&novo);
         corpo["codigoConvite"] = token.into();
         corpo["codigoExpiraEm"] = expira.into();
         return Ok(Some(resp(201, corpo, cors)));
@@ -550,24 +744,22 @@ pub(super) async fn autenticadas<R: Repositorio>(
     if partes.len() == 5 && partes[4] == "convite" && m == "POST" {
         // Reemite o código (o anterior deixa de valer) e o devolve uma única vez.
         let mid = dec(partes[3])?;
-        let Some(alvo) = repo.membro_obter(&empresa, &mid).await else {
-            return erro(404, "membro inexistente");
+        let Some(alvo) = repo.membro_obter(&wid, &mid).await else {
+            return erro_json(404, "membro inexistente");
         };
-        if !pode_nesse(&alvo.papel) {
-            return erro(403, "sem permissão");
+        if !pode_mexer(&alvo) {
+            return erro_json(403, "sem permissão");
         }
         if !alvo.ativo {
-            return erro(409, "membro desativado");
+            return erro_json(409, "membro desativado");
         }
-        let ws = repo
-            .empresa_nicochat_obter(&empresa)
-            .await
-            .unwrap_or_default();
-        let (token, expira, tipo) = emitir_token(ctx, &ws, &alvo.email, &empresa, &alvo).await;
-        registrar(
+        let (token, expira, tipo) = emitir_token(ctx, &wid, &alvo.email, &wid, &alvo).await;
+        registrar_de_membro(
             repo,
+            &wid,
+            &alvo,
             ev(
-                &alvo.id,
+                &alvo,
                 "convite_reemitido",
                 vec![("depois", json!({ "tipo": tipo }))],
             ),
@@ -581,11 +773,11 @@ pub(super) async fn autenticadas<R: Repositorio>(
     }
     if partes.len() == 4 {
         let mid = dec(partes[3])?;
-        let Some(alvo) = repo.membro_obter(&empresa, &mid).await else {
-            return erro(404, "membro inexistente");
+        let Some(alvo) = repo.membro_obter(&wid, &mid).await else {
+            return erro_json(404, "membro inexistente");
         };
-        if !pode_nesse(&alvo.papel) {
-            return erro(403, "sem permissão");
+        if !pode_mexer(&alvo) {
+            return erro_json(403, "sem permissão");
         }
         if m == "PATCH" {
             let b = ler_corpo(req, LIMITE_CORPO).await?;
@@ -593,24 +785,36 @@ pub(super) async fn autenticadas<R: Repositorio>(
             if let Some(v) = b.get("nome") {
                 let n = texto_curto(Some(v), 80);
                 if n.is_empty() {
-                    return erro(400, "nome de 1 a 80 caracteres");
+                    return erro_json(400, "nome de 1 a 80 caracteres");
                 }
                 nome = Some(n);
             }
             if let Some(v) = b.get("papel") {
                 let Some(p) = papel_valido(Some(v)) else {
-                    return erro(400, "papel deve ser equipe, gestor ou adm");
+                    return erro_json(400, "papel deve ser equipe, gestor ou adm");
                 };
                 if !pode_nesse(&p) {
-                    return erro(403, "sem permissão");
+                    return erro_json(403, "sem permissão");
                 }
                 papel_m = Some(p);
             }
             if let Some(v) = b.get("ativo") {
                 let Some(a) = v.as_bool() else {
-                    return erro(400, "ativo deve ser verdadeiro ou falso");
+                    return erro_json(400, "ativo deve ser verdadeiro ou falso");
                 };
                 ativo = Some(a);
+            }
+            let mut empresas_m: Option<Vec<String>> = None;
+            match empresas_do_corpo(b.get("empresas")) {
+                Some(Err(())) => return erro_json(400, "empresas deve ser uma lista de ids"),
+                Some(Ok(l)) => {
+                    if !dentro(&l) {
+                        return erro_json(403, "sem permissão");
+                    }
+                    let vira_adm = papel_m.as_deref().unwrap_or(&alvo.papel) == "adm";
+                    empresas_m = Some(if vira_adm { Vec::new() } else { l });
+                }
+                None => {}
             }
             let (mut antes, mut depois) = (Map::new(), Map::new());
             if let Some(n) = &nome {
@@ -625,21 +829,28 @@ pub(super) async fn autenticadas<R: Repositorio>(
                 antes.insert("ativo".into(), alvo.ativo.into());
                 depois.insert("ativo".into(), a.into());
             }
+            if let Some(l) = &empresas_m {
+                antes.insert("empresas".into(), json!(alvo.empresas));
+                depois.insert("empresas".into(), json!(l));
+            }
             let muda_papel = papel_m.as_deref().is_some_and(|p| p != alvo.papel);
-            let Some(novo) = repo
-                .membro_atualizar(&empresa, &alvo.id, nome, papel_m, ativo)
+            let novo = match repo
+                .membro_atualizar(&wid, &alvo.id, nome, papel_m, ativo, empresas_m)
                 .await
-            else {
-                return erro(404, "membro inexistente");
+            {
+                Ok(Some(n)) => n,
+                Ok(None) => return erro_json(404, "membro inexistente"),
+                Err(_) => return erro_json(400, "empresa fora deste workspace"),
             };
             if ativo == Some(false) || muda_papel {
-                repo.acesso_sessoes_remover_do_membro(&empresa, &alvo.id)
-                    .await;
+                repo.acesso_sessoes_remover_do_membro(&wid, &alvo.id).await;
             }
-            registrar(
+            registrar_de_membro(
                 repo,
+                &wid,
+                &novo,
                 ev(
-                    &alvo.id,
+                    &alvo,
                     "editado",
                     vec![
                         ("antes", Json::Object(antes)),
@@ -648,14 +859,16 @@ pub(super) async fn autenticadas<R: Repositorio>(
                 ),
             )
             .await;
-            return Ok(Some(resp(200, novo.publico(), cors)));
+            return Ok(Some(resp(200, ao_alcance(&novo), cors)));
         }
         if m == "DELETE" {
-            repo.membro_remover(&empresa, &alvo.id).await;
-            registrar(
+            repo.membro_remover(&wid, &alvo.id).await;
+            registrar_de_membro(
                 repo,
+                &wid,
+                &alvo,
                 ev(
-                    &alvo.id,
+                    &alvo,
                     "removido",
                     vec![("antes", json!({ "nome": alvo.nome, "papel": alvo.papel }))],
                 ),
@@ -797,7 +1010,7 @@ mod testes {
         let senha = "senha-forte-123";
         let (s, m, _) = w.chamar(
             "POST",
-            "/empresas/e1/membros",
+            "/workspaces/ws-1/membros",
             Some("ti"),
             json!({ "email": "Bia@T.invalid", "nome": "Bia", "papel": "gestor" }),
             &[],
@@ -930,7 +1143,7 @@ mod testes {
         let senha = "senha-forte-123";
         let (s, n, _) = w.chamar(
             "POST",
-            "/empresas/e1/membros",
+            "/workspaces/ws-1/membros",
             Some("ti"),
             json!({ "email": "nel@t.invalid", "nome": "Nel", "papel": "equipe" }),
             &[],
@@ -940,12 +1153,18 @@ mod testes {
         assert!(velho.starts_with("tk_"));
         let id = n["id"].as_str().unwrap().to_string();
         // a listagem e o histórico nunca trazem o código
-        let lista = w.chamar("GET", "/empresas/e1/membros", Some("ti"), Json::Null, &[]);
+        let lista = w.chamar(
+            "GET",
+            "/workspaces/ws-1/membros",
+            Some("ti"),
+            Json::Null,
+            &[],
+        );
         assert!(!lista.1.to_string().contains(&velho));
         // reemitir invalida o anterior
         let (s, re, _) = w.chamar(
             "POST",
-            &format!("/empresas/e1/membros/{id}/convite"),
+            &format!("/workspaces/ws-1/membros/{id}/convite"),
             Some("ti"),
             Json::Null,
             &[],
@@ -964,7 +1183,7 @@ mod testes {
         assert_eq!(
             w.chamar(
                 "POST",
-                "/empresas/e1/membros/nao-existe/convite",
+                "/workspaces/ws-1/membros/nao-existe/convite",
                 Some("ti"),
                 Json::Null,
                 &[]
@@ -974,7 +1193,7 @@ mod testes {
         );
         w.chamar(
             "PATCH",
-            &format!("/empresas/e1/membros/{id}"),
+            &format!("/workspaces/ws-1/membros/{id}"),
             Some("ti"),
             json!({ "ativo": false }),
             &[],
@@ -982,7 +1201,7 @@ mod testes {
         assert_eq!(
             w.chamar(
                 "POST",
-                &format!("/empresas/e1/membros/{id}/convite"),
+                &format!("/workspaces/ws-1/membros/{id}/convite"),
                 Some("ti"),
                 Json::Null,
                 &[]
@@ -990,100 +1209,264 @@ mod testes {
             .0,
             409
         );
+    }
 
-        // vínculo: GET, PUT, validação, duplicado, desvincular e histórico
+    #[test]
+    fn workspace_com_varias_empresas_e_empresas_permitidas() {
+        let w = Mundo::novo();
+        let senha = "senha-forte-123";
+        let ti = Some("ti");
+        let ch = |m: &str, u: &str, t: Option<&str>, c: Json| w.chamar(m, u, t, c, &[]);
+        // o ADM cria workspace e empresas dentro dele
         assert_eq!(
-            w.chamar("GET", "/empresas/e1/nicochat", Some("ti"), Json::Null, &[])
-                .1,
-            json!({ "workspace_id": "ws-1" })
-        );
-        assert_eq!(
-            w.chamar(
-                "PUT",
-                "/empresas/e1/nicochat",
-                None,
-                json!({ "workspace_id": "1" }),
-                &[]
+            ch(
+                "POST",
+                "/workspaces",
+                ti,
+                json!({ "id": 119255, "nome": "Unnica Flow" })
             )
-            .0,
-            401
+            .1,
+            json!({ "id": "119255", "nome": "Unnica Flow", "empresas": 0 })
         );
-        for ruim in [
-            json!("com espaco"),
-            json!("a/b"),
-            json!("x".repeat(65)),
-            json!({ "a": 1 }),
-        ] {
-            assert_eq!(
-                w.chamar(
-                    "PUT",
-                    "/empresas/e1/nicochat",
-                    Some("ti"),
-                    json!({ "workspace_id": ruim }),
-                    &[]
-                )
-                .0,
-                400
-            );
-        }
-        let (s, ok, _) = w.chamar(
-            "PUT",
-            "/empresas/e1/nicochat",
-            Some("ti"),
-            json!({ "workspace_id": 119255 }),
-            &[],
-        );
-        assert_eq!((s, ok), (200, json!({ "workspace_id": "119255" })));
         assert_eq!(
-            w.chamar(
-                "PUT",
-                "/empresas/e2/nicochat",
-                Some("ti"),
-                json!({ "workspace_id": "119255" }),
-                &[]
+            ch(
+                "POST",
+                "/workspaces",
+                ti,
+                json!({ "id": "119255", "nome": "X" })
             )
             .0,
             409
         );
+        for ruim in [
+            json!({ "id": "com espaco", "nome": "X" }),
+            json!({ "id": "a/b", "nome": "X" }),
+            json!({ "id": "ok", "nome": " " }),
+            json!({ "id": "ok" }),
+        ] {
+            assert_eq!(ch("POST", "/workspaces", ti, ruim).0, 400);
+        }
         assert_eq!(
-            w.chamar(
-                "PUT",
-                "/empresas/nao/nicochat",
-                Some("ti"),
-                json!({ "workspace_id": "7" }),
-                &[]
+            ch(
+                "POST",
+                "/workspaces",
+                Some("tcl"),
+                json!({ "id": "n", "nome": "N" })
+            )
+            .0,
+            401
+        );
+        let a = ch(
+            "POST",
+            "/workspaces/119255/empresas",
+            ti,
+            json!({ "nome": "Alfa" }),
+        )
+        .1;
+        let b = ch(
+            "POST",
+            "/workspaces/119255/empresas",
+            ti,
+            json!({ "nome": "Beta" }),
+        )
+        .1;
+        assert_eq!(a["workspaceId"], "119255");
+        let (ea, eb) = (
+            a["id"].as_str().unwrap().to_string(),
+            b["id"].as_str().unwrap().to_string(),
+        );
+        assert_eq!(
+            ch(
+                "POST",
+                "/workspaces/nada/empresas",
+                ti,
+                json!({ "nome": "Z" })
             )
             .0,
             404
         );
         assert_eq!(
-            w.chamar(
-                "PUT",
-                "/empresas/e1/nicochat",
-                Some("ti"),
-                json!({ "workspace_id": null }),
-                &[]
+            ch(
+                "POST",
+                "/empresas",
+                ti,
+                json!({ "nome": "Z", "workspace_id": "nada" })
+            )
+            .0,
+            404
+        );
+        assert_eq!(ch("DELETE", "/workspaces/119255", ti, Json::Null).0, 409);
+        assert_eq!(
+            ch(
+                "PATCH",
+                "/workspaces/119255",
+                ti,
+                json!({ "nome": "Unnica" })
             )
             .1,
-            json!({ "workspace_id": null })
+            json!({ "id": "119255", "nome": "Unnica" })
         );
-        w.chamar(
-            "PUT",
-            "/empresas/e1/nicochat",
-            Some("ti"),
-            json!({ "workspace_id": "ws-1" }),
-            &[],
+        // membro gestor só da empresa Beta
+        let (s, g, _) = ch(
+            "POST",
+            "/workspaces/119255/membros",
+            ti,
+            json!({ "email": "gea@t.invalid", "nome": "Gea", "papel": "gestor", "empresas": [eb] }),
         );
-        let h = w
-            .chamar("GET", "/empresas/e1/historico", Some("ti"), Json::Null, &[])
-            .1;
-        let n = h
+        assert_eq!(s, 201, "{g}");
+        let cod = g["codigoConvite"].as_str().unwrap().to_string();
+        assert_eq!(w.acesso("definir-senha", json!({ "workspace_id": "119255", "email": "gea@t.invalid", "token": cod, "senha": senha, "nome": "Gea" })).0, 200);
+        let (s, e, _) = w.acesso(
+            "entrar",
+            json!({ "workspace_id": "119255", "email": "gea@t.invalid", "senha": senha }),
+        );
+        assert_eq!(s, 200, "{e}");
+        assert_eq!(e["usuario"]["empresas"], json!([eb]));
+        let tk = e["token"].as_str().unwrap().to_string();
+        let gt = Some(tk.as_str());
+        let ids: Vec<String> = ch("GET", "/empresas", gt, Json::Null)
+            .1
             .as_array()
             .unwrap()
             .iter()
-            .filter(|e| e["acao"] == "nicochat_vinculado")
-            .count();
-        assert_eq!(n, 3);
+            .map(|x| x["id"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(ids, vec![eb.clone()]);
+        assert_eq!(
+            ch("GET", &format!("/empresas/{ea}/agente"), gt, Json::Null).0,
+            403
+        );
+        assert_eq!(
+            ch("GET", &format!("/empresas/{eb}/agente"), gt, Json::Null).0,
+            200
+        );
+        // gestor só concede o que tem; empresa de outro workspace é recusada; criação de workspace e empresa fica com o ADM
+        let cria = |emp: Json| {
+            ch(
+                "POST",
+                "/workspaces/119255/membros",
+                gt,
+                json!({ "email": "zed@t.invalid", "nome": "Zed", "papel": "equipe", "empresas": emp }),
+            )
+        };
+        assert_eq!(cria(json!([eb, ea])).0, 403);
+        assert_eq!(cria(json!([eb])).0, 201);
+        assert_eq!(ch("POST", "/workspaces/119255/membros", ti, json!({ "email": "out@t.invalid", "nome": "Out", "papel": "equipe", "empresas": ["e2"] })).0, 400);
+        assert_eq!(
+            ch(
+                "PATCH",
+                "/workspaces/119255/membros/x",
+                ti,
+                json!({ "empresas": "x" })
+            )
+            .0,
+            404
+        );
+        assert_eq!(ch("GET", "/workspaces/ws-1/membros", gt, Json::Null).0, 403);
+        assert_eq!(
+            ch("GET", "/workspaces/nao-existe/membros", gt, Json::Null).0,
+            403
+        );
+        assert_eq!(
+            ch("GET", "/workspaces/nao-existe/membros", ti, Json::Null).0,
+            404
+        );
+        assert_eq!(
+            ch(
+                "POST",
+                "/workspaces",
+                gt,
+                json!({ "id": "x1", "nome": "X" })
+            )
+            .0,
+            403
+        );
+        assert_eq!(
+            ch(
+                "POST",
+                "/workspaces/119255/empresas",
+                gt,
+                json!({ "nome": "Nova" })
+            )
+            .0,
+            403
+        );
+        // ADM do workspace (e-mail ADM) vê todas e cria empresa só no próprio workspace
+        bloquear(w.ctx.repo.adm_email_adicionar("chefe@t.invalid"));
+        assert_eq!(
+            w.acesso(
+                "esqueci",
+                json!({ "workspace_id": "119255", "email": "chefe@t.invalid" })
+            )
+            .0,
+            200
+        );
+        let cod = w.ultimo_token().token;
+        assert_eq!(w.acesso("definir-senha", json!({ "workspace_id": "119255", "email": "chefe@t.invalid", "token": cod, "senha": senha, "nome": "Chefe" })).0, 200);
+        let (_, e, _) = w.acesso(
+            "entrar",
+            json!({ "workspace_id": "119255", "email": "chefe@t.invalid", "senha": senha }),
+        );
+        let tk = e["token"].as_str().unwrap().to_string();
+        let at = Some(tk.as_str());
+        assert_eq!(e["usuario"]["papel"], "adm");
+        assert_eq!(
+            ch("GET", "/empresas", at, Json::Null)
+                .1
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let (s, n, _) = ch("POST", "/empresas", at, json!({ "nome": "Pelo iFrame" }));
+        assert_eq!((s, n["workspaceId"].clone()), (201, json!("119255")));
+        assert_eq!(
+            ch(
+                "POST",
+                "/workspaces/ws-1/empresas",
+                at,
+                json!({ "nome": "Fora" })
+            )
+            .0,
+            403
+        );
+        assert_eq!(
+            ch(
+                "POST",
+                "/workspaces",
+                at,
+                json!({ "id": "x1", "nome": "X" })
+            )
+            .0,
+            403
+        );
+        assert_eq!(
+            ch("GET", "/empresas", at, Json::Null)
+                .1
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            ch("GET", "/empresas", gt, Json::Null)
+                .1
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        // a rota antiga de vínculo não existe mais
+        assert_eq!(
+            ch(
+                "PUT",
+                &format!("/empresas/{ea}/nicochat"),
+                ti,
+                json!({ "workspace_id": "1" })
+            )
+            .0,
+            404
+        );
     }
 
     #[test]

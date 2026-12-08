@@ -11,9 +11,11 @@
 // - TUDO OU NADA: uma transação só. Se alguma contagem divergir da origem, nada é gravado e o código de saída é 1.
 // - IDEMPOTENTE: cada tabela usa ON CONFLICT DO NOTHING; rodar duas vezes não duplica nada.
 //
-// Mapeamento: empresas -> workspaces (empresa_id vira workspace_id); usuarios + usuario_empresas -> membros (um membro
-// por empresa do usuário, mesma senha, camada adm/gestor/equipe); todo usuário adm também entra em adm_emails.
-// Sessões não migram (o usuário entra de novo); chatflow_revisao não existe no Postgres. Anexos do conhecimento ficam
+// Mapeamento (modelo da TASK-009, workspace com várias empresas; a origem precisa estar com a migração 0008 aplicada):
+// workspaces -> workspaces; empresas -> empresas (com workspace_id); membros + membro_empresas -> membros + membro_empresas;
+// usuarios + usuario_empresas (legado) -> um membro por (workspace, e-mail) com as empresas do usuário naquele workspace,
+// sem sobrescrever o membro que já veio de `membros`; usuário de empresa sem workspace é ignorado (aviso); todo usuário adm
+// também entra em adm_emails. Sessões, convites e tentativas não migram (o usuário entra de novo); chatflow_revisao não existe no Postgres. Anexos do conhecimento ficam
 // no R2: este script não os copia (só conta quantos itens os referenciam).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,7 +23,12 @@ import { pathToFileURL } from 'node:url';
 import { camadaDoPapel } from '../src/postgres/camadas.js';
 
 const SQL_ORIGEM = {
-  empresas: 'SELECT id, nome, nome_normalizado, agente, modulos, chave, prox_conhecimento FROM empresas ORDER BY rowid',
+  workspaces: 'SELECT id, nome FROM workspaces ORDER BY rowid',
+  empresas: `SELECT id, nome, nome_normalizado, agente, modulos, chave, prox_conhecimento, nicochat_workspace_id, workspace_id
+    FROM empresas ORDER BY rowid`,
+  membros: `SELECT id, workspace_id, email, nome, papel, senha_hash, salt, iteracoes, ativo, criado_em, ultimo_login
+    FROM membros ORDER BY rowid`,
+  membro_empresas: 'SELECT workspace_id, membro_id, empresa_id FROM membro_empresas ORDER BY rowid',
   ambientes: 'SELECT id, empresa_id, nome, nome_normalizado FROM ambientes ORDER BY id',
   mesas: 'SELECT empresa_id, ambiente_id, mesa_id, capacidade, reservavel, descricao FROM mesas ORDER BY ordem',
   reservas: `SELECT id, empresa_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim, status, nome_cliente,
@@ -68,44 +75,76 @@ const paraJson = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
 export function planejar(origem) {
   const ids = new Set([...origem.empresas.map((e) => e.id), ...origem.historico.map((h) => h.empresa_id),
     ...origem.reservas_codigos.map((c) => c.empresa_id)]);
+  const workspaces = [...new Set([...origem.workspaces.map((w) => w.id), ...origem.empresas.map((e) => e.workspace_id).filter(Boolean)])];
+  const wsDaEmpresa = new Map(origem.empresas.map((e) => [e.id, e.workspace_id ?? null]));
+  const avisos = [];
+
+  // 1) membros do modelo novo, como estão.
+  const membros = [];
+  const chaves = new Set();
+  const permitidas = new Map();
+  for (const { membro_id, empresa_id, workspace_id } of origem.membro_empresas) {
+    if (wsDaEmpresa.get(empresa_id) !== workspace_id) continue;
+    permitidas.set(membro_id, [...(permitidas.get(membro_id) ?? []), empresa_id]);
+  }
+  for (const m of origem.membros) {
+    const email = String(m.email).trim().toLowerCase();
+    const camada = camadaDoPapel(m.papel);
+    chaves.add(`${m.workspace_id}\n${email}`);
+    membros.push({ id: m.id, workspace_id: m.workspace_id, email, nome: m.nome, camada, senha_hash: m.senha_hash ?? null, senha_salt: m.salt ?? null,
+      senha_iteracoes: m.iteracoes ?? null, ativo: Boolean(m.ativo), criado_em: m.criado_em, ultimo_login: m.ultimo_login ?? null,
+      empresas: camada === 'adm' ? [] : [...new Set(permitidas.get(m.id) ?? [])].sort() });
+  }
+
+  // 2) usuários do modelo antigo: um membro por (workspace, e-mail), com as empresas do usuário naquele workspace.
   const empresasDe = new Map();
   for (const { usuario_id, empresa_id } of origem.usuario_empresas) {
     if (!empresasDe.has(usuario_id)) empresasDe.set(usuario_id, []);
     empresasDe.get(usuario_id).push(empresa_id);
   }
-  const existentes = new Set(origem.empresas.map((e) => e.id));
-  const membros = [];
   const adm = new Set();
-  const avisos = [];
   let admSemEmpresa = 0;
+  let semWorkspace = 0;
   for (const u of origem.usuarios) {
     const email = String(u.email).trim().toLowerCase();
     const camada = camadaDoPapel(u.papel);
-    const lista = [...new Set(empresasDe.get(u.id) || [])].filter((e) => existentes.has(e)).sort();
     if (camada === 'adm') adm.add(email);
-    if (!lista.length) {
+    const lista = [...new Set(empresasDe.get(u.id) || [])].filter((e) => wsDaEmpresa.has(e)).sort();
+    const porWorkspace = new Map();
+    for (const empresa of lista) {
+      const ws = wsDaEmpresa.get(empresa);
+      if (ws === null) { semWorkspace++; continue; }
+      porWorkspace.set(ws, [...(porWorkspace.get(ws) ?? []), empresa]);
+    }
+    if (!porWorkspace.size) {
       if (camada === 'adm') admSemEmpresa++;
-      else avisos.push('usuário sem empresa ignorado (não existe membro sem workspace)');
+      else avisos.push('usuário sem empresa em workspace ignorado (não existe membro sem workspace)');
       continue;
     }
-    lista.forEach((empresa, i) => membros.push({
+    let i = 0;
+    for (const [ws, doWorkspace] of porWorkspace) {
+      const chave = `${ws}\n${email}`;
+      if (chaves.has(chave)) continue; // o membro do modelo novo vale
+      chaves.add(chave);
       // Primeiro membro herda o id do usuário; os demais ganham um id derivado (membros.id é único no banco todo).
-      id: i === 0 ? u.id : `${u.id}:${empresa}`, workspace_id: empresa, email, nome: u.nome, camada,
-      senha_hash: u.senha_hash, senha_salt: u.salt, senha_iteracoes: u.iteracoes, ativo: Boolean(u.ativo),
-      criado_em: u.criado_em, ultimo_login: u.ultimo_login ?? null,
-    }));
+      membros.push({ id: i++ === 0 ? u.id : `${u.id}:${ws}`, workspace_id: ws, email, nome: u.nome, camada, senha_hash: u.senha_hash,
+        senha_salt: u.salt, senha_iteracoes: u.iteracoes, ativo: Boolean(u.ativo), criado_em: u.criado_em, ultimo_login: u.ultimo_login ?? null,
+        empresas: camada === 'adm' ? [] : doWorkspace });
+    }
   }
-  if (admSemEmpresa) avisos.push(`${admSemEmpresa} usuário(s) adm sem empresa: entram só em adm_emails (a senha não migra; não há membro para guardá-la)`);
+  if (semWorkspace) avisos.push(`${semWorkspace} vínculo(s) de usuário com empresa sem workspace (legado) não migrados`);
+  if (admSemEmpresa) avisos.push(`${admSemEmpresa} usuário(s) adm sem empresa em workspace: entram só em adm_emails (a senha não migra; não há membro para guardá-la)`);
   const anexos = origem.conhecimento.filter((c) => /"arquivoChave"\s*:/.test(c.item)).length;
   if (anexos) avisos.push(`${anexos} item(ns) de conhecimento com anexo no R2: os arquivos NÃO foram copiados (copie o bucket à parte)`);
-  if (origem.usuarios.length) avisos.push('sessões não migradas: todos precisam entrar de novo');
-  return { ids: [...ids], membros, adm: [...adm], avisos };
+  avisos.push('sessões, convites e tentativas de login não migrados: todos precisam entrar (ou ser convidados) de novo');
+  const membroEmpresas = membros.flatMap((m) => m.empresas.map((empresa) => ({ workspace_id: m.workspace_id, membro_id: m.id, empresa_id: empresa })));
+  return { ids: [...ids], workspaces, membros, membroEmpresas, adm: [...adm], avisos };
 }
 
 // ---------- destino
 
-const TABELAS_PG = ['workspaces', 'ambientes', 'mesas', 'reservas', 'reservas_codigos', 'idempotencia', 'conhecimento',
-  'historico', 'tentativas_admin', 'membros', 'adm_emails'];
+const TABELAS_PG = ['workspaces', 'empresas', 'ambientes', 'mesas', 'reservas', 'reservas_codigos', 'idempotencia', 'conhecimento',
+  'historico', 'tentativas_admin', 'membros', 'membro_empresas', 'adm_emails'];
 
 function numerar(sql) {
   let n = 0;
@@ -132,10 +171,10 @@ export async function migrar({ origem, executor, gravar = false, backupDir = 'ba
   if (gravar) relatorio.backup = await backupDoDestino(executor, backupDir, agora);
 
   const esperado = {
-    workspaces: origem.empresas.length, ambientes: origem.ambientes.length, mesas: origem.mesas.length,
+    workspaces: plano.workspaces.length, empresas: origem.empresas.length, ambientes: origem.ambientes.length, mesas: origem.mesas.length,
     reservas: origem.reservas.length, reservas_codigos: origem.reservas_codigos.length, idempotencia: origem.idempotencia.length,
     conhecimento: origem.conhecimento.length, historico: origem.historico.length, tentativas_admin: origem.tentativas_admin.length,
-    membros: plano.membros.length, adm_emails: plano.adm.length,
+    membros: plano.membros.length, membro_empresas: plano.membroEmpresas.length, adm_emails: plano.adm.length,
   };
 
   try {
@@ -144,44 +183,49 @@ export async function migrar({ origem, executor, gravar = false, backupDir = 'ba
       const inseridas = Object.fromEntries(TABELAS_PG.map((t) => [t, 0]));
       const inserir = async (tabela, texto, ...params) => { inseridas[tabela] += await sql(texto, ...params); };
 
-      const codigosAntes = Number((await cx.query(numerar('SELECT count(*) AS n FROM reservas_codigos WHERE workspace_id = ANY(?::text[])'), [plano.ids])).rows[0].n);
+      const codigosAntes = Number((await cx.query(numerar('SELECT count(*) AS n FROM reservas_codigos WHERE empresa_id = ANY(?::text[])'), [plano.ids])).rows[0].n);
+      const nomeDoWorkspace = new Map(origem.workspaces.map((w) => [w.id, w.nome]));
+      for (const id of plano.workspaces) {
+        await inserir('workspaces', 'INSERT INTO workspaces (id, nome) VALUES (?, ?) ON CONFLICT DO NOTHING', id, nomeDoWorkspace.get(id) ?? id);
+      }
       for (const e of origem.empresas) {
-        await inserir('workspaces', `INSERT INTO workspaces (id, nome, nome_normalizado, agente, modulos, chave, prox_conhecimento)
-          VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, e.id, e.nome, e.nome_normalizado ?? e.nome.toLowerCase(),
-        paraJson(e.agente), paraJson(e.modulos), e.chave == null ? null : paraJson(e.chave), e.prox_conhecimento);
+        await inserir('empresas', `INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos, chave, prox_conhecimento,
+          nicochat_workspace_id, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, e.id, e.nome,
+        e.nome_normalizado ?? e.nome.toLowerCase(), paraJson(e.agente), paraJson(e.modulos), e.chave == null ? null : paraJson(e.chave),
+        e.prox_conhecimento, texto(e.nicochat_workspace_id), texto(e.workspace_id));
       }
       for (const a of origem.ambientes) {
-        await inserir('ambientes', `INSERT INTO ambientes (workspace_id, nome, nome_normalizado) VALUES (?, ?, ?)
-          ON CONFLICT (workspace_id, nome_normalizado) DO NOTHING`, a.empresa_id, a.nome, a.nome_normalizado);
+        await inserir('ambientes', `INSERT INTO ambientes (empresa_id, nome, nome_normalizado) VALUES (?, ?, ?)
+          ON CONFLICT (empresa_id, nome_normalizado) DO NOTHING`, a.empresa_id, a.nome, a.nome_normalizado);
       }
       const nomeDoAmbiente = new Map(origem.ambientes.map((a) => [a.id, a.nome_normalizado]));
       for (const m of origem.mesas) {
-        await inserir('mesas', `INSERT INTO mesas (workspace_id, ambiente_id, mesa_id, capacidade, reservavel, descricao)
-          SELECT ?, a.id, ?, ?, ?, ? FROM ambientes a WHERE a.workspace_id = ? AND a.nome_normalizado = ?
-          ON CONFLICT (workspace_id, mesa_id) DO NOTHING`, m.empresa_id, m.mesa_id, m.capacidade, Boolean(m.reservavel),
+        await inserir('mesas', `INSERT INTO mesas (empresa_id, ambiente_id, mesa_id, capacidade, reservavel, descricao)
+          SELECT ?, a.id, ?, ?, ?, ? FROM ambientes a WHERE a.empresa_id = ? AND a.nome_normalizado = ?
+          ON CONFLICT (empresa_id, mesa_id) DO NOTHING`, m.empresa_id, m.mesa_id, m.capacidade, Boolean(m.reservavel),
         m.descricao ?? '', m.empresa_id, nomeDoAmbiente.get(m.ambiente_id));
       }
       for (const r of origem.reservas) {
-        await inserir('reservas', `INSERT INTO reservas (id, workspace_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim,
+        await inserir('reservas', `INSERT INTO reservas (id, empresa_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim,
           status, nome_cliente, contato, observacao) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
         r.id, r.empresa_id, r.codigo, r.mesa_id ?? null, r.ambiente, r.data, r.horario, r.pessoas, r.inicio, r.fim, r.status,
         texto(r.nome_cliente), texto(r.contato), texto(r.observacao));
       }
       // O gatilho já registrou os códigos das reservas inseridas; faltam os das reservas excluídas (nunca reemitir).
       for (const c of origem.reservas_codigos) {
-        await sql('INSERT INTO reservas_codigos (workspace_id, codigo) VALUES (?, ?) ON CONFLICT DO NOTHING', c.empresa_id, c.codigo);
+        await sql('INSERT INTO reservas_codigos (empresa_id, codigo) VALUES (?, ?) ON CONFLICT DO NOTHING', c.empresa_id, c.codigo);
       }
       for (const i of origem.idempotencia) {
-        await inserir('idempotencia', `INSERT INTO idempotencia (workspace_id, chave, resposta, criada_em) VALUES (?, ?, ?, ?)
+        await inserir('idempotencia', `INSERT INTO idempotencia (empresa_id, chave, resposta, criada_em) VALUES (?, ?, ?, ?)
           ON CONFLICT DO NOTHING`, i.empresa_id, i.chave, paraJson(i.resposta), i.criada_em);
       }
       for (const c of origem.conhecimento) {
-        await inserir('conhecimento', 'INSERT INTO conhecimento (workspace_id, id, item) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+        await inserir('conhecimento', 'INSERT INTO conhecimento (empresa_id, id, item) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
           c.empresa_id, c.id, paraJson(c.item));
       }
       for (const h of origem.historico) {
         const ev = JSON.parse(paraJson(h.evento));
-        await inserir('historico', `INSERT INTO historico (seq, workspace_id, entidade, entidade_id, acao, ref_seq, evento, ator_email, ator_nome)
+        await inserir('historico', `INSERT INTO historico (seq, empresa_id, entidade, entidade_id, acao, ref_seq, evento, ator_email, ator_nome)
           OVERRIDING SYSTEM VALUE VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, h.seq, h.empresa_id, h.entidade,
         texto(h.entidade_id), h.acao, h.ref_seq ?? null, paraJson(h.evento), ev.usuarioEmail ?? null, ev.usuarioNome ?? ev.operador ?? null);
       }
@@ -193,22 +237,28 @@ export async function migrar({ origem, executor, gravar = false, backupDir = 'ba
           ativo, criado_em, ultimo_login) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz, ?::timestamptz) ON CONFLICT DO NOTHING`,
         m.id, m.workspace_id, m.email, m.nome, m.camada, m.senha_hash, m.senha_salt, m.senha_iteracoes, m.ativo, m.criado_em, m.ultimo_login);
       }
+      for (const m of plano.membroEmpresas) {
+        await inserir('membro_empresas', 'INSERT INTO membro_empresas (workspace_id, membro_id, empresa_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+          m.workspace_id, m.membro_id, m.empresa_id);
+      }
       for (const email of plano.adm) await inserir('adm_emails', 'INSERT INTO adm_emails (email) VALUES (?) ON CONFLICT DO NOTHING', email);
 
       // Conferência: contagem do destino (limitada ao que veio da origem) igual à da origem.
       const ids = plano.ids;
       const contar = async (consulta, ...params) => Number((await cx.query(numerar(consulta), params)).rows[0].n);
       const encontrado = {
-        workspaces: await contar('SELECT count(*) AS n FROM workspaces WHERE id = ANY(?::text[])', ids),
-        ambientes: await contar('SELECT count(*) AS n FROM ambientes WHERE workspace_id = ANY(?::text[])', ids),
-        mesas: await contar('SELECT count(*) AS n FROM mesas WHERE workspace_id = ANY(?::text[])', ids),
-        reservas: await contar('SELECT count(*) AS n FROM reservas WHERE workspace_id = ANY(?::text[])', ids),
-        reservas_codigos: await contar('SELECT count(*) AS n FROM reservas_codigos WHERE workspace_id = ANY(?::text[])', ids),
-        idempotencia: await contar('SELECT count(*) AS n FROM idempotencia WHERE workspace_id = ANY(?::text[])', ids),
-        conhecimento: await contar('SELECT count(*) AS n FROM conhecimento WHERE workspace_id = ANY(?::text[])', ids),
-        historico: await contar('SELECT count(*) AS n FROM historico WHERE workspace_id = ANY(?::text[])', ids),
+        workspaces: await contar('SELECT count(*) AS n FROM workspaces WHERE id = ANY(?::text[])', plano.workspaces),
+        empresas: await contar('SELECT count(*) AS n FROM empresas WHERE id = ANY(?::text[])', ids),
+        ambientes: await contar('SELECT count(*) AS n FROM ambientes WHERE empresa_id = ANY(?::text[])', ids),
+        mesas: await contar('SELECT count(*) AS n FROM mesas WHERE empresa_id = ANY(?::text[])', ids),
+        reservas: await contar('SELECT count(*) AS n FROM reservas WHERE empresa_id = ANY(?::text[])', ids),
+        reservas_codigos: await contar('SELECT count(*) AS n FROM reservas_codigos WHERE empresa_id = ANY(?::text[])', ids),
+        idempotencia: await contar('SELECT count(*) AS n FROM idempotencia WHERE empresa_id = ANY(?::text[])', ids),
+        conhecimento: await contar('SELECT count(*) AS n FROM conhecimento WHERE empresa_id = ANY(?::text[])', ids),
+        historico: await contar('SELECT count(*) AS n FROM historico WHERE empresa_id = ANY(?::text[])', ids),
         tentativas_admin: await contar('SELECT count(*) AS n FROM tentativas_admin'),
-        membros: await contar('SELECT count(*) AS n FROM membros WHERE workspace_id = ANY(?::text[])', ids),
+        membros: await contar('SELECT count(*) AS n FROM membros WHERE workspace_id = ANY(?::text[])', plano.workspaces),
+        membro_empresas: await contar('SELECT count(*) AS n FROM membro_empresas WHERE workspace_id = ANY(?::text[])', plano.workspaces),
         adm_emails: await contar('SELECT count(*) AS n FROM adm_emails WHERE email = ANY(?::text[])', plano.adm),
       };
       // Os códigos das reservas entram pelo gatilho; "inseridas" aqui é a diferença de antes (de qualquer origem) para depois.

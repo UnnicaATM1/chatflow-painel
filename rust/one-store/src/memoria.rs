@@ -2,7 +2,7 @@
 
 use crate::modelo::{
     Ambiente, Chave, Credencial, Empresa, Membro, Mesa, Modulos, Reserva, Sessao, SessaoAcesso,
-    TokenConsumido, Usuario,
+    TokenConsumido, Usuario, Workspace,
 };
 use crate::plataforma::{Plataforma, codigo_curto, codigo_seguinte, iso_ms, uuid};
 use crate::{
@@ -94,8 +94,8 @@ struct Estado {
     usuarios: Vec<Usuario>,
     sessoes: HashMap<String, Sessao>,
     /// empresa -> workspace do NicoChat (único).
-    nicochat: HashMap<String, String>,
-    /// empresa -> membros, na ordem de cadastro.
+    workspaces: Vec<Workspace>,
+    /// workspace -> membros, na ordem de cadastro.
     membros: HashMap<String, Vec<Membro>>,
     adm_emails: HashSet<String>,
     /// hash do token -> (empresa, membro, tipo, expira em, usado em).
@@ -106,11 +106,33 @@ struct Estado {
 }
 
 struct TokenSenha {
-    empresa: String,
+    workspace: String,
     membro_id: String,
     tipo: String,
     expira_em: String,
     usado: bool,
+}
+
+/// Confere que as empresas existem e são do workspace. Devolve a lista sem repetição, na ordem recebida.
+fn empresas_do_workspace(
+    est: &Estado,
+    workspace: &str,
+    ids: &[String],
+) -> Result<Vec<String>, &'static str> {
+    let mut saida: Vec<String> = Vec::new();
+    for id in ids {
+        let dentro = est
+            .empresas
+            .iter()
+            .any(|e| &e.id == id && e.workspace_id.as_deref() == Some(workspace));
+        if !dentro {
+            return Err("empresa_fora_do_workspace");
+        }
+        if !saida.contains(id) {
+            saida.push(id.clone());
+        }
+    }
+    Ok(saida)
 }
 
 pub struct Memoria {
@@ -268,8 +290,16 @@ impl Repositorio for Memoria {
         self.est().empresas.clone()
     }
 
-    async fn empresa_criar(&self, e: Empresa) -> Empresa {
+    async fn empresa_criar(&self, mut e: Empresa) -> Empresa {
         let mut est = self.est();
+        // workspace ausente preserva o vínculo que a empresa já tinha
+        if e.workspace_id.is_none() {
+            e.workspace_id = est
+                .empresas
+                .iter()
+                .find(|x| x.id == e.id)
+                .and_then(|x| x.workspace_id.clone());
+        }
         est.empresas.retain(|x| x.id != e.id);
         est.conhecimento.insert(
             e.id.clone(),
@@ -919,28 +949,107 @@ impl Repositorio for Memoria {
         for u in &mut est.usuarios {
             u.empresas.retain(|e| e != id);
         }
-        est.nicochat.remove(id);
-        est.membros.remove(id);
-        est.tokens_senha.retain(|_, t| t.empresa != id);
-        est.sessoes_acesso.retain(|_, x| x.workspace_id != id);
-        est.tentativas_login.retain(|(e, _), _| e != id);
+        for lista in est.membros.values_mut() {
+            for m in lista.iter_mut() {
+                m.empresas.retain(|e| e != id);
+            }
+        }
         self.acrescentar(&mut est, &evento)
     }
 
-    // ---------- acesso pelo iFrame do NicoChat ----------
-    async fn workspace_id_por_nicochat(&self, nicochat: &str) -> Option<String> {
-        if nicochat.is_empty() {
-            return None;
+    // ---------- acesso pelo iFrame do NicoChat (workspace com várias empresas) ----------
+    async fn workspace_criar(&self, id: &str, nome: &str) -> Result<Workspace, &'static str> {
+        let mut est = self.est();
+        if est.workspaces.iter().any(|w| w.id == id) {
+            return Err("workspace_existente");
         }
-        self.est()
-            .nicochat
+        let w = Workspace {
+            id: id.to_string(),
+            nome: nome.to_string(),
+        };
+        est.workspaces.push(w.clone());
+        Ok(w)
+    }
+
+    async fn workspace_obter(&self, id: &str) -> Option<Workspace> {
+        self.est().workspaces.iter().find(|w| w.id == id).cloned()
+    }
+
+    async fn workspace_listar(&self) -> Vec<Workspace> {
+        self.est().workspaces.clone()
+    }
+
+    async fn workspace_renomear(&self, id: &str, nome: &str) -> Option<Workspace> {
+        let mut est = self.est();
+        let w = est.workspaces.iter_mut().find(|w| w.id == id)?;
+        w.nome = nome.to_string();
+        Some(w.clone())
+    }
+
+    async fn workspace_remover(&self, id: &str) -> Result<(), &'static str> {
+        let mut est = self.est();
+        if !est.workspaces.iter().any(|w| w.id == id) {
+            return Err("nao_encontrado");
+        }
+        if est
+            .empresas
             .iter()
-            .find(|(_, v)| v.as_str() == nicochat)
-            .map(|(e, _)| e.clone())
+            .any(|e| e.workspace_id.as_deref() == Some(id))
+        {
+            return Err("workspace_com_empresas");
+        }
+        est.workspaces.retain(|w| w.id != id);
+        est.membros.remove(id);
+        est.tokens_senha.retain(|_, t| t.workspace != id);
+        est.sessoes_acesso.retain(|_, x| x.workspace_id != id);
+        est.tentativas_login.retain(|(w, _), _| w != id);
+        Ok(())
+    }
+
+    async fn empresa_listar_do_workspace(&self, workspace: &str) -> Vec<Empresa> {
+        self.est()
+            .empresas
+            .iter()
+            .filter(|e| e.workspace_id.as_deref() == Some(workspace))
+            .cloned()
+            .collect()
+    }
+
+    async fn empresa_workspace_definir(
+        &self,
+        empresa: &str,
+        workspace: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let mut est = self.est();
+        if !est.empresas.iter().any(|e| e.id == empresa) {
+            return Err("nao_encontrado");
+        }
+        if let Some(w) = workspace
+            && !est.workspaces.iter().any(|x| x.id == w)
+        {
+            return Err("workspace_inexistente");
+        }
+        let novo = workspace.map(str::to_string);
+        if let Some(e) = est.empresas.iter_mut().find(|e| e.id == empresa) {
+            if e.workspace_id == novo {
+                return Ok(());
+            }
+            e.workspace_id = novo;
+        }
+        for lista in est.membros.values_mut() {
+            for m in lista.iter_mut() {
+                m.empresas.retain(|x| x != empresa);
+            }
+        }
+        Ok(())
     }
 
     async fn empresa_nicochat_obter(&self, empresa: &str) -> Option<String> {
-        self.est().nicochat.get(empresa).cloned()
+        self.est()
+            .empresas
+            .iter()
+            .find(|e| e.id == empresa)
+            .and_then(|e| e.workspace_id.clone())
     }
 
     async fn empresa_nicochat_definir(
@@ -948,40 +1057,49 @@ impl Repositorio for Memoria {
         empresa: &str,
         nicochat: Option<&str>,
     ) -> Result<(), &'static str> {
-        let mut est = self.est();
-        if !est.empresas.iter().any(|e| e.id == empresa) {
-            return Err("nao_encontrado");
-        }
-        match nicochat.filter(|v| !v.is_empty()) {
-            Some(v) => {
-                if est.nicochat.iter().any(|(e, x)| x == v && e != empresa) {
-                    return Err("nicochat_em_uso");
-                }
-                est.nicochat.insert(empresa.to_string(), v.to_string());
+        {
+            let mut est = self.est();
+            if !est.empresas.iter().any(|e| e.id == empresa) {
+                return Err("nao_encontrado");
             }
-            None => {
-                est.nicochat.remove(empresa);
+            if let Some(v) = nicochat.filter(|v| !v.is_empty())
+                && !est.workspaces.iter().any(|w| w.id == v)
+            {
+                est.workspaces.push(Workspace {
+                    id: v.to_string(),
+                    nome: v.to_string(),
+                });
             }
         }
-        Ok(())
+        self.empresa_workspace_definir(empresa, nicochat.filter(|v| !v.is_empty()))
+            .await
     }
 
     async fn membro_criar(
         &self,
-        empresa: &str,
+        workspace: &str,
         email: &str,
         nome: &str,
         papel: &str,
-    ) -> Result<Membro, ()> {
+        empresas: &[String],
+    ) -> Result<Membro, &'static str> {
         let mut est = self.est();
-        if !est.empresas.iter().any(|e| e.id == empresa) {
-            return Err(());
+        if !est.workspaces.iter().any(|w| w.id == workspace) {
+            return Err("workspace_inexistente");
         }
         let mail = email.trim().to_lowercase();
-        let lista = est.membros.entry(empresa.to_string()).or_default();
-        if lista.iter().any(|m| m.email == mail) {
-            return Err(());
+        if est
+            .membros
+            .get(workspace)
+            .is_some_and(|l| l.iter().any(|m| m.email == mail))
+        {
+            return Err("email_duplicado");
         }
+        let permitidas = if papel == "adm" {
+            Vec::new()
+        } else {
+            empresas_do_workspace(&est, workspace, empresas)?
+        };
         let m = Membro {
             id: uuid(&*self.plat),
             email: mail,
@@ -992,48 +1110,63 @@ impl Repositorio for Memoria {
             salt: None,
             iteracoes: None,
             ultimo_login: None,
+            empresas: permitidas,
         };
-        lista.push(m.clone());
+        est.membros
+            .entry(workspace.to_string())
+            .or_default()
+            .push(m.clone());
         Ok(m)
     }
 
-    async fn membro_por_email(&self, empresa: &str, email: &str) -> Option<Membro> {
+    async fn membro_por_email(&self, workspace: &str, email: &str) -> Option<Membro> {
         let mail = email.trim().to_lowercase();
         self.est()
             .membros
-            .get(empresa)?
+            .get(workspace)?
             .iter()
             .find(|m| m.email == mail)
             .cloned()
     }
 
-    async fn membro_obter(&self, empresa: &str, id: &str) -> Option<Membro> {
+    async fn membro_obter(&self, workspace: &str, id: &str) -> Option<Membro> {
         self.est()
             .membros
-            .get(empresa)?
+            .get(workspace)?
             .iter()
             .find(|m| m.id == id)
             .cloned()
     }
 
-    async fn membro_listar(&self, empresa: &str) -> Vec<Membro> {
-        self.est().membros.get(empresa).cloned().unwrap_or_default()
+    async fn membro_listar(&self, workspace: &str) -> Vec<Membro> {
+        self.est()
+            .membros
+            .get(workspace)
+            .cloned()
+            .unwrap_or_default()
     }
 
     async fn membro_atualizar(
         &self,
-        empresa: &str,
+        workspace: &str,
         id: &str,
         nome: Option<String>,
         papel: Option<String>,
         ativo: Option<bool>,
-    ) -> Option<Membro> {
+        empresas: Option<Vec<String>>,
+    ) -> Result<Option<Membro>, &'static str> {
         let mut est = self.est();
-        let m = est
+        let novas = match &empresas {
+            Some(l) => Some(empresas_do_workspace(&est, workspace, l)?),
+            None => None,
+        };
+        let Some(m) = est
             .membros
-            .get_mut(empresa)?
-            .iter_mut()
-            .find(|m| m.id == id)?;
+            .get_mut(workspace)
+            .and_then(|l| l.iter_mut().find(|m| m.id == id))
+        else {
+            return Ok(None);
+        };
         if let Some(n) = nome {
             m.nome = n;
         }
@@ -1043,12 +1176,18 @@ impl Repositorio for Memoria {
         if let Some(a) = ativo {
             m.ativo = a;
         }
-        Some(m.clone())
+        if let Some(l) = novas {
+            m.empresas = l;
+        }
+        if m.papel == "adm" {
+            m.empresas.clear();
+        }
+        Ok(Some(m.clone()))
     }
 
     async fn membro_senha_definir(
         &self,
-        empresa: &str,
+        workspace: &str,
         id: &str,
         c: Credencial,
         nome: Option<String>,
@@ -1056,7 +1195,7 @@ impl Repositorio for Memoria {
         let mut est = self.est();
         let Some(m) = est
             .membros
-            .get_mut(empresa)
+            .get_mut(workspace)
             .and_then(|l| l.iter_mut().find(|m| m.id == id))
         else {
             return false;
@@ -1070,31 +1209,31 @@ impl Repositorio for Memoria {
         true
     }
 
-    async fn membro_nome_definir(&self, empresa: &str, id: &str, nome: &str) -> Option<Membro> {
+    async fn membro_nome_definir(&self, workspace: &str, id: &str, nome: &str) -> Option<Membro> {
         let mut est = self.est();
         let m = est
             .membros
-            .get_mut(empresa)?
+            .get_mut(workspace)?
             .iter_mut()
             .find(|m| m.id == id)?;
         m.nome = nome.to_string();
         Some(m.clone())
     }
 
-    async fn membro_login_marcar(&self, empresa: &str, id: &str, quando: &str) {
+    async fn membro_login_marcar(&self, workspace: &str, id: &str, quando: &str) {
         let mut est = self.est();
         if let Some(m) = est
             .membros
-            .get_mut(empresa)
+            .get_mut(workspace)
             .and_then(|l| l.iter_mut().find(|m| m.id == id))
         {
             m.ultimo_login = Some(quando.to_string());
         }
     }
 
-    async fn membro_remover(&self, empresa: &str, id: &str) -> bool {
+    async fn membro_remover(&self, workspace: &str, id: &str) -> bool {
         let mut est = self.est();
-        let Some(lista) = est.membros.get_mut(empresa) else {
+        let Some(lista) = est.membros.get_mut(workspace) else {
             return false;
         };
         let antes = lista.len();
@@ -1103,9 +1242,9 @@ impl Repositorio for Memoria {
             return false;
         }
         est.tokens_senha
-            .retain(|_, t| !(t.empresa == empresa && t.membro_id == id));
+            .retain(|_, t| !(t.workspace == workspace && t.membro_id == id));
         est.sessoes_acesso
-            .retain(|_, x| !(x.workspace_id == empresa && x.membro_id.as_deref() == Some(id)));
+            .retain(|_, x| !(x.workspace_id == workspace && x.membro_id.as_deref() == Some(id)));
         true
     }
 
@@ -1119,7 +1258,7 @@ impl Repositorio for Memoria {
 
     async fn token_senha_criar(
         &self,
-        empresa: &str,
+        workspace: &str,
         membro_id: &str,
         tipo: &str,
         token_hash: &str,
@@ -1128,7 +1267,7 @@ impl Repositorio for Memoria {
         self.est().tokens_senha.insert(
             token_hash.to_string(),
             TokenSenha {
-                empresa: empresa.to_string(),
+                workspace: workspace.to_string(),
                 membro_id: membro_id.to_string(),
                 tipo: tipo.to_string(),
                 expira_em: expira_em.to_string(),
@@ -1137,10 +1276,10 @@ impl Repositorio for Memoria {
         );
     }
 
-    async fn tokens_senha_invalidar(&self, empresa: &str, membro_id: &str) {
+    async fn tokens_senha_invalidar(&self, workspace: &str, membro_id: &str) {
         self.est()
             .tokens_senha
-            .retain(|_, t| !(t.empresa == empresa && t.membro_id == membro_id && !t.usado));
+            .retain(|_, t| !(t.workspace == workspace && t.membro_id == membro_id && !t.usado));
     }
 
     async fn token_senha_consumir(
@@ -1155,7 +1294,7 @@ impl Repositorio for Memoria {
         }
         t.usado = true;
         Some(TokenConsumido {
-            workspace_id: t.empresa.clone(),
+            workspace_id: t.workspace.clone(),
             membro_id: t.membro_id.clone(),
             tipo: t.tipo.clone(),
         })
@@ -1167,8 +1306,34 @@ impl Repositorio for Memoria {
 
     async fn acesso_sessao_por_hash(&self, hash: &str) -> Option<SessaoAcesso> {
         let agora = iso_ms(self.plat.agora_ms());
-        let s = self.est().sessoes_acesso.get(hash).cloned()?;
-        (s.expira_em > agora).then_some(s)
+        let est = self.est();
+        let mut s = est.sessoes_acesso.get(hash).cloned()?;
+        if s.expira_em <= agora {
+            return None;
+        }
+        // empresas permitidas, resolvidas agora: adm = todas do workspace; os demais = as listadas que ainda existem nele
+        let do_ws: Vec<String> = est
+            .empresas
+            .iter()
+            .filter(|e| e.workspace_id.as_deref() == Some(s.workspace_id.as_str()))
+            .map(|e| e.id.clone())
+            .collect();
+        s.empresas = if s.papel == "adm" {
+            do_ws
+        } else {
+            let listadas = s
+                .membro_id
+                .as_deref()
+                .and_then(|id| {
+                    est.membros
+                        .get(&s.workspace_id)
+                        .and_then(|l| l.iter().find(|m| m.id == id))
+                })
+                .map(|m| m.empresas.clone())
+                .unwrap_or_default();
+            do_ws.into_iter().filter(|e| listadas.contains(e)).collect()
+        };
+        Some(s)
     }
 
     async fn acesso_sessao_reautenticar(&self, hash: &str, quando: &str) {
@@ -1181,29 +1346,30 @@ impl Repositorio for Memoria {
         self.est().sessoes_acesso.remove(hash);
     }
 
-    async fn acesso_sessoes_remover_do_membro(&self, empresa: &str, membro_id: &str) {
+    async fn acesso_sessoes_remover_do_membro(&self, workspace: &str, membro_id: &str) {
         self.est().sessoes_acesso.retain(|_, x| {
-            !(x.workspace_id == empresa && x.membro_id.as_deref() == Some(membro_id))
+            !(x.workspace_id == workspace && x.membro_id.as_deref() == Some(membro_id))
         });
     }
 
-    async fn tentativas_login_obter(&self, empresa: &str, email: &str) -> Option<(u32, i64)> {
+    async fn tentativas_login_obter(&self, workspace: &str, email: &str) -> Option<(u32, i64)> {
         self.est()
             .tentativas_login
-            .get(&(empresa.to_string(), email.trim().to_lowercase()))
+            .get(&(workspace.to_string(), email.trim().to_lowercase()))
             .copied()
     }
 
-    async fn tentativas_login_registrar(&self, empresa: &str, email: &str, n: u32, ate: i64) {
-        self.est()
-            .tentativas_login
-            .insert((empresa.to_string(), email.trim().to_lowercase()), (n, ate));
+    async fn tentativas_login_registrar(&self, workspace: &str, email: &str, n: u32, ate: i64) {
+        self.est().tentativas_login.insert(
+            (workspace.to_string(), email.trim().to_lowercase()),
+            (n, ate),
+        );
     }
 
-    async fn tentativas_login_limpar(&self, empresa: &str, email: &str) {
+    async fn tentativas_login_limpar(&self, workspace: &str, email: &str) {
         self.est()
             .tentativas_login
-            .remove(&(empresa.to_string(), email.trim().to_lowercase()));
+            .remove(&(workspace.to_string(), email.trim().to_lowercase()));
     }
 
     async fn usuario_criar(&self, mut u: Usuario) -> Result<Usuario, ()> {

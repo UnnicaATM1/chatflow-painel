@@ -60,8 +60,8 @@ async function autenticarAcesso(token, ctx) {
   const m = s.membroId ? await store.membroObter(s.workspaceId, s.membroId) : null;
   if (!m || !m.ativo) return null;
   return { papel: s.papel, sessaoHash: hash, reautenticadoEm: s.reautenticadoEm,
-    acesso: { empresaId: s.workspaceId, membroId: s.membroId, email: s.email },
-    usuario: { id: s.membroId, nome: m.nome, email: s.email, empresas: [s.workspaceId] } };
+    acesso: { workspaceId: s.workspaceId, membroId: s.membroId, email: s.email },
+    usuario: { id: s.membroId, nome: m.nome, email: s.email, empresas: s.empresas || [] } };
 }
 
 async function autenticar(req, ctx) {
@@ -218,20 +218,20 @@ async function criarReservaComHistorico(store, dados, ator) {
 
 const PERMISSAO_PADRAO = ['nome', 'descricao', 'personalidade', 'habilidades', 'produtos', 'restricoes'];
 
-async function criarEmpresaComHistorico(store, b, ator) {
-  if (store.transacao) return store.transacao((tx) => criarEmpresaComHistorico(tx, b, ator));
+async function criarEmpresaComHistorico(store, b, ator, workspaceId) {
+  if (store.transacao) return store.transacao((tx) => criarEmpresaComHistorico(tx, b, ator, workspaceId));
   const v = await validarNome(store, b.nome);
   if (v.erro) return [v.codigo, { erro: v.erro }];
   const vm = validarModulos(b.modulos);
   if (vm.erro) return [400, { erro: vm.erro }];
   const id = await store.empresaProximoId();
   const criada = await addEmpresa(store, {
-    id, nome: v.nome, ambientes: [], modulos: vm.modulos,
+    id, nome: v.nome, ambientes: [], modulos: vm.modulos, ...(workspaceId ? { workspaceId } : {}),
     agente: { nome: '', descricao: '', personalidade: '', habilidades: '', produtos: '', restricoes: '',
       editavelPor: Object.fromEntries(PERMISSAO_PADRAO.map((c) => [c, ['cliente', 'integracao']])) },
   });
-  await registrar(store, { empresaId: id, entidade: 'empresa', entidadeId: id, acao: 'criada', ...ator, depois: { nome: v.nome } });
-  return [201, { id, nome: v.nome, modulos: criada.modulos }];
+  await registrar(store, { empresaId: id, entidade: 'empresa', entidadeId: id, acao: 'criada', ...ator, depois: { nome: v.nome, ...(workspaceId ? { workspaceId } : {}) } });
+  return [201, { id, nome: v.nome, workspaceId: workspaceId || null, modulos: criada.modulos }];
 }
 
 // Valida o nome de uma empresa: 1 a 60 caracteres e único entre as empresas.
@@ -361,7 +361,7 @@ export async function tratar(req, ctx) {
   };
   const semPermissao = () => resp(403, { erro: 'sem permissão' });
   // Contexto entregue aos módulos de rotas (src/rotas-*.js); o que depende da autenticação é completado depois dela.
-  const rota = { req, ctx, store, plat, resp, semPermissao, limitarLogin, hashChave, lerCorpo, ip: ipDe(req, ctx.confiarProxy) };
+  const rota = { req, ctx, store, plat, resp, semPermissao, limitarLogin, hashChave, lerCorpo, criarEmpresa: (b, ator, workspaceId) => criarEmpresaComHistorico(store, b, ator, workspaceId), ip: ipDe(req, ctx.confiarProxy) };
   try {
     // Preflight: sempre 204 (sem cabeçalhos CORS quando a origem não é permitida ou a variável não existe)
     if (req.metodo === 'OPTIONS') return resp(204, null);
@@ -384,8 +384,8 @@ export async function tratar(req, ctx) {
     const url = new URL(req.url, 'http://x');
     const partes = url.pathname.split('/').filter(Boolean); // empresas/:id/<recurso>
     const idDe = (i) => decodeURIComponent(partes[i]); // segmento do caminho já decodificado
-    // Sessão de acesso (iFrame) vale para UMA empresa: nunca gere usuários globais, crie empresas nem veja as excluídas.
-    const SO_GLOBAL = ['usuarios.gerir', 'empresa.criar', 'historico.excluidas', 'empresas.todas'];
+    // Sessão de acesso (iFrame) vale para UM workspace e só para as empresas permitidas: nunca gere usuários globais nem veja as excluídas.
+    const SO_GLOBAL = ['usuarios.gerir', 'historico.excluidas', 'empresas.todas'];
     const pode = (acao) => !(auth.acesso && SO_GLOBAL.includes(acao)) && podeFazer(papel, acao); // quem pode o quê: src/permissoes.js
     const staff = pode('painel.usar');
     const base = ehAdm(papel) ? 'integracao' : 'cliente'; // papel legado das regras de edição do agente
@@ -398,7 +398,7 @@ export async function tratar(req, ctx) {
     const reautenticado = !doUsuario || pode('configuracao.sem-senha') || (auth.reautenticadoEm && ctx.agora() - Date.parse(auth.reautenticadoEm) <= REAUTENTICACAO_MS);
     const exigirReautenticacao = () => resp(403, { erro: 'digite novamente a sua senha para continuar', reautenticar: true });
     // A senha informada é a do usuário logado? (só faz sentido para sessões de usuário)
-    const senhaDoUsuarioConfere = async (senha) => typeof senha === 'string' && conferirSenha(senha, auth.acesso ? await store.membroObter(auth.acesso.empresaId, auth.acesso.membroId) : await store.usuarioObter(auth.usuario.id), plat.iguaisTempoConstante);
+    const senhaDoUsuarioConfere = async (senha) => typeof senha === 'string' && conferirSenha(senha, auth.acesso ? await store.membroObter(auth.acesso.workspaceId, auth.acesso.membroId) : await store.usuarioObter(auth.usuario.id), plat.iguaisTempoConstante);
     // chave de API de uma empresa só alcança as rotas dessa empresa
     if (auth.empresaEscopo && !(partes[0] === 'empresas' && partes[1] && idDe(1) === auth.empresaEscopo)) {
       return resp(403, { erro: 'esta chave só acessa a própria empresa' });
@@ -420,7 +420,14 @@ export async function tratar(req, ctx) {
     if (partes[0] === 'empresas' && partes.length === 1 && req.metodo === 'POST') {
       if (!pode('empresa.criar')) return semPermissao();
       const b = await lerCorpo(req);
-      return resp(...await criarEmpresaComHistorico(store, b, quem(req, papel, auth)));
+      // Sessão do iFrame: só o ADM, e a empresa nasce no próprio workspace. Painel/ambiente: workspace_id opcional.
+      let workspaceId = null;
+      if (auth.acesso) { if (papel !== 'adm') return semPermissao(); workspaceId = auth.acesso.workspaceId; }
+      else if (b.workspace_id !== undefined && b.workspace_id !== null && b.workspace_id !== '') {
+        workspaceId = String(b.workspace_id);
+        if (!(await store.workspaceObter(workspaceId))) return resp(404, { erro: 'workspace inexistente' });
+      }
+      return resp(...await criarEmpresaComHistorico(store, b, quem(req, papel, auth), workspaceId));
     }
     // Chave de API da empresa (só equipe de integração). A chave aparece uma única vez, ao gerar; só o hash fica guardado.
     if (partes[0] === 'empresas' && partes[2] === 'api' && (partes.length === 3 || (partes.length === 4 && partes[3] === 'chave'))) {
@@ -448,7 +455,7 @@ export async function tratar(req, ctx) {
       if (!staff) return semPermissao();
       return resp(200, (await store.empresaListar({ incluirConhecimento: false }))
         .filter((l) => !doUsuario || pode('empresas.todas') || auth.usuario.empresas.includes(l.id))
-        .map((l) => ({ id: l.id, nome: l.nome, modulos: { ...l.modulos } })));
+        .map((l) => ({ id: l.id, nome: l.nome, workspaceId: l.workspaceId ?? null, modulos: { ...l.modulos } })));
     }
     // PATCH /empresas/:id  { nome }  (renomear a empresa)
     if (partes[0] === 'empresas' && partes.length === 2 && req.metodo === 'PATCH') {
