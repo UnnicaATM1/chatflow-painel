@@ -1452,7 +1452,7 @@ test('núcleo sem Node: nenhum arquivo de src/ (fora de src/node/) usa require(,
   const dir = path.join(__dirname, '..', 'src');
   const arquivos = fs.readdirSync(dir).filter((f) => f.endsWith('.js'));
   assert.ok(arquivos.includes('nucleo.js') && arquivos.includes('repositorio.js') && arquivos.includes('plataforma.js'));
-  const semComentarios = (txt) => txt.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.replace(/(^|[^:'"`\\])\/\/.*$/, '$1')).join('\n');
+  const semComentarios = (txt) => txt.replace(/\/\*[\s\S]*?\*\//g, '').split(/\r?\n/).map((l) => l.replace(/(^|[^:'"`\\])\/\/.*$/, '$1')).join('\n');
   const proibidos = [/\brequire\(/, /node:/, /\bBuffer\b/, /\bprocess\./];
   for (const f of arquivos) {
     const codigo = semComentarios(fs.readFileSync(path.join(dir, f), 'utf8'));
