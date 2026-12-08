@@ -125,6 +125,9 @@ async function subir(opcoes = {}) {
       CHATFLOW_ADMIN_SENHA: adminSenha || '',
       CHATFLOW_CORS_ORIGENS: resto.corsOrigens?.join(',') || '',
       CHATFLOW_FUSO: resto.fuso || '',
+      CHATFLOW_AMBIENTE: resto.ambiente || '',
+      CHATFLOW_URL_PRODUCAO: resto.urlProducao || '',
+      CHATFLOW_URL_TESTE: resto.urlTeste || '',
       TEST_SEMENTE: JSON.stringify(semente),
       TEST_CHAVE_EMPRESA: T.chat,
     });
@@ -141,6 +144,9 @@ async function subir(opcoes = {}) {
       ...(resto.corsOrigens ? { CHATFLOW_CORS_ORIGENS: resto.corsOrigens.join(',') } : {}),
       ...(resto.confiarProxy ? { CHATFLOW_CONFIAR_PROXY: '1' } : {}),
       ...(resto.fuso ? { CHATFLOW_FUSO: resto.fuso } : {}),
+      ...(resto.ambiente ? { CHATFLOW_AMBIENTE: resto.ambiente } : {}),
+      ...(resto.urlProducao ? { CHATFLOW_URL_PRODUCAO: resto.urlProducao } : {}),
+      ...(resto.urlTeste ? { CHATFLOW_URL_TESTE: resto.urlTeste } : {}),
     };
     const srv = await lancar(env);
     base = srv.base;
@@ -1017,6 +1023,95 @@ test('GET /saude responde 200 { ok: true } sem autenticação', async () => {
   assert.strictEqual(r.status, 200);
   assert.deepStrictEqual(await r.json(), { ok: true });
   fechar();
+});
+
+// Ambiente de teste (TASK-010): GET /api/ambiente. Nenhum domínio fixo no código: as URLs vêm de variáveis (aqui, fictícias).
+const URL_PROD = 'https://painel.exemplo.invalid/app/';
+const URL_TESTE = 'https://teste.exemplo.invalid/app/';
+
+test('ambiente: produção é o padrão e só o ADM recebe o link do teste', async () => {
+  const { f, fechar } = await subir({ urlTeste: URL_TESTE });
+  const anonimo = await f('/api/ambiente');
+  assert.strictEqual(anonimo.status, 200);
+  assert.deepStrictEqual(await anonimo.json(), { ambiente: 'producao' });
+  assert.deepStrictEqual(await (await f('/api/ambiente', { token: T.cliente })).json(), { ambiente: 'producao' }, 'a chave do cliente não é ADM');
+  assert.deepStrictEqual(await (await f('/api/ambiente', { token: T.chat })).json(), { ambiente: 'producao' });
+  assert.deepStrictEqual(await (await f('/api/ambiente', { token: 'errada' })).json(), { ambiente: 'producao' });
+  assert.deepStrictEqual(await (await f('/api/ambiente', { token: T.integracao })).json(), { ambiente: 'producao', urlTeste: URL_TESTE });
+  fechar();
+});
+
+test('ambiente: sem URL configurada nada é devolvido, e o teste nunca devolve urlTeste', async () => {
+  let s = await subir();
+  assert.deepStrictEqual(await (await s.f('/api/ambiente', { token: T.integracao })).json(), { ambiente: 'producao' });
+  s.fechar();
+  s = await subir({ ambiente: 'teste' });
+  assert.deepStrictEqual(await (await s.f('/api/ambiente')).json(), { ambiente: 'teste' });
+  s.fechar();
+  s = await subir({ ambiente: 'TESTE', urlProducao: URL_PROD, urlTeste: URL_TESTE });
+  assert.deepStrictEqual(await (await s.f('/api/ambiente')).json(), { ambiente: 'teste', urlProducao: URL_PROD });
+  assert.deepStrictEqual(await (await s.f('/api/ambiente', { token: T.integracao })).json(), { ambiente: 'teste', urlProducao: URL_PROD });
+  s.fechar();
+  s = await subir({ ambiente: 'qualquer-coisa', urlProducao: URL_PROD });
+  assert.deepStrictEqual(await (await s.f('/api/ambiente')).json(), { ambiente: 'producao' }, 'valor desconhecido é produção e produção não expõe a própria URL');
+  s.fechar();
+});
+
+test('ambiente: a URL vem saneada (sem usuário, senha, consulta ou fragmento) e só http ou https', async () => {
+  let s = await subir({ urlTeste: 'https://usuario:segredo@Teste.Exemplo.invalid:443/app/?x=1#y' });
+  assert.deepStrictEqual(await (await s.f('/api/ambiente', { token: T.integracao })).json(), { ambiente: 'producao', urlTeste: URL_TESTE });
+  s.fechar();
+  s = await subir({ urlTeste: 'javascript:alert(1)' });
+  assert.deepStrictEqual(await (await s.f('/api/ambiente', { token: T.integracao })).json(), { ambiente: 'producao' });
+  s.fechar();
+});
+
+test('ambiente: credencial inválida nesta rota conta no limite de chaves inválidas', INTERNO, async () => {
+  const { f, fechar } = await subir({ urlTeste: URL_TESTE, limiteInvalidasPorMinuto: 2, confiarProxy: true });
+  const tenta = () => f('/api/ambiente', { token: 'errada', headers: { 'X-Forwarded-For': '9.9.9.9' } });
+  assert.strictEqual((await tenta()).status, 200);
+  assert.strictEqual((await tenta()).status, 200);
+  assert.strictEqual((await tenta()).status, 429);
+  fechar();
+});
+
+test('versao: rota pública com versão, commit, data, migração e ambiente, e CORS pela lista de origens', async () => {
+  const { f, fechar } = await subir({ corsOrigens: ['https://outro.exemplo.invalid'], ambiente: 'teste' });
+  const r = await f('/api/versao', { headers: { Origin: 'https://outro.exemplo.invalid' } });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.headers.get('access-control-allow-origin'), 'https://outro.exemplo.invalid');
+  const v = await r.json();
+  assert.deepStrictEqual(Object.keys(v), ['versao', 'commit', 'dataCommit', 'migracao', 'ambiente']);
+  assert.strictEqual(v.ambiente, 'teste');
+  for (const k of ['versao', 'commit', 'dataCommit', 'migracao']) assert.ok(typeof v[k] === 'string' && v[k], k);
+  assert.ok(v.commit === 'desconhecido' || /^[0-9a-f]{7}$/.test(v.commit), 'commit curto ou desconhecido, nunca inventado');
+  assert.ok(v.migracao === 'desconhecido' || /^\d{4}$/.test(v.migracao));
+  assert.strictEqual((await f('/api/versao', { headers: { Origin: 'https://nao.exemplo.invalid' } })).headers.get('access-control-allow-origin'), null);
+  fechar();
+});
+
+test('versao: o que o build informa é entregue, e o que falta vira desconhecido', INTERNO, async () => {
+  let s = await subir({ versao: { versao: '1.2.3', commit: 'abc1234', dataCommit: '2026-12-08T10:00:00-03:00', migracao: '0008' } });
+  assert.deepStrictEqual(await (await s.f('/api/versao')).json(), { versao: '1.2.3', commit: 'abc1234', dataCommit: '2026-12-08T10:00:00-03:00', migracao: '0008', ambiente: 'producao' });
+  s.fechar();
+  s = await subir({ versao: { versao: '1.2.3', commit: '' } });
+  assert.deepStrictEqual(await (await s.f('/api/versao')).json(), { versao: '1.2.3', commit: 'desconhecido', dataCommit: 'desconhecido', migracao: 'desconhecido', ambiente: 'producao' });
+  s.fechar();
+});
+
+test('versao: sem variável de commit e fora de um repositório o commit é desconhecido', INTERNO, async () => {
+  const { mkdtemp, mkdir, writeFile } = require('node:fs/promises');
+  const { join } = require('node:path');
+  const { tmpdir } = require('node:os');
+  const { calcularVersao } = await import('../src/node/versao.js');
+  const dir = await mkdtemp(join(tmpdir(), 'chatflow-versao-'));
+  await writeFile(join(dir, 'package.json'), JSON.stringify({ version: '9.8.7' }));
+  await mkdir(join(dir, 'src', 'd1', 'migrations'), { recursive: true });
+  await writeFile(join(dir, 'src', 'd1', 'migrations', '0003_x.sql'), '');
+  await writeFile(join(dir, 'src', 'd1', 'migrations', '0012_y.sql'), '');
+  assert.deepStrictEqual(calcularVersao(dir, {}), { versao: '9.8.7', commit: 'desconhecido', dataCommit: 'desconhecido', migracao: '0012' });
+  assert.strictEqual(calcularVersao(dir, { WORKERS_CI_COMMIT_SHA: 'ABCDEF1234567890' }).commit, 'abcdef1');
+  assert.strictEqual(calcularVersao(dir, { WORKERS_CI_COMMIT_SHA: 'não é sha' }).commit, 'desconhecido');
 });
 
 const ORIGEM = 'https://painel.exemplo.com';

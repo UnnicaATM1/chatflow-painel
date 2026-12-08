@@ -2,6 +2,7 @@ import { cabecalhosCors, cabecalhosPagina, criarContexto, fontesDeFrame, tratar 
 import { criarStoreD1 } from '../src/d1/repositorio.js';
 import { criarStore } from '../src/store.js';
 import painel from 'chatflow:assets';
+import versao from 'chatflow:versao';
 
 const LIMITE_DESCARTE = 32 * 1024 * 1024;
 
@@ -103,6 +104,10 @@ export function criarWorker(abrirStore = abrirStoreWorker) {
         adminSenha: env.CHATFLOW_ADMIN_SENHA,
         corsOrigens,
         frameAncestors: env.CHATFLOW_FRAME_ANCESTORS,
+        versao,
+        ambiente: env.CHATFLOW_AMBIENTE,
+        urlProducao: env.CHATFLOW_URL_PRODUCAO,
+        urlTeste: env.CHATFLOW_URL_TESTE,
         fuso: env.CHATFLOW_FUSO,
       })).catch((erro) => {
         contexto = undefined;

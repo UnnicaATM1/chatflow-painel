@@ -11,7 +11,7 @@ const livre = () => new Promise((r) => { const s = net.createServer().listen(0, 
 // Uso: node tests/diferencial-rust.js   (precisa do binário Rust compilado). Sai com código 1 se houver diferença.
 async function subir(cmd) {
   const porta = await livre();
-  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, PORT: String(porta), CHATFLOW_DEMO: '1', CHATFLOW_TOKEN_CLIENTE: 'tcl', CHATFLOW_TOKEN_INTEGRACAO: 'ti', CHATFLOW_TOKEN_CHAT: 'tc', CHATFLOW_ADMIN_SENHA: 'adm-1' };
+  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, PORT: String(porta), CHATFLOW_DEMO: '1', CHATFLOW_TOKEN_CLIENTE: 'tcl', CHATFLOW_TOKEN_INTEGRACAO: 'ti', CHATFLOW_TOKEN_CHAT: 'tc', CHATFLOW_ADMIN_SENHA: 'adm-1', CHATFLOW_AMBIENTE: 'Producao', CHATFLOW_URL_TESTE: 'https://u:s@Teste.Exemplo.invalid:443/app/?x=1#y' };
   const f = spawn(cmd[0], cmd.slice(1), { env, cwd: RAIZ, stdio: ['ignore', 'ignore', 'inherit'] });
   for (let i = 0; i < 200; i++) { try { if ((await fetch(`http://127.0.0.1:${porta}/saude`)).status === 200) break; } catch {} await new Promise((r) => setTimeout(r, 25)); }
   return { base: `http://127.0.0.1:${porta}`, parar: () => f.kill() };
@@ -20,7 +20,7 @@ async function subir(cmd) {
 const T = { cl: 'tcl', int: 'ti', chat: 'tc' };
 const pdf = Buffer.from('%PDF-1.4 fake').toString('base64');
 const roteiro = [
-  ['GET', '/saude'], ['GET', '/empresas'], ['GET', '/empresas', { t: 'x' }], ['GET', '/empresas', { t: T.cl }],
+  ['GET', '/saude'], ['GET', '/api/versao'], ['GET', '/api/ambiente'], ['GET', '/api/ambiente', { t: 'x' }], ['GET', '/api/ambiente', { t: T.cl }], ['GET', '/api/ambiente', { t: T.int }], ['GET', '/empresas'], ['GET', '/empresas', { t: 'x' }], ['GET', '/empresas', { t: T.cl }],
   ['GET', '/empresas/empresa_1/estrutura', { t: T.cl }], ['GET', '/empresas/empresa_1/agente', { t: T.chat }],
   ['GET', '/empresas/%E0%A4%A/agente', { t: T.chat }], ['GET', '/empresas/empresa_9/agente', { t: T.chat }],
   ['PATCH', '/empresas/empresa_1/agente', { t: T.cl, b: { campos: { descricao: 'Nova descrição', habilidades: 'x' } } }],

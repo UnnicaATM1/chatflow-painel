@@ -296,6 +296,27 @@ const CORS_METODOS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const CORS_CABECALHOS = 'Authorization, Content-Type, Idempotency-Key, X-Operador';
 
 
+// 'teste' (sem diferenciar maiúsculas) é o ambiente de teste; qualquer outra coisa, ou nada, é produção.
+export function ambienteDe(valor) {
+  return String(valor ?? '').trim().toLowerCase() === 'teste' ? 'teste' : 'producao';
+}
+
+// URL do painel do outro ambiente: só http(s), sem usuário, senha, consulta nem fragmento. Inválida vira null.
+export function urlDeAmbiente(valor) {
+  try {
+    const u = new URL(String(valor ?? '').trim());
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    u.username = ''; u.password = ''; u.search = ''; u.hash = '';
+    return u.href;
+  } catch { return null; }
+}
+
+// Versão informada pelo build. Qualquer campo ausente ou fora do formato vale 'desconhecido', nunca um valor inventado.
+export function versaoDe(v) {
+  const campo = (x) => (typeof x === 'string' && x.trim() && x.length <= 64 ? x.trim() : 'desconhecido');
+  return { versao: campo(v?.versao), commit: campo(v?.commit), dataCommit: campo(v?.dataCommit), migracao: campo(v?.migracao) };
+}
+
 // Monta o contexto do núcleo. opcoes: { store, tokens, adminSenha, corsOrigens: [], confiarProxy, agora, fuso,
 // limiteInvalidasPorMinuto, limitePorChavePorMinuto, plat }. As contagens de limite ficam na memória do contexto.
 export function criarContexto(opcoes = {}) {
@@ -308,6 +329,11 @@ export function criarContexto(opcoes = {}) {
     store, plat, tokens,
     mailer: opcoes.mailer || mailerNulo(), // entrega de convite e redefinição (src/mailer.js); o padrão não envia nada
     frameAncestors: fontesDeFrame(opcoes.frameAncestors), // CHATFLOW_FRAME_ANCESTORS: quem pode embutir o painel em iFrame
+    versao: versaoDe(opcoes.versao), // gravada no build (Worker) ou calculada ao iniciar (Node): GET /api/versao
+    // Ambiente (TASK-010): 'producao' (padrão) ou 'teste', e as URLs do outro lado. Tudo por variável, nenhum domínio no código.
+    ambiente: ambienteDe(opcoes.ambiente), // CHATFLOW_AMBIENTE
+    urlProducao: urlDeAmbiente(opcoes.urlProducao), // CHATFLOW_URL_PRODUCAO (usada no teste, para voltar)
+    urlTeste: urlDeAmbiente(opcoes.urlTeste), // CHATFLOW_URL_TESTE (usada na produção, só para o ADM)
     adminSenha: opcoes.adminSenha || null, // CHATFLOW_ADMIN_SENHA: sem ela, excluir empresa fica desativado
     corsOrigens: new Set((opcoes.corsOrigens || []).map((o) => String(o).trim()).filter(Boolean)), // lista exata (CHATFLOW_CORS_ORIGENS)
     confiarProxy: opcoes.confiarProxy === true, // CHATFLOW_CONFIAR_PROXY=1: usar X-Forwarded-For
@@ -367,6 +393,23 @@ export async function tratar(req, ctx) {
     if (req.metodo === 'OPTIONS') return resp(204, null);
     // GET /saude: sem autenticação, só { ok: true }
     if (req.metodo === 'GET' && req.url.split('?')[0] === '/saude') return resp(200, { ok: true });
+    // GET /api/versao: pública, nada sensível. O CORS segue CHATFLOW_CORS_ORIGENS (o ADM compara com o outro ambiente).
+    if (req.metodo === 'GET' && req.url.split('?')[0] === '/api/versao') return resp(200, { ...ctx.versao, ambiente: ctx.ambiente });
+    // GET /api/ambiente: qual ambiente é este e para onde ir. urlProducao só no teste; urlTeste só para o ADM na produção.
+    if (req.metodo === 'GET' && req.url.split('?')[0] === '/api/ambiente') {
+      const corpo = { ambiente: ctx.ambiente };
+      if (ctx.ambiente === 'teste') {
+        if (ctx.urlProducao) corpo.urlProducao = ctx.urlProducao;
+      } else if (ctx.urlTeste && (req.headers.authorization || req.headers.cookie)) {
+        // credencial inválida conta no mesmo limite das demais rotas: esta rota não serve para testar chaves
+        const quem = await autenticar(req, ctx);
+        if (!quem) {
+          const lim = ctx.limiteInvalidas.contar(ipDe(req, ctx.confiarProxy), ctx.agora());
+          if (!lim.ok) return resp(429, { erro: 'muitas requisições; tente novamente em instantes' }, { 'Retry-After': String(lim.retryAfter) });
+        } else if (ehAdm(quem.papel)) corpo.urlTeste = ctx.urlTeste;
+      }
+      return resp(200, corpo);
+    }
     // POST /login (src/rotas-sessao.js): sem autenticação prévia
     const respLogin = await rotaLogin(rota);
     if (respLogin) return respLogin;

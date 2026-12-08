@@ -127,6 +127,89 @@ pub struct Config {
     pub limite_login: u32,
     /// `CHATFLOW_FRAME_ANCESTORS`: quem pode embutir o painel em iFrame (já filtrado por `fontes_de_frame`).
     pub frame_ancestors: Vec<String>,
+    /// `CHATFLOW_AMBIENTE`: `producao` (padrão) ou `teste`. Normalizado em `Contexto::novo`.
+    pub ambiente: String,
+    /// `CHATFLOW_URL_PRODUCAO`: URL do painel de produção (usada no teste, para voltar).
+    pub url_producao: Option<String>,
+    /// `CHATFLOW_URL_TESTE`: URL do painel de teste (usada na produção, só para o ADM).
+    pub url_teste: Option<String>,
+    /// Versão em que o painel está (GET /api/versao). Campo vazio vale `desconhecido`, nunca um valor inventado.
+    pub versao: Versao,
+}
+
+#[derive(Debug, Clone)]
+pub struct Versao {
+    pub versao: String,
+    pub commit: String,
+    pub data_commit: String,
+    pub migracao: String,
+}
+
+impl Default for Versao {
+    fn default() -> Self {
+        let d = || "desconhecido".to_string();
+        Self {
+            versao: d(),
+            commit: d(),
+            data_commit: d(),
+            migracao: d(),
+        }
+    }
+}
+
+impl Versao {
+    fn normalizada(&self) -> Self {
+        let c = |x: &str| {
+            let x = x.trim();
+            if x.is_empty() || x.chars().count() > 64 {
+                "desconhecido".to_string()
+            } else {
+                x.to_string()
+            }
+        };
+        Self {
+            versao: c(&self.versao),
+            commit: c(&self.commit),
+            data_commit: c(&self.data_commit),
+            migracao: c(&self.migracao),
+        }
+    }
+}
+
+/// `teste` (sem diferenciar maiúsculas) é o ambiente de teste; qualquer outra coisa, ou nada, é produção.
+pub fn ambiente_de(v: &str) -> String {
+    if v.trim().eq_ignore_ascii_case("teste") {
+        "teste".into()
+    } else {
+        "producao".into()
+    }
+}
+
+/// URL do painel do outro ambiente: só http(s), sem usuário, senha, consulta nem fragmento. Inválida vira `None`.
+pub fn url_de_ambiente(v: &str) -> Option<String> {
+    let (esq, resto) = v.trim().split_once("://")?;
+    let esq = esq.to_ascii_lowercase();
+    if esq != "http" && esq != "https" {
+        return None;
+    }
+    let resto = resto.split('#').next()?.split('?').next()?;
+    let (autoridade, caminho) = match resto.find('/') {
+        Some(i) => (&resto[..i], &resto[i..]),
+        None => (resto, "/"),
+    };
+    let host = autoridade.rsplit('@').next()?.to_ascii_lowercase();
+    if host.is_empty() || host.contains(char::is_whitespace) {
+        return None;
+    }
+    let host = match (
+        esq.as_str(),
+        host.strip_suffix(":80"),
+        host.strip_suffix(":443"),
+    ) {
+        ("http", Some(h), _) | ("https", _, Some(h)) => h.to_string(),
+        _ => host,
+    };
+    Some(format!("{esq}://{host}{caminho}"))
 }
 
 impl Config {
@@ -141,6 +224,10 @@ impl Config {
             limite_validas: 300,
             limite_login: 10,
             frame_ancestors: Vec::new(),
+            ambiente: "producao".into(),
+            url_producao: None,
+            url_teste: None,
+            versao: Versao::default(),
         }
     }
 }
@@ -190,6 +277,10 @@ impl<R: Repositorio> Contexto<R> {
             return erro(500, "nenhum token configurado");
         }
         let mut cfg = cfg;
+        cfg.versao = cfg.versao.normalizada();
+        cfg.ambiente = ambiente_de(&cfg.ambiente);
+        cfg.url_producao = cfg.url_producao.as_deref().and_then(url_de_ambiente);
+        cfg.url_teste = cfg.url_teste.as_deref().and_then(url_de_ambiente);
         cfg.cors_origens = cfg
             .cors_origens
             .iter()
@@ -821,6 +912,49 @@ async fn rotear<R: Repositorio>(
     // GET /saude: sem autenticação, só { ok: true }
     if m == "GET" && caminho == "/saude" {
         return passa(cors, 200, json!({ "ok": true }));
+    }
+    // GET /api/versao: pública, nada sensível. O CORS segue CHATFLOW_CORS_ORIGENS (o ADM compara com o outro ambiente).
+    if m == "GET" && caminho == "/api/versao" {
+        let v = &ctx.cfg.versao;
+        return passa(
+            cors,
+            200,
+            json!({ "versao": v.versao, "commit": v.commit, "dataCommit": v.data_commit, "migracao": v.migracao, "ambiente": ctx.cfg.ambiente }),
+        );
+    }
+    // GET /api/ambiente: qual ambiente é este e para onde ir. urlProducao só no teste; urlTeste só para o ADM na produção.
+    if m == "GET" && caminho == "/api/ambiente" {
+        let mut corpo = json!({ "ambiente": ctx.cfg.ambiente });
+        if ctx.cfg.ambiente == "teste" {
+            if let Some(u) = &ctx.cfg.url_producao {
+                corpo["urlProducao"] = u.clone().into();
+            }
+        } else if let Some(u) = &ctx.cfg.url_teste
+            && (req.headers.contains_key("authorization") || req.headers.contains_key("cookie"))
+        {
+            match autenticar(ctx, req).await {
+                // credencial inválida conta no mesmo limite das demais rotas: esta rota não serve para testar chaves
+                None => {
+                    let r = ctx.inv.lock().unwrap_or_else(|e| e.into_inner()).contar(
+                        &ip_de(&ctx.cfg, req),
+                        ctx.plat.agora_ms(),
+                        ctx.cfg.limite_invalidas,
+                    );
+                    if let Err(retry) = r {
+                        let mut r = resp(
+                            429,
+                            json!({ "erro": "muitas requisições; tente novamente em instantes" }),
+                            cors,
+                        );
+                        r.headers.push(("Retry-After".into(), retry.to_string()));
+                        return Ok(r);
+                    }
+                }
+                Some(a) if eh_adm(&a.papel) => corpo["urlTeste"] = u.clone().into(),
+                Some(_) => {}
+            }
+        }
+        return passa(cors, 200, corpo);
     }
     // POST /login { email, senha }: sem autenticação prévia; a falha é sempre a mesma resposta
     if m == "POST" && caminho == "/login" {

@@ -2,6 +2,7 @@ import { copyFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { empacotarMigracoes } from './worker-migrations.mjs';
+import { calcularVersao } from '../src/node/versao.js';
 
 const raiz = new URL('../', import.meta.url);
 const tipos = {
@@ -37,6 +38,11 @@ export async function buildWorker(entrada, saida) {
     plugins: [{
       name: 'painel',
       setup(builder) {
+        // Versão gravada no build (nunca editada à mão): número, commit, data do commit e última migração.
+        builder.onResolve({ filter: /^chatflow:versao$/ }, ({ path }) => ({ path, namespace: 'versao' }));
+        builder.onLoad({ filter: /.*/, namespace: 'versao' }, () => ({
+          contents: `export default ${JSON.stringify(calcularVersao(fileURLToPath(raiz)))};`,
+        }));
         builder.onResolve({ filter: /^chatflow:assets$/ }, ({ path }) => ({ path, namespace: 'painel' }));
         builder.onLoad({ filter: /.*/, namespace: 'painel' }, async () => {
           const assets = await listarAssets(new URL('web/', raiz));

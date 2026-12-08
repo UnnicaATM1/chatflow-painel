@@ -7,6 +7,7 @@ use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderName, HeaderValue, Request, StatusCode};
 use axum::response::Response;
 use http_body_util::BodyExt;
+use one_core::nucleo::Versao;
 use one_core::{
     Config, Contexto, CorpoResp, FonteCorpo, LIMITE_CORPO_ARQUIVO, Req, Tokens, cabecalhos_cors,
     cabecalhos_pagina, fontes_de_frame, tratar,
@@ -259,6 +260,78 @@ fn achar_web() -> Option<PathBuf> {
         .find(|p| p.join("index.html").is_file())
 }
 
+/// `git` na raiz do projeto; falhou ou veio vazio, `None`.
+fn git(raiz: &std::path::Path, args: &[&str]) -> Option<String> {
+    let s = std::process::Command::new("git")
+        .args(args)
+        .current_dir(raiz)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    Some(String::from_utf8_lossy(&s.stdout).trim().to_string()).filter(|t| !t.is_empty())
+}
+
+fn eh_sha(t: &str) -> bool {
+    (7..=40).contains(&t.len()) && t.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Mesma regra do Node (`src/node/versao.js`): número do package.json, commit de `WORKERS_CI_COMMIT_SHA` ou do git,
+/// data do commit e última migração. O que não for conhecido fica `desconhecido`.
+fn calcular_versao(raiz: &std::path::Path) -> Versao {
+    let d = || "desconhecido".to_string();
+    let versao = std::fs::read_to_string(raiz.join("package.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Json>(&t).ok())
+        .and_then(|j| j.get("version").and_then(Json::as_str).map(str::to_string))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(d);
+    let do_ambiente = variavel("WORKERS_CI_COMMIT_SHA").filter(|v| eh_sha(v.trim()));
+    // Só vale o git da própria pasta do projeto: um repositório de uma pasta acima não diz nada sobre esta versão.
+    let proprio = || {
+        let topo = git(raiz, &["rev-parse", "--show-toplevel"])?;
+        let (a, b) = (
+            std::fs::canonicalize(topo).ok()?,
+            std::fs::canonicalize(raiz).ok()?,
+        );
+        (a == b).then_some(())
+    };
+    let completo = do_ambiente.or_else(|| {
+        proprio()?;
+        git(raiz, &["rev-parse", "HEAD"]).filter(|v| eh_sha(v))
+    });
+    let commit = completo
+        .map(|c| c.trim()[..7].to_lowercase())
+        .unwrap_or_else(d);
+    let data_commit = if commit == "desconhecido" {
+        d()
+    } else {
+        git(raiz, &["show", "-s", "--format=%cI", &commit]).unwrap_or_else(d)
+    };
+    let migracao = std::fs::read_dir(raiz.join("src").join("d1").join("migrations"))
+        .ok()
+        .and_then(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    (n.len() > 5
+                        && n.ends_with(".sql")
+                        && n.as_bytes()[4] == b'_'
+                        && n[..4].chars().all(|c| c.is_ascii_digit()))
+                    .then(|| n[..4].to_string())
+                })
+                .max()
+        })
+        .unwrap_or_else(d);
+    Versao {
+        versao,
+        commit,
+        data_commit,
+        migracao,
+    }
+}
+
 /// As 3 empresas de demonstração (só com `CHATFLOW_DEMO=1`).
 fn demo() -> Vec<Json> {
     let campos = [
@@ -375,6 +448,16 @@ async fn main() {
         .unwrap_or(cfg.limite_invalidas);
     cfg.frame_ancestors =
         fontes_de_frame(&std::env::var("CHATFLOW_FRAME_ANCESTORS").unwrap_or_default());
+    // CHATFLOW_AMBIENTE (producao ou teste), CHATFLOW_URL_PRODUCAO e CHATFLOW_URL_TESTE: tarja e links entre os ambientes.
+    cfg.ambiente = variavel("CHATFLOW_AMBIENTE").unwrap_or_default();
+    cfg.url_producao = variavel("CHATFLOW_URL_PRODUCAO");
+    cfg.url_teste = variavel("CHATFLOW_URL_TESTE");
+    if let Some(raiz) = achar_web()
+        .and_then(|w| w.canonicalize().ok())
+        .and_then(|w| w.parent().map(|p| p.to_path_buf()))
+    {
+        cfg.versao = calcular_versao(&raiz);
+    }
     cfg.fuso = one_core::tempo::fuso_de(std::env::var("CHATFLOW_FUSO").ok().as_deref());
     let ctx = match Contexto::novo(repo, plat, cfg) {
         Ok(c) => c,

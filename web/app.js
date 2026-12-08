@@ -1347,6 +1347,53 @@
       msg && h('span', { className: 'erro', role: 'alert' }, msg));
   }
 
+  // Ambiente de teste (TASK-010): a tarja vermelha fica em todas as telas do teste, inclusive a de acesso, e não fecha.
+  // Os links entre os ambientes levam só workspace_id e user_email (nunca token ou senha) e navegam na própria janela,
+  // porque o painel está dentro do iFrame do NicoChat. Cada ambiente tem a própria sessão: ao trocar, pede o login de novo.
+  function urlDoOutroAmbiente(base, workspace, email) {
+    try {
+      var u = new URL(base);
+      if (workspace) u.searchParams.set('workspace_id', workspace);
+      if (workspace && email) u.searchParams.set('user_email', email);
+      return u.href;
+    } catch (e) { return base; }
+  }
+  var ESTILO_TARJA = { position: 'sticky', top: 0, zIndex: 10000, background: '#b71c1c', color: '#fff', padding: '8px 16px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, font: '600 13px/20px var(--font-sans)' };
+  var ESTILO_LINK_TARJA = { background: '#fff', color: '#b71c1c', padding: '4px 12px', borderRadius: 6, textDecoration: 'none', font: '600 13px/20px var(--font-sans)' };
+  // Versão: rodapé em todas as telas e comparação com o outro ambiente (GET /api/versao, com CORS pela lista de origens do outro lado).
+  function textoVersao(v) { return v && v.versao ? 'v' + v.versao + ' · ' + v.commit : ''; }
+  function compararVersoes(local, outra, nomeOutro) {
+    if (outra === undefined) return 'comparando versões…';
+    if (!local || !outra || !local.commit || !outra.commit || local.commit === 'desconhecido' || outra.commit === 'desconhecido') return 'não foi possível comparar as versões';
+    if (local.commit === outra.commit) return nomeOutro + ' na mesma versão';
+    var a = Date.parse(local.dataCommit), b = Date.parse(outra.dataCommit);
+    if (isNaN(a) || isNaN(b)) return 'versões diferentes entre teste e produção';
+    var producaoAntiga = nomeOutro === 'produção' ? b < a : a < b;
+    return producaoAntiga ? 'produção desatualizada' : 'produção mais nova que o teste';
+  }
+  function useVersaoDoOutro(urlOutro) {
+    var s = useState(undefined), v = s[0], setV = s[1];
+    useEffect(function () {
+      setV(undefined);
+      if (!urlOutro) return;
+      var vivo = true, ctl = typeof AbortController === 'function' ? new AbortController() : null;
+      var t = setTimeout(function () { if (ctl) ctl.abort(); }, 8000);
+      fetch(new URL('/api/versao', urlOutro).href, ctl ? { signal: ctl.signal } : {})
+        .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+        .then(function (j) { clearTimeout(t); if (vivo) setV(j && j.commit ? j : null); });
+      return function () { vivo = false; clearTimeout(t); };
+    }, [urlOutro]);
+    return v;
+  }
+  function TarjaTeste(p) {
+    return h('div', { role: 'status', 'data-ambiente': 'teste', style: ESTILO_TARJA },
+      h('strong', null, 'AMBIENTE DE TESTE'),
+      h('span', { style: { flex: '1 1 240px', fontWeight: 400 } }, 'Os dados aqui não são os reais: o que você mudar não vai para a produção.'),
+      h('span', { 'data-comparacao': 'versao', style: { flex: '1 1 100%', fontWeight: 400, fontSize: 12 } },
+        'Teste ' + (textoVersao(p.versao) || 'desconhecida') + (p.urlProducao ? ' · Produção ' + (p.versaoOutro ? textoVersao(p.versaoOutro) : p.versaoOutro === undefined ? '…' : 'indisponível') + ' · ' : ' · ') + compararVersoes(p.versao, p.versaoOutro, 'produção')),
+      p.urlProducao && h('a', { href: urlDoOutroAmbiente(p.urlProducao, p.workspace, p.email), target: '_self', style: ESTILO_LINK_TARJA }, 'Voltar para produção'));
+  }
+
   function App() {
     var st = useState(lerToken()), token = st[0], setToken = st[1];
     var sl = useState(null), empresas = sl[0], setEmpresas = sl[1];
@@ -1354,6 +1401,13 @@
     var sb = useState('Workspace'), aba = sb[0], setAba = sb[1];
     var si = useState(null), eu = si[0], setEu = si[1]; // { papel, nome, ... } vindo do servidor; null enquanto carrega
     var sx = useState(false), cfgLiberada = sx[0], setCfgLiberada = sx[1];
+    var sam = useState({ ambiente: 'producao' }), amb = sam[0], setAmb = sam[1]; // vindo de GET /api/ambiente
+    useEffect(function () {
+      var vivo = true;
+      fetch(BASE + '/api/ambiente', token ? { headers: { Authorization: 'Bearer ' + token } } : {})
+        .then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { if (vivo && j && j.ambiente) setAmb(j); }).catch(function () {});
+      return function () { vivo = false; };
+    }, [token]);
     useEffect(function () {
       setEu(null);
       if (!token) return;
@@ -1373,10 +1427,20 @@
     function recarregarEmpresas() { api(token, 'GET', '/empresas').then(setEmpresas).catch(function () {}); }
     // depois de criar ou excluir workspace e empresas pela aba Workspaces
     function aposMudarWorkspaces() { api(token, 'GET', '/empresas').then(function (l) { setEmpresas(l); setEmpresa(function (a) { return l.some(function (x) { return x.id === a; }) ? a : (l[0] && l[0].id) || null; }); }).catch(function () {}); }
-    if (!token || !empresas) return token ? h('div', { className: 'pagina' }, h(K.EmptyState, null, 'Carregando…')) : h(PARAMS_ACESSO ? AcessoNico : Login, { onEntrar: function (t, l) { setToken(t); setEmpresas(l); setEmpresa(l[0] && l[0].id); } });
+    var sv = useState(null), ver = sv[0], setVer = sv[1]; // versão deste ambiente
+    useEffect(function () {
+      fetch(BASE + '/api/versao').then(function (r) { return r.ok ? r.json() : null; }).then(setVer).catch(function () {});
+    }, []);
+    var urlOutro = amb.ambiente === 'teste' ? amb.urlProducao : amb.urlTeste;
+    var versaoOutro = useVersaoDoOutro(urlOutro);
+    var wsAtual = ((empresas || []).filter(function (l) { return l.id === empresa; })[0] || {}).workspaceId || (PARAMS_ACESSO && PARAMS_ACESSO.workspace) || '';
+    var emailAtual = (PARAMS_ACESSO && PARAMS_ACESSO.email) || (eu && eu.email) || '';
+    var rodape = h('div', { 'data-rodape': 'versao', className: 'rotulo', style: { textAlign: 'center', padding: '12px 0', textTransform: 'none' } }, textoVersao(ver) || 'versão desconhecida');
+    var comTarja = function (el) { return h(R.Fragment, null, amb.ambiente === 'teste' && h(TarjaTeste, { urlProducao: amb.urlProducao, workspace: wsAtual, email: emailAtual, versao: ver, versaoOutro: versaoOutro }), el, rodape); };
+    if (!token || !empresas) return comTarja(token ? h('div', { className: 'pagina' }, h(K.EmptyState, null, 'Carregando…')) : h(PARAMS_ACESSO ? AcessoNico : Login, { onEntrar: function (t, l) { setToken(t); setEmpresas(l); setEmpresa(l[0] && l[0].id); } }));
     var nome = (empresas.filter(function (l) { return l.id === empresa; })[0] || {}).nome || '';
     if (empresas.length === 0) {
-      return h('div', null,
+      return comTarja(h('div', null,
         h(K.TopBar, { logoSrc: 'logo-chatflow.png', brandSub: 'Painel', unit: '', modules: ['Atendimento', 'Estrutura de Negócio'], active: 'Atendimento', user: (eu && eu.nome) || lerOperador() || 'Equipe', initials: ((eu && eu.nome) || lerOperador() || 'EQ').slice(0, 2).toUpperCase() }),
         h('main', { className: 'pagina' },
           h('h1', null, 'Nenhuma empresa'),
@@ -1384,22 +1448,24 @@
           ehAdm && !PARAMS_ACESSO && h(Workspaces, { token: token, aoMudar: aposMudarWorkspaces }),
           h('div', { className: 'k1-row' },
             (ehAdm || !sessaoUsuario) && h(NovaEmpresa, { escolherWorkspace: ehAdm && !PARAMS_ACESSO, token: token, aoCriar: function (id) { api(token, 'GET', '/empresas').then(function (l) { setEmpresas(l); setEmpresa(id); setAba('Configuração'); }); } }),
-            h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair'))));
+            h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')))));
     }
     var modAtual = (empresas.filter(function (l) { return l.id === empresa; })[0] || {}).modulos || { reservas: true, conhecimento: true };
     var abas = [].concat(modAtual.reservas ? ['Workspace', 'Mapa de mesas'] : [], ['Configuração', 'Agentes'], modAtual.conhecimento ? ['Conhecimento'] : [], (ehAdm ? ['API'] : []), (papelEu && papelEu !== 'equipe' ? ['Histórico'] : []), (ehAdm ? ['Usuários'] : []), (ehAdm && !PARAMS_ACESSO ? ['Workspaces'] : []));
     var abaAtual = abas.indexOf(aba) >= 0 ? aba : abas[0];
     var tela = abaAtual === 'Workspace' ? Reservas : abaAtual === 'Mapa de mesas' ? Mapa : abaAtual === 'Configuração' ? Configuracao : abaAtual === 'Histórico' ? Historico : abaAtual === 'API' ? ApiEmpresa : abaAtual === 'Usuários' ? Usuarios : abaAtual === 'Workspaces' ? Workspaces : abaAtual === 'Conhecimento' ? Conhecimento : Agentes;
-    return h('div', null,
+    return comTarja(h('div', null,
       h(K.TopBar, { logoSrc: 'logo-chatflow.png', brandSub: 'Painel', unit: nome, modules: modAtual.reservas ? ['Atendimento', 'Estrutura de Negócio'] : ['Atendimento'], active: modAtual.reservas && ['Workspace', 'Mapa de mesas', 'Configuração'].indexOf(abaAtual) >= 0 ? 'Estrutura de Negócio' : 'Atendimento', user: (eu && eu.nome) || lerOperador() || 'Equipe', initials: ((eu && eu.nome) || lerOperador() || 'EQ').slice(0, 2).toUpperCase() }),
       h(K.Tabs, { items: abas, value: abaAtual, onChange: setAba }),
       h('main', { className: 'pagina' },
         h('div', { className: 'k1-row' }, h('h1', null, abaAtual + ' · ' + nome),
           h('div', { style: { maxWidth: '100%', overflowX: 'auto' } }, h(K.Segmented, { items: empresas.map(function (l) { return l.nome; }), value: nome, onChange: function (n) { var l = empresas.filter(function (x) { return x.nome === n; })[0]; if (l) setEmpresa(l.id); } })),
           (ehAdm || !sessaoUsuario) && h(NovaEmpresa, { escolherWorkspace: ehAdm && !PARAMS_ACESSO, token: token, aoCriar: function (id) { api(token, 'GET', '/empresas').then(function (l) { setEmpresas(l); setEmpresa(id); setAba('Configuração'); }); } }),
+          amb.ambiente !== 'teste' && ehAdm && amb.urlTeste && h('a', { href: urlDoOutroAmbiente(amb.urlTeste, wsAtual, emailAtual), target: '_self', className: 'rotulo', style: { textDecoration: 'underline' } }, 'Ambiente de teste'),
+          amb.ambiente !== 'teste' && ehAdm && amb.urlTeste && h('span', { className: 'rotulo', 'data-comparacao': 'versao' }, compararVersoes(ver, versaoOutro, 'teste')),
           sessaoUsuario && h(MinhaConta, { token: token }),
           h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')),
-        h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })));
+        h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa }))));
   }
 
   ReactDOM.createRoot(document.getElementById('root')).render(h(App));

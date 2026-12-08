@@ -6,6 +6,8 @@ import { criarServidor } from './servidor.js';
 import fs from 'node:fs';
 import { plataformaNode } from './plataforma.js';
 import { reservarPidSqlite } from './pid-sqlite.js';
+import { calcularVersao } from './versao.js';
+import { fileURLToPath } from 'node:url';
 
 // CHATFLOW_HISTORICO_ARQUIVO: grava uma cópia de cada evento em JSON por linha.
 const arquivoHistorico = process.env.CHATFLOW_HISTORICO_ARQUIVO || null;
@@ -148,6 +150,11 @@ const opcoesServidor = {
   corsOrigens: (process.env.CHATFLOW_CORS_ORIGENS || '').split(','),
   // CHATFLOW_FRAME_ANCESTORS: quem pode embutir o painel em iFrame (ex.: https://app.exemplo.com). Sem ela, só o próprio site.
   frameAncestors: process.env.CHATFLOW_FRAME_ANCESTORS,
+  // CHATFLOW_AMBIENTE (producao ou teste), CHATFLOW_URL_PRODUCAO e CHATFLOW_URL_TESTE: tarja e links entre os ambientes (GET /api/ambiente).
+  versao: calcularVersao(fileURLToPath(new URL('../../', import.meta.url))), // GET /api/versao
+  ambiente: process.env.CHATFLOW_AMBIENTE,
+  urlProducao: process.env.CHATFLOW_URL_PRODUCAO,
+  urlTeste: process.env.CHATFLOW_URL_TESTE,
   confiarProxy: process.env.CHATFLOW_CONFIAR_PROXY === '1',
   // CHATFLOW_LIMITE_CHAVE / CHATFLOW_LIMITE_INVALIDAS: requisições por minuto por chave válida (padrão 300) e por IP com chave inválida (padrão 20).
   limitePorChavePorMinuto: Number(process.env.CHATFLOW_LIMITE_CHAVE) || undefined,
