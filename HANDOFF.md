@@ -47,6 +47,9 @@ NicoChat (workspace 119255, canal web `f124625`): a PARK FOZ funciona em sandbox
 TASK-011 revalidada com 16 testes locais (SQLite e dublê). O rollback recuperou vínculos legados e idempotência. Antes de rodar remotamente, resolver a localização do Wrangler local e revisar os limites da validação da conta e da anonimização.
 TASK-009 continua pendente de teste no iFrame e migração real. O contexto da homologação Cloudflare e das integrações segue registrado no histórico recente.
 
+TASK-011 revalidada com 16 testes locais (SQLite e dublê). O rollback recuperou vínculos legados e idempotência. Antes de rodar remotamente, resolver a localização do Wrangler local e revisar os limites da validação da conta e da anonimização.
+TASK-009 continua pendente de teste no iFrame e migração real. O contexto da homologação Cloudflare e das integrações segue registrado no histórico recente.
+
 ## ✅ Pendências ativas
 
 - [ ] TASK-011: corrigir a localização da instalação local do Wrangler e revisar a fixação da conta e a cobertura do texto livre. Validar o dry-run remoto com o João após a correção.

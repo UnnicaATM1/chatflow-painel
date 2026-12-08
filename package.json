@@ -1,6 +1,6 @@
 {
   "name": "chatflow-painel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "API e painel do ChatFlow Painel (agentes e reservas por loja)",
   "scripts": {
