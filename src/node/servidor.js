@@ -5,7 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { criarContexto, tratar, cabecalhosCors } from '../nucleo.js';
+import { criarContexto, tratar, cabecalhosCors, cabecalhosPagina } from '../nucleo.js';
 
 const WEB_DIR = fileURLToPath(new URL('../../web', import.meta.url));
 const ESTATICOS = {
@@ -79,7 +79,7 @@ export function criarServidor(store, tokens, opcoes = {}) {
         const nome = caminho === '/app/' ? 'index.html' : caminho.slice(5);
         const tipo = ESTATICOS[nome];
         if (!tipo) return escrever(res, 404, cors, { erro: 'arquivo inexistente' });
-        return escrever(res, 200, { ...cors, 'Content-Type': tipo }, new Uint8Array(fs.readFileSync(path.join(WEB_DIR, nome))));
+        return escrever(res, 200, { ...cors, ...cabecalhosPagina(ctx), 'Content-Type': tipo }, new Uint8Array(fs.readFileSync(path.join(WEB_DIR, nome))));
       }
       const r = await tratar(reqN, ctx);
       descartar(req, estado);

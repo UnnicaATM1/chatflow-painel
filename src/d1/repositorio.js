@@ -2,6 +2,7 @@ import { gerarCodigoReserva, plataformaWeb } from '../plataforma.js';
 import { IDEMPOTENCIA_MAX_PADRAO, IDEMPOTENCIA_TTL_PADRAO_MS } from '../repositorio.js';
 import { prepararReservaSemeada } from '../reservas.js';
 import { fusoDe, minutosAbsolutos, parede } from '../tempo.js';
+import { operacoesAcessoSql, nicochatDe } from '../acesso.js';
 import { operacoesUsuariosD1 } from './usuarios.js';
 
 const MODULOS = { reservas: true, conhecimento: true };
@@ -186,8 +187,9 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
       const { empresaId, entidade, entidadeId, acao, refSeq } = evento;
       const anterior = (await obter("SELECT seq FROM sqlite_sequence WHERE name = 'historico'"))?.seq ?? 0;
       const seq = anterior + tx.eventos.length + 1;
-      gravar('INSERT INTO historico (empresa_id, entidade, entidade_id, acao, ref_seq, evento) VALUES (?, ?, ?, ?, ?, ?)',
-        empresaId, entidade, entidadeId == null ? null : String(entidadeId), acao, refSeq ?? null, JSON.stringify(evento));
+      gravar('INSERT INTO historico (empresa_id, entidade, entidade_id, acao, ref_seq, evento, ator_email, ator_nome) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        empresaId, entidade, entidadeId == null ? null : String(entidadeId), acao, refSeq ?? null, JSON.stringify(evento),
+        evento.usuarioEmail ?? null, evento.usuarioNome ?? null);
       const resultado = congelar({ seq, ...evento });
       tx.eventos.push(resultado);
       return resultado;
@@ -266,12 +268,13 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
     };
 
     const escritas = {
-      async empresaCriar({ id, nome, agente, ambientes, modulos, reservas = [] }) {
+      async empresaCriar({ id, nome, agente, ambientes, modulos, reservas = [], nicochatWorkspaceId }) {
         const finais = { ...MODULOS, ...modulos };
-        gravar(`INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos) VALUES (?, ?, ?, ?, ?)
+        gravar(`INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos, nicochat_workspace_id) VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT (id) DO UPDATE SET nome = excluded.nome, nome_normalizado = excluded.nome_normalizado,
-          agente = excluded.agente, modulos = excluded.modulos, chave = NULL, prox_conhecimento = 1`,
-        id, nome, nome.toLowerCase(), JSON.stringify(agente), JSON.stringify(finais));
+          agente = excluded.agente, modulos = excluded.modulos, chave = NULL, prox_conhecimento = 1,
+          nicochat_workspace_id = COALESCE(excluded.nicochat_workspace_id, empresas.nicochat_workspace_id)`,
+        id, nome, nome.toLowerCase(), JSON.stringify(agente), JSON.stringify(finais), nicochatDe(nicochatWorkspaceId));
         gravar('DELETE FROM ambientes WHERE empresa_id = ?', id);
         for (const { arquivoChave } of await conhecimentoDaEmpresa(id)) if (arquivoChave) tx.descartar.push(arquivoChave);
         gravar('DELETE FROM conhecimento WHERE empresa_id = ?', id);
@@ -477,7 +480,12 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
     };
     if (tx) return { plat, ...leituras, ...escritas };
 
-    const store = { plat, ...leituras, ...operacoesUsuariosD1(db, plat), transacao };
+    // Acesso (contrato F): fora da revisão global, como os usuários. Cada operação é uma instrução só.
+    const acesso = operacoesAcessoSql({
+      obter: (sql, ...args) => preparar(sql, ...args).first(), listar,
+      gravar: async (sql, ...args) => (await preparar(sql, ...args).run()).meta.changes, p: plat,
+    });
+    const store = { plat, ...leituras, ...operacoesUsuariosD1(db, plat), ...acesso, transacao };
     for (const nome of Object.keys(escritas)) {
       store[nome] = (...args) => transacao((interno) => interno[nome](...args));
     }

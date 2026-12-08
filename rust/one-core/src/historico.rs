@@ -11,6 +11,8 @@ pub struct Ator {
     pub operador: Option<String>,
     /// Usuário logado: nome e id vêm da sessão (o cabeçalho `X-Operador` é ignorado).
     pub usuario: Option<(String, String)>,
+    /// E-mail do usuário logado (acompanha `usuario`).
+    pub email: Option<String>,
 }
 
 impl Ator {
@@ -21,15 +23,17 @@ impl Ator {
             papel: papel.to_string(),
             operador: if op.is_empty() { None } else { Some(op) },
             usuario: None,
+            email: None,
         }
     }
 
-    /// Ator de um usuário com login: `(id, nome)`.
-    pub fn de_usuario(papel: &str, id: &str, nome: &str) -> Self {
+    /// Ator de um usuário com login: `(id, nome)` e e-mail.
+    pub fn de_usuario(papel: &str, id: &str, nome: &str, email: &str) -> Self {
         Self {
             papel: papel.to_string(),
             operador: Some(nome.to_string()),
             usuario: Some((id.to_string(), nome.to_string())),
+            email: Some(email.to_string()),
         }
     }
 
@@ -45,6 +49,9 @@ impl Ator {
         if let Some((id, nome)) = &self.usuario {
             v.push(("usuarioId", Json::from(id.clone())));
             v.push(("usuarioNome", Json::from(nome.clone())));
+            if let Some(e) = &self.email {
+                v.push(("usuarioEmail", Json::from(e.clone())));
+            }
         }
         v
     }

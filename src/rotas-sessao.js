@@ -33,8 +33,8 @@ export async function rotasSessao(c) {
   const { req, ctx, store, plat, resp, auth, papel, partes, doUsuario } = c;
   // POST /logout: encerra a sessão atual
   if (partes[0] === 'logout' && partes.length === 1 && req.metodo === 'POST') {
-    if (auth.sessaoHash) await store.sessaoRemover(auth.sessaoHash);
-    return resp(200, { ok: true });
+    if (auth.sessaoHash) await (auth.acesso ? store.acessoSessaoRemover(auth.sessaoHash) : store.sessaoRemover(auth.sessaoHash));
+    return resp(200, { ok: true }, auth.acesso ? { 'Set-Cookie': 'k1_acesso=; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=0' } : undefined);
   }
   // GET /eu: quem sou eu (o painel decide as abas por aqui); token do env responde só com o papel
   if (partes[0] === 'eu' && partes.length === 1 && req.metodo === 'GET') {
@@ -50,12 +50,12 @@ export async function rotasSessao(c) {
     if (bloqueio) return bloqueio;
     const b = await c.lerCorpo(req);
     if (!(await c.senhaDoUsuarioConfere(b.senha))) return resp(403, { erro: 'senha incorreta' });
-    await store.sessaoReautenticar(auth.sessaoHash, new Date(ctx.agora()).toISOString());
+    await (auth.acesso ? store.acessoSessaoReautenticar : store.sessaoReautenticar).call(store, auth.sessaoHash, new Date(ctx.agora()).toISOString());
     return resp(200, { ok: true });
   }
   // POST /eu/senha { atual, nova }: troca a própria senha e encerra as outras sessões
   if (partes[0] === 'eu' && partes[1] === 'senha' && partes.length === 2 && req.metodo === 'POST') {
-    if (!doUsuario) return resp(403, { erro: 'somente usuários com login trocam a senha' });
+    if (!doUsuario || auth.acesso) return resp(403, { erro: 'somente usuários com login trocam a senha; no acesso pelo iFrame use "esqueci minha senha"' });
     const bloqueio = c.limitarLogin('email:' + auth.usuario.email);
     if (bloqueio) return bloqueio;
     const b = await c.lerCorpo(req);

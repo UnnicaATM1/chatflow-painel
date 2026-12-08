@@ -1,3 +1,4 @@
+import { normalizarPapel } from '../usuarios.js';
 // Usuários e sessões no D1 (contrato E). Não passam pela revisão global: não disputam mesa nem reserva.
 // Operações com várias instruções usam db.batch (tudo ou nada).
 const COLUNAS = 'id, nome, email, papel, ativo, criado_em AS criadoEm, ultimo_login AS ultimoLogin';
@@ -7,7 +8,7 @@ export function operacoesUsuariosD1(db, plat) {
   const obter = (sql, ...args) => preparar(sql, ...args).first();
   const listar = async (sql, ...args) => (await preparar(sql, ...args).all()).results;
   const empresasDe = async (id) => (await listar('SELECT empresa_id FROM usuario_empresas WHERE usuario_id = ? ORDER BY empresa_id', id)).map((l) => l.empresa_id);
-  const publico = async (l) => l && { id: l.id, nome: l.nome, email: l.email, papel: l.papel, ativo: Boolean(l.ativo),
+  const publico = async (l) => l && { id: l.id, nome: l.nome, email: l.email, papel: normalizarPapel(l.papel), ativo: Boolean(l.ativo),
     empresas: await empresasDe(l.id), criadoEm: l.criadoEm, ultimoLogin: l.ultimoLogin };
   const completo = async (l) => {
     if (!l) return null;
@@ -24,7 +25,7 @@ export function operacoesUsuariosD1(db, plat) {
       try {
         await db.batch([
           preparar(`INSERT INTO usuarios (id, nome, email, senha_hash, salt, iteracoes, papel, ativo, criado_em)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`, id, d.nome, d.email, d.senhaHash, d.salt, d.iteracoes, d.papel, d.criadoEm),
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`, id, d.nome, d.email, d.senhaHash, d.salt, d.iteracoes, normalizarPapel(d.papel), d.criadoEm),
           ...comandosEmpresas(id, d.empresas || []),
         ]);
       } catch (erro) {
@@ -40,7 +41,7 @@ export function operacoesUsuariosD1(db, plat) {
       if (!(await obter('SELECT 1 FROM usuarios WHERE id = ?', id))) return null;
       const comandos = [];
       if (m.nome !== undefined) comandos.push(preparar('UPDATE usuarios SET nome = ? WHERE id = ?', m.nome, id));
-      if (m.papel !== undefined) comandos.push(preparar('UPDATE usuarios SET papel = ? WHERE id = ?', m.papel, id));
+      if (m.papel !== undefined) comandos.push(preparar('UPDATE usuarios SET papel = ? WHERE id = ?', normalizarPapel(m.papel), id));
       if (m.ativo !== undefined) comandos.push(preparar('UPDATE usuarios SET ativo = ? WHERE id = ?', m.ativo ? 1 : 0, id));
       if (m.empresas !== undefined) comandos.push(...comandosEmpresas(id, m.empresas));
       if (comandos.length) await db.batch(comandos);
@@ -51,7 +52,7 @@ export function operacoesUsuariosD1(db, plat) {
       return r.meta.changes > 0;
     },
     async usuarioLoginMarcar(id, quando) { await preparar('UPDATE usuarios SET ultimo_login = ? WHERE id = ?', quando, id).run(); },
-    async usuarioSuperadminsAtivos() { return (await listar("SELECT id FROM usuarios WHERE papel = 'superadmin' AND ativo = 1 ORDER BY rowid")).map((l) => l.id); },
+    async usuarioSuperadminsAtivos() { return (await listar("SELECT id FROM usuarios WHERE papel = 'adm' AND ativo = 1 ORDER BY rowid")).map((l) => l.id); },
     async sessaoCriar(s) { await preparar('INSERT INTO sessoes (token_hash, usuario_id, criada_em, expira_em) VALUES (?, ?, ?, ?)', s.tokenHash, s.usuarioId, s.criadaEm, s.expiraEm).run(); },
     async sessaoPorHash(hash) {
       const l = await obter('SELECT usuario_id AS usuarioId, criada_em AS criadaEm, expira_em AS expiraEm, reautenticado_em AS reautenticadoEm FROM sessoes WHERE token_hash = ?', hash);

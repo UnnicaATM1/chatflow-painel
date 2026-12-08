@@ -7,6 +7,7 @@ use crate::agentes::{atualizar_varios, empresa, ler_config};
 use crate::conhecimento;
 use crate::contexto::{contexto, recursos_de};
 use crate::historico::{Ator, diff, evento, registrar};
+use crate::mailer::{Mailer, MailerNulo};
 use crate::mapa::mapa;
 use crate::permissoes::pode_fazer;
 use crate::reservas::{
@@ -14,9 +15,11 @@ use crate::reservas::{
     reativar_reserva, reservar_detalhado,
 };
 use crate::usuarios::{
-    NovoUsuario, PAPEIS_USUARIO, conferir_senha, criar_credencial, eh_superadmin, lista_de_ids,
-    normalizar_email, validar_novo_usuario, validar_senha_nova,
+    NovoUsuario, PAPEIS_USUARIO, conferir_senha, criar_credencial, eh_adm, lista_de_ids,
+    normalizar_email, normalizar_papel, validar_novo_usuario, validar_senha_nova,
 };
+mod acesso;
+
 use crate::util::{
     Erro, Res, data_ok, decodificar_uri, err, erro, horario_ok, inteiro, js_string, parse_query,
     tam,
@@ -43,7 +46,7 @@ const JANELA_MS: i64 = 60_000;
 const SESSAO_MS: i64 = 12 * 60 * 60 * 1000;
 /// Quanto tempo a reautenticação vale.
 const REAUTENTICACAO_MS: i64 = 5 * 60 * 1000;
-const CORS_METODOS: &str = "GET, POST, PATCH, DELETE, OPTIONS";
+const CORS_METODOS: &str = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
 const CORS_CABECALHOS: &str = "Authorization, Content-Type, Idempotency-Key, X-Operador";
 const PERMISSAO_PADRAO: [&str; 6] = [
     "nome",
@@ -122,6 +125,8 @@ pub struct Config {
     pub limite_validas: u32,
     /// Tentativas de login por minuto, por e-mail e por IP.
     pub limite_login: u32,
+    /// `CHATFLOW_FRAME_ANCESTORS`: quem pode embutir o painel em iFrame (já filtrado por `fontes_de_frame`).
+    pub frame_ancestors: Vec<String>,
 }
 
 impl Config {
@@ -135,6 +140,7 @@ impl Config {
             limite_invalidas: 20,
             limite_validas: 300,
             limite_login: 10,
+            frame_ancestors: Vec::new(),
         }
     }
 }
@@ -171,6 +177,7 @@ pub struct Contexto<R: Repositorio> {
     inv: Mutex<Limitador>,
     val: Mutex<Limitador>,
     login: Mutex<Limitador>,
+    pub mailer: Arc<dyn Mailer>,
 }
 
 impl<R: Repositorio> Contexto<R> {
@@ -196,8 +203,55 @@ impl<R: Repositorio> Contexto<R> {
             inv: Mutex::new(Limitador::default()),
             val: Mutex::new(Limitador::default()),
             login: Mutex::new(Limitador::default()),
+            mailer: Arc::new(MailerNulo),
         })
     }
+
+    /// Troca o Mailer (o padrão não envia nada).
+    pub fn com_mailer(mut self, m: Arc<dyn Mailer>) -> Self {
+        self.mailer = m;
+        self
+    }
+}
+
+/// Fontes aceitas em `frame-ancestors`: `'self'` ou `https://host[:porta]` (com `*.` opcional). O resto é descartado.
+pub fn fontes_de_frame(valor: &str) -> Vec<String> {
+    valor
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|f| !f.is_empty())
+        .filter(|f| {
+            if *f == "'self'" {
+                return true;
+            }
+            let Some(r) = f.strip_prefix("https://") else {
+                return false;
+            };
+            let r = r.strip_prefix("*.").unwrap_or(r);
+            let (host, porta) = match r.split_once(':') {
+                Some((h, p)) => (h, Some(p)),
+                None => (r, None),
+            };
+            !host.is_empty()
+                && host
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+                && porta.is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Cabeçalhos de segurança do HTML do painel: `frame-ancestors` (sem X-Frame-Options, que não aceita lista).
+pub fn cabecalhos_pagina(cfg: &Config) -> Vec<(String, String)> {
+    let fontes = if cfg.frame_ancestors.is_empty() {
+        "'self'".to_string()
+    } else {
+        cfg.frame_ancestors.join(" ")
+    };
+    vec![(
+        "Content-Security-Policy".into(),
+        format!("frame-ancestors {fontes}"),
+    )]
 }
 
 fn sha256_hex(s: &str) -> String {
@@ -235,7 +289,13 @@ struct UsuarioSessao {
     empresas: Vec<String>,
 }
 
+struct AcessoSessao {
+    empresa: String,
+    membro: String,
+}
+
 struct Auth {
+    acesso: Option<AcessoSessao>,
     papel: String,
     empresa_escopo: Option<String>,
     usuario: Option<UsuarioSessao>,
@@ -244,10 +304,27 @@ struct Auth {
 }
 
 async fn autenticar<R: Repositorio>(ctx: &Contexto<R>, req: &Req) -> Option<Auth> {
-    let bruto = req.headers.get("authorization")?;
-    let token = bruto
-        .strip_prefix("Bearer ")
-        .filter(|t| !t.is_empty() && !t.contains('\n'))?;
+    let bearer = req
+        .headers
+        .get("authorization")
+        .and_then(|b| b.strip_prefix("Bearer "))
+        .filter(|t| !t.is_empty() && !t.contains('\n'));
+    // Sessão do iFrame (a1_…): por Authorization ou, com o cabeçalho X-ChatFlow-Acesso: 1, pelo cookie.
+    let token_acesso = match bearer {
+        Some(t) => t.starts_with(acesso::PREFIXO_SESSAO_ACESSO).then_some(t),
+        None => (req.headers.get("x-chatflow-acesso").map(String::as_str) == Some("1"))
+            .then(|| {
+                req.headers.get("cookie")?.split(';').find_map(|p| {
+                    let (k, v) = p.split_once('=')?;
+                    (k.trim() == acesso::COOKIE_ACESSO).then(|| v.trim())
+                })
+            })
+            .flatten(),
+    };
+    if let Some(t) = token_acesso {
+        return autenticar_acesso(ctx, t).await;
+    }
+    let token = bearer?;
     let t = &ctx.cfg.tokens;
     for (papel, valor) in [
         ("chat", &t.chat),
@@ -258,6 +335,7 @@ async fn autenticar<R: Repositorio>(ctx: &Contexto<R>, req: &Req) -> Option<Auth
             && iguais_tempo_constante(token, v)
         {
             return Some(Auth {
+                acesso: None,
                 papel: papel.into(),
                 empresa_escopo: None,
                 usuario: None,
@@ -274,6 +352,7 @@ async fn autenticar<R: Repositorio>(ctx: &Contexto<R>, req: &Req) -> Option<Auth
             let u = ctx.repo.usuario_obter(&s.usuario_id).await?;
             if u.ativo {
                 return Some(Auth {
+                    acesso: None,
                     papel: u.papel.clone(),
                     empresa_escopo: None,
                     usuario: Some(UsuarioSessao {
@@ -291,11 +370,44 @@ async fn autenticar<R: Repositorio>(ctx: &Contexto<R>, req: &Req) -> Option<Auth
     }
     let id = ctx.repo.empresa_por_chave_hash(&sha256_hex(token)).await?;
     Some(Auth {
+        acesso: None,
         papel: "chat".into(),
         empresa_escopo: Some(id),
         usuario: None,
         sessao_hash: None,
         reautenticado_em: None,
+    })
+}
+
+async fn autenticar_acesso<R: Repositorio>(ctx: &Contexto<R>, token: &str) -> Option<Auth> {
+    if !token.starts_with(acesso::PREFIXO_SESSAO_ACESSO) {
+        return None;
+    }
+    let hash = sha256_hex(token);
+    let s = ctx.repo.acesso_sessao_por_hash(&hash).await?;
+    if s.expira_em.as_str() <= iso_ms(ctx.plat.agora_ms()).as_str() {
+        return None;
+    }
+    let mid = s.membro_id.clone()?;
+    let m = ctx.repo.membro_obter(&s.workspace_id, &mid).await?;
+    if !m.ativo {
+        return None;
+    }
+    Some(Auth {
+        acesso: Some(AcessoSessao {
+            empresa: s.workspace_id.clone(),
+            membro: mid.clone(),
+        }),
+        papel: s.papel.clone(),
+        empresa_escopo: None,
+        usuario: Some(UsuarioSessao {
+            id: mid,
+            nome: m.nome,
+            email: s.email.clone(),
+            empresas: vec![s.workspace_id.clone()],
+        }),
+        sessao_hash: Some(hash),
+        reautenticado_em: s.reautenticado_em,
     })
 }
 
@@ -715,11 +827,20 @@ async fn rotear<R: Repositorio>(
             json!({ "token": token, "usuario": { "id": u.id, "nome": u.nome, "email": u.email, "papel": u.papel, "empresas": u.empresas } }),
         );
     }
+    if let Some(r) = acesso::publicas(ctx, req, cors, &caminho).await? {
+        return Ok(r);
+    }
     let auth = autenticar(ctx, req).await;
     let agora = ctx.plat.agora_ms();
     let limite = match &auth {
         Some(_) => {
-            let chave = sha256_hex(req.headers.get("authorization").map_or("", String::as_str));
+            let chave = sha256_hex(
+                req.headers
+                    .get("authorization")
+                    .map(String::as_str)
+                    .or_else(|| auth.as_ref().and_then(|a| a.sessao_hash.as_deref()))
+                    .unwrap_or(""),
+            );
             ctx.val.lock().unwrap_or_else(|e| e.into_inner()).contar(
                 &chave,
                 agora,
@@ -746,16 +867,24 @@ async fn rotear<R: Repositorio>(
     };
     let papel = auth.papel.as_str();
     let ator = match &auth.usuario {
-        Some(u) => Ator::de_usuario(papel, &u.id, &u.nome),
+        Some(u) => Ator::de_usuario(papel, &u.id, &u.nome, &u.email),
         None => Ator::novo(papel, req.headers.get("x-operador").map(String::as_str)),
     };
 
     let partes: Vec<&str> = caminho.split('/').filter(|s| !s.is_empty()).collect();
     let p = |i: usize| partes.get(i).copied();
-    let pode = |acao: &str| pode_fazer(papel, acao); // quem pode o quê: permissoes.rs
+    // Sessão do iFrame vale para UMA empresa: nunca gere usuários globais, crie empresas nem veja as excluídas.
+    let so_global = [
+        "usuarios.gerir",
+        "empresa.criar",
+        "historico.excluidas",
+        "empresas.todas",
+    ];
+    let acesso_ativo = auth.acesso.is_some();
+    let pode = |acao: &str| !(acesso_ativo && so_global.contains(&acao)) && pode_fazer(papel, acao); // quem pode o quê: permissoes.rs
     let staff = pode("painel.usar");
     // papel legado das regras de edição do agente
-    let base = if eh_superadmin(papel) {
+    let base = if eh_adm(papel) {
         "integracao"
     } else {
         "cliente"
@@ -778,7 +907,7 @@ async fn rotear<R: Repositorio>(
         }
     }
 
-    // Usuário que não é superadmin só enxerga as empresas liberadas para ele.
+    // Usuário que não é adm só enxerga as empresas liberadas para ele.
     if let Some(u) = &auth.usuario
         && !pode("empresas.todas")
         && p(0) == Some("empresas")
@@ -787,7 +916,7 @@ async fn rotear<R: Repositorio>(
     {
         return erro(403, "empresa não liberada");
     }
-    // Configuração sensível: equipe e admin reautenticam com a própria senha (vale 5 min); superadmin e tokens do env dispensam.
+    // Configuração sensível: equipe e gestor reautenticam com a própria senha (vale 5 min); adm e tokens do env dispensam.
     let reautenticado = !do_usuario
         || pode("configuracao.sem-senha")
         || auth
@@ -807,9 +936,18 @@ async fn rotear<R: Repositorio>(
     // ---------- sessão do usuário ----------
     if p(0) == Some("logout") && partes.len() == 1 && m == "POST" {
         if let Some(h) = &auth.sessao_hash {
-            repo.sessao_remover(h).await;
+            if acesso_ativo {
+                repo.acesso_sessao_remover(h).await;
+            } else {
+                repo.sessao_remover(h).await;
+            }
         }
-        return passa(cors, 200, json!({ "ok": true }));
+        let mut r = resp(200, json!({ "ok": true }), cors);
+        if acesso_ativo {
+            r.headers
+                .push(("Set-Cookie".into(), acesso::cookie_de_sessao("", 0)));
+        }
+        return Ok(r);
     }
     if p(0) == Some("eu") && partes.len() == 1 && m == "GET" {
         if auth.empresa_escopo.is_some() {
@@ -847,22 +985,38 @@ async fn rotear<R: Repositorio>(
             return Ok(r);
         }
         let b = ler_corpo(req, LIMITE_CORPO).await?;
-        let completo = repo.usuario_obter(&u.id).await;
-        let certa = match (b.get("senha").and_then(Json::as_str), completo) {
-            (Some(s), Some(c)) => conferir_senha(s, &c.salt, c.iteracoes, &c.senha_hash),
+        let cred = match &auth.acesso {
+            Some(a) => repo
+                .membro_obter(&a.empresa, &a.membro)
+                .await
+                .and_then(|c| Some((c.salt?, c.iteracoes?, c.senha_hash?))),
+            None => repo
+                .usuario_obter(&u.id)
+                .await
+                .map(|c| (c.salt, c.iteracoes, c.senha_hash)),
+        };
+        let certa = match (b.get("senha").and_then(Json::as_str), cred) {
+            (Some(s), Some((salt, it, h))) => conferir_senha(s, &salt, it, &h),
             _ => false,
         };
         if !certa {
             return erro(403, "senha incorreta");
         }
         if let Some(h) = &auth.sessao_hash {
-            repo.sessao_reautenticar(h, &iso_ms(agora)).await;
+            if acesso_ativo {
+                repo.acesso_sessao_reautenticar(h, &iso_ms(agora)).await;
+            } else {
+                repo.sessao_reautenticar(h, &iso_ms(agora)).await;
+            }
         }
         return passa(cors, 200, json!({ "ok": true }));
     }
     if p(0) == Some("eu") && p(1) == Some("senha") && partes.len() == 2 && m == "POST" {
-        let Some(u) = &auth.usuario else {
-            return erro(403, "somente usuários com login trocam a senha");
+        let Some(u) = auth.usuario.as_ref().filter(|_| !acesso_ativo) else {
+            return erro(
+                403,
+                "somente usuários com login trocam a senha; no acesso pelo iFrame use \"esqueci minha senha\"",
+            );
         };
         let lim = ctx.login.lock().unwrap_or_else(|e| e.into_inner()).contar(
             &format!("email:{}", u.email),
@@ -897,7 +1051,7 @@ async fn rotear<R: Repositorio>(
             .await;
         return passa(cors, 200, json!({ "ok": true }));
     }
-    // ---------- gestão de usuários (só superadmin) ----------
+    // ---------- gestão de usuários (só adm) ----------
     if p(0) == Some("usuarios") {
         if !pode("usuarios.gerir") {
             return erro(403, "sem permissão");
@@ -969,9 +1123,9 @@ async fn rotear<R: Repositorio>(
                     nome = Some(t.to_string());
                 }
                 if let Some(v) = b.get("papel") {
-                    let t = v.as_str().unwrap_or("");
+                    let t = normalizar_papel(v.as_str().unwrap_or(""));
                     if !PAPEIS_USUARIO.contains(&t) {
-                        return erro(400, "papel deve ser equipe, admin ou superadmin");
+                        return erro(400, "papel deve ser equipe, gestor ou adm");
                     }
                     papel_m = Some(t.to_string());
                 }
@@ -991,11 +1145,10 @@ async fn rotear<R: Repositorio>(
                     }
                     empresas = Some(l);
                 }
-                // Nunca ficar sem superadmin ativo.
-                let deixa_de_ser = alvo.papel == "superadmin"
+                // Nunca ficar sem adm ativo.
+                let deixa_de_ser = alvo.papel == "adm"
                     && alvo.ativo
-                    && (papel_m.as_deref().is_some_and(|x| x != "superadmin")
-                        || ativo == Some(false));
+                    && (papel_m.as_deref().is_some_and(|x| x != "adm") || ativo == Some(false));
                 if deixa_de_ser
                     && repo
                         .usuario_superadmins_ativos()
@@ -1003,7 +1156,7 @@ async fn rotear<R: Repositorio>(
                         .iter()
                         .all(|i| *i == alvo.id)
                 {
-                    return erro(409, "precisa existir pelo menos um superadmin ativo");
+                    return erro(409, "precisa existir pelo menos um adm ativo");
                 }
                 let mudou_papel = papel_m.as_deref().is_some_and(|x| x != alvo.papel);
                 let r = repo
@@ -1029,6 +1182,12 @@ async fn rotear<R: Repositorio>(
                 return passa(cors, 200, json!({ "ok": true }));
             }
         }
+    }
+
+    if let Some(r) =
+        acesso::autenticadas(ctx, req, cors, &partes, &auth, papel, &ator, &pode).await?
+    {
+        return Ok(r);
     }
 
     // GET /historico/excluidas: resumo das empresas excluídas (o instantâneo completo fica gravado no histórico)
@@ -1764,7 +1923,7 @@ async fn rotear<R: Repositorio>(
     if recurso == "excluir" && m == "POST" {
         so_staff(staff)?;
         if !pode("empresa.excluir") {
-            return erro(403, "somente admin ou superadmin exclui empresa");
+            return erro(403, "somente gestor ou adm exclui empresa");
         }
         let l = empresa(repo, &empresa_id).await?;
         // Usuário logado confirma com a PRÓPRIA senha; o token do env usa CHATFLOW_ADMIN_SENHA.

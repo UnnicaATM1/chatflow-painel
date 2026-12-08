@@ -9,6 +9,8 @@
 import { gerarCodigoReserva, plataformaWeb } from './plataforma.js';
 import { prepararReservaSemeada } from './reservas.js';
 import { fusoDe, minutosAbsolutos, parede } from './tempo.js';
+import { credencialDeAcesso, emailDeAcesso, membroCompleto, membroPublico, nicochatDe, papelDeAcesso } from './acesso.js';
+import { normalizarPapel } from './usuarios.js';
 
 function congelar(o) {
   if (o && typeof o === 'object') { Object.values(o).forEach(congelar); Object.freeze(o); }
@@ -34,7 +36,7 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
   const idempotencia = new Map(); // empresaId -> Map(chave -> { resposta, quando }), na ordem em que foram gravadas
   const usuarios = new Map(); // id -> { id, nome, email, papel, ativo, empresas:Set, senhaHash, salt, iteracoes, criadoEm, ultimoLogin }
   const sessoes = new Map(); // hash do token -> { usuarioId, criadaEm, expiraEm, reautenticadoEm }
-  const usuarioPublico = (u) => ({ id: u.id, nome: u.nome, email: u.email, papel: u.papel, ativo: u.ativo, empresas: [...u.empresas],
+  const usuarioPublico = (u) => ({ id: u.id, nome: u.nome, email: u.email, papel: normalizarPapel(u.papel), ativo: u.ativo, empresas: [...u.empresas],
     criadoEm: u.criadoEm, ultimoLogin: u.ultimoLogin });
   const usuarioCompleto = (u) => ({ ...usuarioPublico(u), senhaHash: u.senhaHash, salt: u.salt, iteracoes: u.iteracoes });
   // Resposta guardada para a chave, ou null se não existe ou já passou da validade (e então é esquecida).
@@ -69,6 +71,18 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
   const historico = [];
   const boot = p.uuid();
   let tentativasAdmin = { n: 0, ate: 0 };
+  // Contrato F (docs/contrato-acesso.md): acesso por empresa. Mesmos efeitos dos repositórios em SQL, inclusive o ON DELETE CASCADE.
+  const nicochat = new Map(); // empresa -> workspace_id do NicoChat (único)
+  const membros = new Map(); // empresa -> Map(id -> membro)
+  const admEmails = new Set();
+  const tokensSenha = new Map(); // tokenHash -> { empresa, membroId, tipo, expiraEm, usadoEm }
+  const sessoesAcesso = new Map(); // tokenHash -> { empresa, membroId, email, papel, criadaEm, expiraEm, reautenticadoEm }
+  const tentativasLogin = new Map(); // `${empresa}\n${email}` -> { n, ate }
+  const membrosDe = (empresa) => { if (!membros.has(empresa)) membros.set(empresa, new Map()); return membros.get(empresa); };
+  const cascataDoMembro = (empresa, id) => {
+    for (const [h, t] of tokensSenha) if (t.empresa === empresa && t.membroId === id) tokensSenha.delete(h);
+    for (const [h, x] of sessoesAcesso) if (x.empresa === empresa && x.membroId === id) sessoesAcesso.delete(h);
+  };
 
   const sobrepoe = (r, mesaId, ini, fim, ignorarId) =>
     r.id !== ignorarId && r.mesaId === mesaId && r.status === 'confirmada' && ini < r.fim && fim > r.inicio;
@@ -94,7 +108,9 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
     // ---------- empresas ----------
     async empresaObter(id) { return empresas.get(id) || null; },
     async empresaListar() { return [...empresas.values()]; },
-    async empresaCriar({ id, nome, agente, ambientes, modulos, reservas: sementes = [] }) {
+    async empresaCriar({ id, nome, agente, ambientes, modulos, reservas: sementes = [], nicochatWorkspaceId }) {
+      const vinculo = nicochatDe(nicochatWorkspaceId);
+      if (vinculo !== null && [...nicochat].some(([empresa, v]) => v === vinculo && empresa !== id)) throw new Error('workspace do NicoChat já vinculado a outra empresa');
       const e = { id, nome, agente, ambientes, chave: null, modulos: { ...MODULOS_PADRAO, ...(modulos || {}) }, conhecimento: [], proxConhecimento: 1 };
       const criadas = [];
       try {
@@ -112,6 +128,7 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
         throw erro;
       }
       empresas.set(id, e);
+      if (vinculo !== null) nicochat.set(id, vinculo); // ausente preserva o vínculo existente
       return e;
     },
     // Próximo id livre. Ids de empresa nunca são reaproveitados: também confere o histórico (empresas excluídas).
@@ -142,7 +159,7 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
     // usuarioCriar devolve o usuário público ou { erro: 'email_duplicado' }. Leituras por e-mail e id trazem o hash (só o núcleo usa).
     async usuarioCriar(d) {
       if ([...usuarios.values()].some((u) => u.email === d.email)) return { erro: 'email_duplicado' };
-      const u = { id: p.uuid(), nome: d.nome, email: d.email, papel: d.papel, ativo: true, empresas: new Set((d.empresas || []).filter((e) => empresas.has(e))),
+      const u = { id: p.uuid(), nome: d.nome, email: d.email, papel: normalizarPapel(d.papel), ativo: true, empresas: new Set((d.empresas || []).filter((e) => empresas.has(e))),
         senhaHash: d.senhaHash, salt: d.salt, iteracoes: d.iteracoes, criadoEm: d.criadoEm, ultimoLogin: null };
       usuarios.set(u.id, u);
       return usuarioPublico(u);
@@ -155,7 +172,7 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
       const u = usuarios.get(id);
       if (!u) return null;
       if (m.nome !== undefined) u.nome = m.nome;
-      if (m.papel !== undefined) u.papel = m.papel;
+      if (m.papel !== undefined) u.papel = normalizarPapel(m.papel);
       if (m.ativo !== undefined) u.ativo = Boolean(m.ativo);
       if (m.empresas !== undefined) u.empresas = new Set(m.empresas.filter((e) => empresas.has(e)));
       return usuarioPublico(u);
@@ -167,7 +184,7 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
       return true;
     },
     async usuarioLoginMarcar(id, quando) { const u = usuarios.get(id); if (u) u.ultimoLogin = quando; },
-    async usuarioSuperadminsAtivos() { return [...usuarios.values()].filter((u) => u.papel === 'superadmin' && u.ativo).map((u) => u.id); },
+    async usuarioSuperadminsAtivos() { return [...usuarios.values()].filter((u) => u.papel === 'adm' && u.ativo).map((u) => u.id); },
     async sessaoCriar(s) { sessoes.set(s.tokenHash, { usuarioId: s.usuarioId, criadaEm: s.criadaEm, expiraEm: s.expiraEm, reautenticadoEm: null }); },
     async sessaoPorHash(hash) { const s = sessoes.get(hash); return s ? { ...s } : null; },
     async sessaoReautenticar(hash, quando) { const s = sessoes.get(hash); if (s) s.reautenticadoEm = quando; },
@@ -366,6 +383,107 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
     async historicoDesfeito(empresaId, seq) { return historico.some((e) => e.empresaId === empresaId && e.acao === 'desfeita' && e.refSeq === seq); },
     async historicoExcluidas() { return historico.filter((e) => e.acao === 'excluida' && e.entidade === 'empresa').reverse(); },
 
+    // ---------- acesso (contrato F) ----------
+    async workspaceIdPorNicochat(nicochatId) {
+      const v = nicochatDe(nicochatId);
+      if (v === null) return null;
+      for (const [empresa, x] of nicochat) if (x === v) return empresa;
+      return null;
+    },
+    async empresaNicochatObter(empresa) { return nicochat.get(empresa) ?? null; },
+    async empresaNicochatDefinir(empresa, nicochatId) {
+      const v = nicochatDe(nicochatId);
+      if (!empresas.has(empresa)) return { erro: 'nao_encontrado' };
+      if (v !== null && [...nicochat].some(([e, x]) => x === v && e !== empresa)) return { erro: 'nicochat_em_uso' };
+      if (v === null) nicochat.delete(empresa); else nicochat.set(empresa, v);
+      return { ok: true };
+    },
+    async membroCriar(empresa, { id, email, nome, papel, senhaHash, salt, iteracoes }) {
+      const cred = credencialDeAcesso({ senhaHash, salt, iteracoes });
+      const mail = emailDeAcesso(email);
+      const papelFinal = papelDeAcesso(papel);
+      if (!empresas.has(empresa)) throw new Error('empresa inexistente');
+      const lista = membrosDe(empresa);
+      if ([...lista.values()].some((m) => m.email === mail)) return { erro: 'email_duplicado' };
+      const m = { id: id ?? p.uuid(), email: mail, nome, papel: papelFinal, ativo: true, ...cred, ultimoLogin: null };
+      lista.set(m.id, m);
+      return membroPublico(m);
+    },
+    async membroPorEmail(empresa, email) {
+      const mail = emailDeAcesso(email);
+      return membroCompleto([...(membros.get(empresa)?.values() || [])].find((m) => m.email === mail) || null);
+    },
+    async membroObter(empresa, id) { return membroCompleto(membros.get(empresa)?.get(id) || null); },
+    async membroListar(empresa) { return [...(membros.get(empresa)?.values() || [])].map(membroPublico); },
+    async membroAtualizar(empresa, id, { nome, papel, ativo } = {}) {
+      const m = membros.get(empresa)?.get(id);
+      if (!m) return null;
+      if (nome !== undefined) m.nome = nome;
+      if (papel !== undefined) m.papel = papelDeAcesso(papel);
+      if (ativo !== undefined) m.ativo = Boolean(ativo);
+      return membroPublico(m);
+    },
+    async membroSenhaDefinir(empresa, id, { nome, ...cred } = {}) {
+      const c = credencialDeAcesso(cred);
+      if (c.senhaHash === null) throw new Error('credencial vazia');
+      const m = membros.get(empresa)?.get(id);
+      if (!m) return false;
+      Object.assign(m, c);
+      if (nome !== undefined) m.nome = nome; // senha e nome na mesma operação
+      return true;
+    },
+    async membroNomeDefinir(empresa, id, nome) {
+      const m = membros.get(empresa)?.get(id);
+      if (!m) return null;
+      m.nome = nome;
+      return membroPublico(m);
+    },
+    async membroLoginMarcar(empresa, id, iso) { const m = membros.get(empresa)?.get(id); if (m) m.ultimoLogin = iso; },
+    async membroRemover(empresa, id) {
+      if (!membros.get(empresa)?.delete(id)) return false;
+      cascataDoMembro(empresa, id);
+      return true;
+    },
+    async admEmailExiste(email) { return admEmails.has(emailDeAcesso(email)); },
+    async admEmailAdicionar(email) { admEmails.add(emailDeAcesso(email)); },
+    async tokenSenhaCriar(empresa, { id, membroId, tipo, tokenHash, expiraEm }) {
+      if (!membros.get(empresa)?.has(membroId)) throw new Error('membro inexistente nesta empresa');
+      if (!['convite', 'redefinicao'].includes(tipo)) throw new Error('tipo de token inválido');
+      if (tokensSenha.has(tokenHash)) throw new Error('token duplicado');
+      tokensSenha.set(tokenHash, { id: id ?? p.uuid(), empresa, membroId, tipo, expiraEm, usadoEm: null });
+    },
+    async tokensSenhaInvalidar(empresa, membroId) {
+      for (const [h, t] of tokensSenha) if (t.empresa === empresa && t.membroId === membroId && !t.usadoEm) tokensSenha.delete(h);
+    },
+    async tokenSenhaConsumir(tokenHash, agoraIso) {
+      const t = tokensSenha.get(tokenHash);
+      if (!t || t.usadoEm || !(t.expiraEm > agoraIso)) return null;
+      t.usadoEm = agoraIso;
+      return { workspaceId: t.empresa, membroId: t.membroId, tipo: t.tipo };
+    },
+    async acessoSessaoCriar(empresa, { tokenHash, membroId = null, email, papel, criadaEm, expiraEm }) {
+      if (!empresas.has(empresa)) throw new Error('empresa inexistente');
+      if (membroId !== null && !membros.get(empresa)?.has(membroId)) throw new Error('membro inexistente nesta empresa');
+      sessoesAcesso.set(tokenHash, { empresa, membroId, email: emailDeAcesso(email), papel: papelDeAcesso(papel), criadaEm, expiraEm, reautenticadoEm: null });
+    },
+    // Sessão expirada já volta null. `nome` é o nome de tratamento do membro (ou o e-mail, se a sessão não tem membro).
+    async acessoSessaoPorHash(tokenHash) {
+      const x = sessoesAcesso.get(tokenHash);
+      if (!x || x.expiraEm <= new Date(p.agora()).toISOString()) return null;
+      const nome = x.membroId ? membros.get(x.empresa)?.get(x.membroId)?.nome ?? x.email : x.email;
+      return { workspaceId: x.empresa, membroId: x.membroId, email: x.email, nome, papel: x.papel, criadaEm: x.criadaEm, expiraEm: x.expiraEm, reautenticadoEm: x.reautenticadoEm };
+    },
+    async acessoSessaoReautenticar(tokenHash, iso) { const x = sessoesAcesso.get(tokenHash); if (x) x.reautenticadoEm = iso; },
+    async acessoSessaoRemover(tokenHash) { sessoesAcesso.delete(tokenHash); },
+    async acessoSessoesRemoverDoMembro(empresa, membroId, exceto = null) {
+      for (const [h, x] of sessoesAcesso) if (x.empresa === empresa && x.membroId === membroId && h !== exceto) sessoesAcesso.delete(h);
+    },
+    async acessoSessoesExpiradasRemover(agoraIso) { for (const [h, x] of sessoesAcesso) if (x.expiraEm <= agoraIso) sessoesAcesso.delete(h); },
+    // `ate` em milissegundos, como em tentativasAdmin.
+    async tentativasLoginObter(empresa, email) { const t = tentativasLogin.get(`${empresa}\n${emailDeAcesso(email)}`); return t ? { ...t } : null; },
+    async tentativasLoginRegistrar(empresa, email, { n, ate }) { tentativasLogin.set(`${empresa}\n${emailDeAcesso(email)}`, { n, ate }); },
+    async tentativasLoginLimpar(empresa, email) { tentativasLogin.delete(`${empresa}\n${emailDeAcesso(email)}`); },
+
     // ---------- exclusão de empresa ----------
     // ATÔMICA. Apaga a empresa com tudo o que é dela (reservas, chaves de idempotência, conhecimento, chave de API)
     // e grava o evento de auditoria junto. Devolve o evento gravado.
@@ -378,6 +496,11 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
         codigos.set(codigo, null);
       }
       idempotencia.delete(id);
+      nicochat.delete(id);
+      membros.delete(id);
+      for (const [h, t] of tokensSenha) if (t.empresa === id) tokensSenha.delete(h);
+      for (const [h, x] of sessoesAcesso) if (x.empresa === id) sessoesAcesso.delete(h);
+      for (const k of tentativasLogin.keys()) if (k.startsWith(`${id}\n`)) tentativasLogin.delete(k);
       return this.historicoAcrescentar(evento);
     },
     // Bloqueio por tentativas erradas da senha do administrador (n erros, bloqueado até `ate` em ms).

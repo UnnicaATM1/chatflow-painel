@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { PERMISSOES, podeFazer } = require('../src/permissoes');
 
-const PAPEIS = ['equipe', 'admin', 'superadmin', 'cliente', 'integracao', 'chat'];
+const PAPEIS = ['equipe', 'gestor', 'adm', 'cliente', 'integracao', 'chat'];
 // true = pode. Colunas na ordem de PAPEIS.
 const MATRIZ = {
   'painel.usar':            [1, 1, 1, 1, 1, 0],
@@ -16,6 +16,7 @@ const MATRIZ = {
   'usuarios.gerir':         [0, 0, 1, 0, 1, 0],
   'empresas.todas':         [0, 0, 1, 0, 1, 0],
   'configuracao.sem-senha': [0, 0, 1, 0, 1, 0],
+  'membros.gerir':          [0, 1, 1, 1, 1, 0],
 };
 
 test('permissões: matriz de camadas por ação', () => {
@@ -26,7 +27,7 @@ test('permissões: matriz de camadas por ação', () => {
 });
 
 test('permissões: ação desconhecida falha alto e papel desconhecido nunca pode', () => {
-  assert.throws(() => podeFazer('admin', 'nao.existe'), /desconhecida/);
+  assert.throws(() => podeFazer('gestor', 'nao.existe'), /desconhecida/);
   assert.strictEqual(podeFazer('qualquer', 'painel.usar'), false);
 });
 

@@ -8,6 +8,7 @@ pub mod codigos;
 pub mod conhecimento;
 pub mod contexto;
 pub mod historico;
+pub mod mailer;
 pub mod mapa;
 pub mod nucleo;
 pub mod permissoes;
@@ -18,6 +19,6 @@ pub mod util;
 
 pub use nucleo::{
     Config, Contexto, CorpoPronto, CorpoResp, FonteCorpo, LIMITE_CORPO, LIMITE_CORPO_ARQUIVO, Req,
-    Resp, Tokens, cabecalhos_cors, tratar,
+    Resp, Tokens, cabecalhos_cors, cabecalhos_pagina, fontes_de_frame, tratar,
 };
 pub use util::{Erro, Res};

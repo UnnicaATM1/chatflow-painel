@@ -193,3 +193,51 @@ pub struct Credencial {
     pub salt: String,
     pub iteracoes: u32,
 }
+
+/// Membro de um workspace (pré-cadastro por gestor ou adm). Sem senha = convidado. As credenciais nunca saem pela API.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Membro {
+    pub id: String,
+    pub email: String,
+    pub nome: String,
+    pub papel: String,
+    pub ativo: bool,
+    pub senha_hash: Option<String>,
+    pub salt: Option<String>,
+    pub iteracoes: Option<u32>,
+    pub ultimo_login: Option<String>,
+}
+
+impl Membro {
+    pub fn tem_senha(&self) -> bool {
+        self.senha_hash.is_some()
+    }
+
+    /// Visão pública: sem credenciais.
+    pub fn publico(&self) -> crate::Json {
+        serde_json::json!({
+            "id": self.id, "email": self.email, "nome": self.nome, "papel": self.papel,
+            "ativo": self.ativo, "temSenha": self.tem_senha(),
+        })
+    }
+}
+
+/// Sessão de acesso pelo iFrame: só o hash do token fica guardado (no repositório, a chave).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessaoAcesso {
+    pub workspace_id: String,
+    pub membro_id: Option<String>,
+    pub email: String,
+    pub papel: String,
+    pub criada_em: String,
+    pub expira_em: String,
+    pub reautenticado_em: Option<String>,
+}
+
+/// O que um token de convite ou redefinição consumido revela.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TokenConsumido {
+    pub workspace_id: String,
+    pub membro_id: String,
+    pub tipo: String,
+}

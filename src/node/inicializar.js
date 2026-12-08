@@ -23,9 +23,9 @@ const opcoesStore = {
   idempotenciaMax: Number(process.env.CHATFLOW_IDEMPOTENCIA_MAX) || undefined,
 };
 const banco = process.env.CHATFLOW_BANCO || 'memoria';
-if (banco !== 'memoria' && banco !== 'sqlite') throw new Error('CHATFLOW_BANCO deve ser memoria ou sqlite');
+if (!['memoria', 'sqlite', 'postgres'].includes(banco)) throw new Error('CHATFLOW_BANCO deve ser memoria, sqlite ou postgres');
 const prazoDesligamento = Number(process.env.CHATFLOW_DESLIGAR_MS || 10000);
-if (banco === 'sqlite' && (!Number.isInteger(prazoDesligamento) || prazoDesligamento < 0 || prazoDesligamento > 0x7fffffff)) {
+if (banco !== 'memoria' && (!Number.isInteger(prazoDesligamento) || prazoDesligamento < 0 || prazoDesligamento > 0x7fffffff)) {
   throw new Error('CHATFLOW_DESLIGAR_MS deve ser um inteiro entre 0 e 2147483647');
 }
 let store;
@@ -35,6 +35,17 @@ if (banco === 'sqlite') {
     ...opcoesStore,
     caminho: process.env.CHATFLOW_BANCO_ARQUIVO || 'chatflow.sqlite',
     reservarArquivo: reservarPidSqlite,
+  });
+} else if (banco === 'postgres') {
+  // A URL de conexão só vem do ambiente e nunca é registrada. Anexos do conhecimento ficam numa pasta local
+  // (CHATFLOW_POSTGRES_ARQUIVOS, padrão ./chatflow-anexos): serve a um servidor com disco persistente.
+  const { criarRepositorioPostgres } = await import('../postgres/repositorio.js');
+  const { criarExecutorPg } = await import('../postgres/driver-pg.js');
+  const { criarBucketArquivos } = await import('../postgres/bucket-arquivos.js');
+  store = criarRepositorioPostgres({
+    ...opcoesStore,
+    executor: await criarExecutorPg({ url: process.env.CHATFLOW_POSTGRES_URL, max: Number(process.env.CHATFLOW_POSTGRES_POOL_MAX) || undefined }),
+    bucket: criarBucketArquivos(process.env.CHATFLOW_POSTGRES_ARQUIVOS || 'chatflow-anexos'),
   });
 } else {
   store = criarStore(opcoesStore);
@@ -113,12 +124,14 @@ function aoSinal() {
   }
   fechar().catch(falha);
 }
-if (banco === 'sqlite') {
+if (banco !== 'memoria') {
   for (const sinal of sinaisDeSaida) process.on(sinal, aoSinal);
-  process.once('exit', () => {
-    try { store.fecharNaSaida(); }
-    catch (erro) { falha(erro); }
-  });
+  if (banco === 'sqlite') {
+    process.once('exit', () => {
+      try { store.fecharNaSaida(); }
+      catch (erro) { falha(erro); }
+    });
+  }
 }
 
 // CHATFLOW_TOKEN_CHAT é opcional e legado: uma chave global do chat vê TODAS as empresas. Prefira a chave de API de cada empresa.
@@ -133,6 +146,8 @@ const opcoesServidor = {
   adminSenha: process.env.CHATFLOW_ADMIN_SENHA,
   // CHATFLOW_CORS_ORIGENS: origens do painel separadas por vírgula (lista exata). CHATFLOW_CONFIAR_PROXY=1: usar X-Forwarded-For.
   corsOrigens: (process.env.CHATFLOW_CORS_ORIGENS || '').split(','),
+  // CHATFLOW_FRAME_ANCESTORS: quem pode embutir o painel em iFrame (ex.: https://app.exemplo.com). Sem ela, só o próprio site.
+  frameAncestors: process.env.CHATFLOW_FRAME_ANCESTORS,
   confiarProxy: process.env.CHATFLOW_CONFIAR_PROXY === '1',
   // CHATFLOW_LIMITE_CHAVE / CHATFLOW_LIMITE_INVALIDAS: requisições por minuto por chave válida (padrão 300) e por IP com chave inválida (padrão 20).
   limitePorChavePorMinuto: Number(process.env.CHATFLOW_LIMITE_CHAVE) || undefined,

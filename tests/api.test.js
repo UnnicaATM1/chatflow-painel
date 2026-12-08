@@ -6,11 +6,15 @@ const { criarStore: criarStoreMemoria, addEmpresa } = require('../src/store');
 const { criarServidor } = require('../src/api');
 
 const usarSqlite = process.env.CHATFLOW_BANCO === 'sqlite';
+// CHATFLOW_BANCO=postgres roda a suíte sobre o repositório Postgres em PGlite (sem servidor, sem rede).
+// Os testes que sobem src/server.js como processo filho continuam em memória (o filho precisa de uma URL real).
+const usarPostgres = process.env.CHATFLOW_BANCO === 'postgres';
 const criarRepositorioSqlite = usarSqlite ? require('../src/sqlite/repositorio').criarRepositorioSqlite : null;
+const criarRepositorioPostgresLocal = usarPostgres ? require('./auxiliar/postgres.cjs').criarRepositorioPostgresLocal : null;
 const repositorios = [];
 function criarStore(opcoes) {
-  if (!usarSqlite) return criarStoreMemoria(opcoes);
-  const store = criarRepositorioSqlite(opcoes);
+  if (!usarSqlite && !usarPostgres) return criarStoreMemoria(opcoes);
+  const store = usarPostgres ? criarRepositorioPostgresLocal(opcoes) : criarRepositorioSqlite(opcoes);
   repositorios.push(store);
   return store;
 }
@@ -1043,7 +1047,7 @@ test('CORS: preflight de origem permitida responde 204 com métodos, cabeçalhos
   const r = await f('/empresas/empresa_1/reservas', { method: 'OPTIONS', headers: { Origin: 'https://b.exemplo.com', 'Access-Control-Request-Method': 'POST' } });
   assert.strictEqual(r.status, 204);
   assert.strictEqual(r.headers.get('access-control-allow-origin'), 'https://b.exemplo.com');
-  assert.strictEqual(r.headers.get('access-control-allow-methods'), 'GET, POST, PATCH, DELETE, OPTIONS');
+  assert.strictEqual(r.headers.get('access-control-allow-methods'), 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   assert.strictEqual(r.headers.get('access-control-allow-headers'), 'Authorization, Content-Type, Idempotency-Key, X-Operador');
   assert.strictEqual(r.headers.get('access-control-max-age'), '600');
   assert.strictEqual(r.headers.get('access-control-allow-credentials'), null);
@@ -1389,6 +1393,15 @@ test('D1: a bateria do núcleo preserva respostas e ordem de chaves da memória'
   assert.strictEqual(JSON.stringify(d1), JSON.stringify(esperado));
 });
 
+test('Postgres: a bateria do núcleo preserva respostas e ordem de chaves da memória', INTERNO, async (t) => {
+  const { abrirPostgres } = require('./auxiliar/postgres.cjs');
+  const { abrir } = await abrirPostgres(t);
+  const ctx = nucleoMod.criarContexto({ store: abrir(), tokens: { integracao: 'ti-bat' } });
+  const esperado = await bateria(chamarTratar(ctxCom(plataformaNode())));
+  const pg = await bateria(chamarTratar(ctx));
+  assert.strictEqual(JSON.stringify(pg), JSON.stringify(esperado));
+});
+
 test('núcleo: a mesma bateria pelo servidor Node (adaptador) devolve a mesma transcrição', INTERNO, async () => {
   const noNucleo = await bateria(chamarTratar(ctxCom(plataformaNode())));
   const s = criarStore();
@@ -1455,6 +1468,11 @@ function testeRepositorio(nome, verificar) {
     const { abrirD1 } = require('./auxiliar/d1.cjs');
     const d1 = await abrirD1(t);
     await verificar(d1.abrir);
+  });
+  test(`Postgres: ${nome}`, INTERNO, async (t) => {
+    const { abrirPostgres } = require('./auxiliar/postgres.cjs');
+    const pg = await abrirPostgres(t);
+    await verificar(pg.abrir);
   });
 }
 

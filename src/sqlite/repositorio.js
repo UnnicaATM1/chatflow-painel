@@ -8,6 +8,7 @@ import { prepararReservaSemeada } from '../reservas.js';
 import { fusoDe, minutosAbsolutos, parede } from '../tempo.js';
 import { limparIdempotencia } from './idempotencia-limpeza.js';
 import { aplicarMigracoesSqlite } from './migracoes.js';
+import { operacoesAcessoSql, nicochatDe } from '../acesso.js';
 import { operacoesUsuariosSqlite } from './usuarios.js';
 
 const MODULOS_PADRAO = { reservas: true, conhecimento: true };
@@ -242,8 +243,9 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
     const evento = { boot, quando: new Date(p.agora()).toISOString(), ...JSON.parse(JSON.stringify(ev)) };
     const { empresaId, entidade, entidadeId, acao, refSeq } = evento;
     const { lastInsertRowid: seq } = gravar(
-      'INSERT INTO historico (empresa_id, entidade, entidade_id, acao, ref_seq, evento) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO historico (empresa_id, entidade, entidade_id, acao, ref_seq, evento, ator_email, ator_nome) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       empresaId, entidade, entidadeId == null ? null : String(entidadeId), acao, refSeq ?? null, JSON.stringify(evento),
+      evento.usuarioEmail ?? null, evento.usuarioNome ?? null,
     );
     const e = congelar({ seq, ...evento });
     transacaoAtual.eventos.push(e);
@@ -260,13 +262,15 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
     async empresaListar({ incluirConhecimento = true } = {}) {
       return transacionar(() => listar('SELECT * FROM empresas ORDER BY rowid').map((e) => lerEmpresa(e, incluirConhecimento)), inicioLeitura(incluirConhecimento));
     },
-    async empresaCriar({ id, nome, agente, ambientes, modulos, reservas: sementes = [] }) {
+    async empresaCriar({ id, nome, agente, ambientes, modulos, reservas: sementes = [], nicochatWorkspaceId }) {
       return transacionar(() => {
         const modulosFinais = { ...MODULOS_PADRAO, ...(modulos || {}) };
-        gravar(`INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos) VALUES (?, ?, ?, ?, ?)
+        // nicochatWorkspaceId ausente preserva o vínculo que a empresa já tinha.
+        gravar(`INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos, nicochat_workspace_id) VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT (id) DO UPDATE SET nome = excluded.nome, nome_normalizado = excluded.nome_normalizado, agente = excluded.agente,
-          modulos = excluded.modulos, chave = NULL, prox_conhecimento = 1`,
-        id, nome, nome.toLowerCase(), JSON.stringify(agente), JSON.stringify(modulosFinais));
+          modulos = excluded.modulos, chave = NULL, prox_conhecimento = 1,
+          nicochat_workspace_id = COALESCE(excluded.nicochat_workspace_id, empresas.nicochat_workspace_id)`,
+        id, nome, nome.toLowerCase(), JSON.stringify(agente), JSON.stringify(modulosFinais), nicochatDe(nicochatWorkspaceId));
         gravar('DELETE FROM ambientes WHERE empresa_id = ?', id);
         descartarArquivosDaEmpresa(id);
         gravar('DELETE FROM conhecimento WHERE empresa_id = ?', id);
@@ -522,6 +526,7 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
     },
     async tentativasAdminObter() { return { ...(obter('SELECT n, ate FROM tentativas_admin WHERE id = 1') || { n: 0, ate: 0 }) }; },
     ...operacoesUsuariosSqlite({ obter, listar, gravar, transacionar, p }),
+    ...operacoesAcessoSql({ obter: (sql, ...params) => obter(sql, ...params) ?? null, listar, gravar: (sql, ...params) => gravar(sql, ...params).changes, p }),
     async tentativasAdminGravar({ n, ate }) {
       gravar('INSERT INTO tentativas_admin (id, n, ate) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET n = excluded.n, ate = excluded.ate', n, ate);
     },

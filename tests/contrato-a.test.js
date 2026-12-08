@@ -12,6 +12,7 @@ const { criarRepositorioSqlite } = require('../src/sqlite/repositorio');
 const { criarRepositorioMemoria } = require('../src/repositorio');
 const { plataformaWeb } = require('../src/plataforma');
 const { abrirD1 } = require('./auxiliar/d1.cjs');
+const { abrirPostgres } = require('./auxiliar/postgres.cjs');
 
 const AGORA = Date.parse('2026-11-21T15:00:00Z'); // 12:00 em São Paulo
 const plat = { ...plataformaWeb(), agora: () => AGORA };
@@ -37,6 +38,11 @@ async function criar(modo, t) {
     await store.empresaCriar(base());
     return { store };
   }
+  if (modo === 'postgres') {
+    const store = (await abrirPostgres(t)).abrir({ plat });
+    await store.empresaCriar(base());
+    return { store };
+  }
   if (modo === 'memoria') {
     const store = criarRepositorioMemoria({ plat });
     await store.empresaCriar(base());
@@ -49,7 +55,7 @@ async function criar(modo, t) {
   return { store };
 }
 
-for (const modo of ['memoria', 'sqlite', 'd1']) {
+for (const modo of ['memoria', 'sqlite', 'd1', 'postgres']) {
   test(`${modo}: ambienteRenomear valida nome e atualiza as reservas`, async (t) => {
     const { store } = await criar(modo, t);
     assert.deepEqual(await store.ambienteRenomear(E, 'Inexistente', 'X'), { erro: 'nao_encontrado' });
@@ -139,14 +145,47 @@ test('SQLite: a migração 0002 preserva os dados e permite mesa_id nulo', async
   assert.equal(r.pessoas, 2);
   const verifica = new DatabaseSync(caminho);
   abertos.push(verifica);
-  assert.equal(verifica.prepare('PRAGMA user_version').get().user_version, 5);
+  assert.equal(verifica.prepare('PRAGMA user_version').get().user_version, 7);
   assert.equal(verifica.prepare('SELECT COUNT(*) AS n FROM reservas_codigos').get().n, 1);
   verifica.exec("UPDATE reservas SET mesa_id = NULL WHERE codigo = '22222222'"); verifica.exec("DELETE FROM reservas WHERE codigo = '22222222'");
   assert.throws(() => verifica.exec(`INSERT INTO reservas (id, empresa_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim, status)
     VALUES ('u2','empresa_1','22222222',NULL,'x','d','h',1,1,2,'cancelada')`), /UNIQUE|codigo de reserva ja emitido/);
 });
 
-for (const modo of ['memoria', 'sqlite', 'd1']) {
+test('SQLite: a migração 0006 converte superadmin e admin e conserva sessões e liberações', async (t) => {
+  const pasta = mkdtempSync(join(tmpdir(), 'chatflow-mig6-'));
+  const abertos = [];
+  t.after(async () => {
+    for (const x of abertos) { try { await (x.fechar ? x.fechar() : x.close()); } catch { /* já fechado */ } }
+    rmSync(pasta, { recursive: true, force: true });
+  });
+  const caminho = join(pasta, 'a.sqlite');
+  const db = new DatabaseSync(caminho);
+  db.exec('PRAGMA foreign_keys = ON');
+  for (const n of ['0001_inicial', '0002_reserva_mesa_nula', '0003_usuarios', '0004_mesa_descricao', '0005_reserva_observacao']) {
+    db.exec(readFileSync(join(__dirname, '..', 'db', 'migrations', `${n}.sql`), 'utf8'));
+  }
+  db.exec('PRAGMA user_version = 5');
+  db.exec("INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos) VALUES ('empresa_1','R','r','{}','{}')");
+  for (const [id, papel] of [['u1', 'superadmin'], ['u2', 'admin'], ['u3', 'equipe']]) {
+    db.exec(`INSERT INTO usuarios (id, nome, email, senha_hash, salt, iteracoes, papel, criado_em) VALUES ('${id}','N${id}','${id}@x.com','h','s',1,'${papel}','2026-01-01')`);
+  }
+  db.exec("INSERT INTO usuario_empresas VALUES ('u2','empresa_1')");
+  db.exec("INSERT INTO sessoes VALUES ('t1','u2','2026-01-01','2099-01-01',NULL)");
+  db.close();
+  const store = criarRepositorioSqlite({ plat, caminho });
+  abertos.push(store);
+  const lista = await store.usuarioListar();
+  assert.deepEqual(lista.map((u) => [u.id, u.papel]).sort(), [['u1', 'adm'], ['u2', 'gestor'], ['u3', 'equipe']]);
+  assert.deepEqual(lista.find((u) => u.id === 'u2').empresas, ['empresa_1']);
+  const v = new DatabaseSync(caminho);
+  abertos.push(v);
+  assert.equal(v.prepare('PRAGMA user_version').get().user_version, 7);
+  assert.equal(v.prepare("SELECT COUNT(*) AS n FROM sessoes WHERE token_hash = 't1'").get().n, 1);
+  assert.throws(() => v.exec("UPDATE usuarios SET papel = 'superadmin' WHERE id = 'u3'"), /CHECK/);
+});
+
+for (const modo of ['memoria', 'sqlite', 'd1', 'postgres']) {
   test(`${modo}: a descrição da mesa é gravada, preservada, apagada e vem da semente`, async (t) => {
     const { store } = await criar(modo, t);
     const mesa = async (id) => (await store.empresaObter(E)).ambientes.flatMap((a) => a.mesas).find((m) => m.id === id);
