@@ -18,7 +18,9 @@ pub const LIM_CELULA: usize = 500;
 pub const LIM_ITENS: usize = 200;
 pub const LIM_ARQUIVO_BYTES: usize = 4 * 1024 * 1024;
 pub const LIM_NOME_ARQUIVO: usize = 120;
-const TIPOS: [&str; 3] = ["texto", "tabela", "documento"];
+pub const LIM_LINKS: usize = 20; // itens do tipo link por empresa
+pub const LIM_URL: usize = 500;
+const TIPOS: [&str; 4] = ["texto", "tabela", "documento", "link"];
 const MAX_LINHAS_BLOCO: usize = 50; // teto de linhas devolvidas quando o título casa (o resto vem marcado como parcial)
 
 /// Tipos de arquivo aceitos: extensão, mime, se o texto é extraído e a assinatura (magic) esperada.
@@ -277,6 +279,75 @@ fn ler_arquivo(a: Option<&Json>) -> Res<Lido> {
     })
 }
 
+/// Endereço público de um arquivo que o agente envia ao cliente: só https, sem usuário e senha (espelha `validarUrl`).
+fn validar_url(v: Option<&Json>) -> Res<String> {
+    let Some(s) = v.and_then(Json::as_str) else {
+        return erro(400, "o endereço do link deve ser texto");
+    };
+    let u = s.trim();
+    if u.is_empty() || tam(u) > LIM_URL {
+        return erro(
+            400,
+            format!("o endereço do link deve ter de 1 a {LIM_URL} caracteres"),
+        );
+    }
+    if u.chars().any(|c| c <= ' ' || c == '\u{7f}') {
+        return erro(
+            400,
+            "o endereço do link não pode ter espaços nem caracteres de controle",
+        );
+    }
+    let minusculo = u.to_ascii_lowercase();
+    let Some(resto) = minusculo.strip_prefix("https://") else {
+        let mut cs = u.chars();
+        let esquema = cs.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && u.split(':').next().is_some_and(|e| {
+                u.contains(':')
+                    && e.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+            });
+        return if esquema {
+            erro(
+                400,
+                "o endereço do link deve começar com https:// e não pode ter usuário e senha",
+            )
+        } else {
+            erro(400, "endereço do link inválido")
+        };
+    };
+    let autoridade = resto.split(['/', '?', '#']).next().unwrap_or("");
+    if autoridade.contains('@') {
+        return erro(
+            400,
+            "o endereço do link deve começar com https:// e não pode ter usuário e senha",
+        );
+    }
+    let host = match autoridade.rsplit_once(':') {
+        Some((h, porta)) if !porta.is_empty() && porta.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => autoridade,
+    };
+    if host.is_empty() || host.chars().any(|c| "#%/:<>?@[\\]^|".contains(c)) {
+        return erro(400, "endereço do link inválido");
+    }
+    Ok(u.to_string())
+}
+
+/// Link informado pela equipe. mime, tamanho e chave só o servidor grava, no envio ao bucket.
+fn validar_link(l: Option<&Json>) -> Res<Json> {
+    let Some(l) = l.filter(|l| l.is_object()) else {
+        return erro(400, "link deve ter o endereço (url)");
+    };
+    let mut o = Map::new();
+    o.insert("url".into(), validar_url(l.get("url"))?.into());
+    if let Some(n) = l.get("nome")
+        && n.as_str() != Some("")
+    {
+        let nome = texto(Some(n), "nome do arquivo", LIM_NOME_ARQUIVO, false)?;
+        o.insert("nome".into(), nome.trim().into());
+    }
+    Ok(Json::Object(o))
+}
+
 async fn achar<R: Repositorio>(repo: &R, empresa_id: &str, id: i64) -> Res<Json> {
     empresa(repo, empresa_id).await?;
     match repo.conhecimento_obter(empresa_id, id).await {
@@ -306,6 +377,21 @@ pub fn publica(empresa_id: &str, item: &Json) -> Json {
     if let Some(t) = item.get("tabela") {
         o.insert("tabela".into(), t.clone());
     }
+    if let Some(l) = item.get("link") {
+        let mut lo = Map::new();
+        lo.insert("url".into(), l["url"].clone());
+        for k in ["nome", "mime"] {
+            if l.get(k)
+                .is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+            {
+                lo.insert(k.into(), l[k].clone());
+            }
+        }
+        if let Some(t) = l.get("tamanho") {
+            lo.insert("tamanho".into(), t.clone());
+        }
+        o.insert("link".into(), Json::Object(lo));
+    }
     if let Some(a) = item.get("arquivo") {
         let id = item.get("id").cloned().unwrap_or(Json::Null);
         o.insert(
@@ -332,6 +418,9 @@ pub fn resumo(item: &Json) -> Json {
     }
     if let Some(t) = item.get("tabela") {
         o.insert("tabela".into(), t.clone());
+    }
+    if let Some(l) = item.get("link") {
+        o.insert("link".into(), l.clone());
     }
     if let Some(a) = item.get("arquivo") {
         o.insert(
@@ -387,6 +476,17 @@ pub async fn criar<R: Repositorio>(
     let Some(tipo) = tipo else {
         return erro(400, format!("tipo deve ser um de: {}", TIPOS.join(", ")));
     };
+    if tipo == "link"
+        && repo
+            .conhecimento_listar(empresa_id)
+            .await
+            .iter()
+            .filter(|i| i["tipo"].as_str() == Some("link"))
+            .count()
+            >= LIM_LINKS
+    {
+        return erro(400, format!("limite de {LIM_LINKS} links por empresa"));
+    }
     let agora = iso_ms(plat.agora_ms());
     let mut item = Map::new();
     item.insert(
@@ -407,6 +507,9 @@ pub async fn criar<R: Repositorio>(
         }
         "tabela" => {
             item.insert("tabela".into(), validar_tabela(dados.get("tabela"))?);
+        }
+        "link" => {
+            item.insert("link".into(), validar_link(dados.get("link"))?);
         }
         _ => {
             let l = ler_arquivo(dados.get("arquivo"))?;
@@ -461,6 +564,11 @@ pub async fn editar<R: Repositorio>(
         && let Some(t) = dados.get("tabela")
     {
         novo.push(("tabela".into(), validar_tabela(Some(t))?));
+    }
+    if tipo_item == "link"
+        && let Some(l) = dados.get("link")
+    {
+        novo.push(("link".into(), validar_link(Some(l))?));
     }
     if tipo_item == "documento"
         && let Some(a) = dados.get("arquivo")
@@ -606,7 +714,11 @@ pub async fn buscar<R: Repositorio>(
             .get("arquivo")
             .and_then(|a| a["nome"].as_str())
             .unwrap_or("");
-        let no_titulo = acertos(&format!("{titulo} {arq_nome}"), &ts);
+        let link_nome = it
+            .get("link")
+            .and_then(|l| l["nome"].as_str())
+            .map_or(String::new(), |n| format!(" {n}"));
+        let no_titulo = acertos(&format!("{titulo} {arq_nome}{link_nome}"), &ts);
         let tipo = it["tipo"].as_str().unwrap_or("");
         if tipo == "tabela" {
             let colunas = &it["tabela"]["colunas"];
@@ -627,6 +739,10 @@ pub async fn buscar<R: Repositorio>(
                 let mostradas: Vec<&Vec<String>> = todas.iter().take(50).collect();
                 out.push((no_titulo, json!({ "id": it["id"], "titulo": it["titulo"], "tipo": "tabela", "colunas": colunas, "linhas": mostradas, "parcial": todas.len() > 50 })));
             }
+        } else if tipo == "link" {
+            if no_titulo > 0 {
+                out.push((no_titulo, json!({ "id": it["id"], "titulo": it["titulo"], "tipo": "link", "link": publica(empresa_id, it)["link"] })));
+            }
         } else if let Some(t) = it.get("texto").and_then(Json::as_str) {
             let mut paragrafos: Vec<(usize, String)> = t
                 .split('\n')
@@ -635,7 +751,11 @@ pub async fn buscar<R: Repositorio>(
                 .map(|p| (acertos(p, &ts), p.to_string()))
                 .collect();
             // A pergunta combina com o título: devolve o bloco inteiro, linha a linha (como na tabela).
-            let bloco: Vec<Json> = paragrafos.iter().take(MAX_LINHAS_BLOCO).map(|x| Json::from(x.1.clone())).collect();
+            let bloco: Vec<Json> = paragrafos
+                .iter()
+                .take(MAX_LINHAS_BLOCO)
+                .map(|x| Json::from(x.1.clone()))
+                .collect();
             let bloco_parcial = paragrafos.len() > MAX_LINHAS_BLOCO;
             paragrafos.retain(|x| x.0 > 0);
             paragrafos.sort_by_key(|a| std::cmp::Reverse(a.0));

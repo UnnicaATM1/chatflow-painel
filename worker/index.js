@@ -1,4 +1,5 @@
 import { cabecalhosCors, cabecalhosPagina, criarContexto, fontesDeFrame, tratar } from '../src/nucleo.js';
+import { armazenamentoDeEnv } from '../src/armazenamento-b2.js';
 import { criarStoreD1 } from '../src/d1/repositorio.js';
 import { criarStore } from '../src/store.js';
 import painel from 'chatflow:assets';
@@ -109,6 +110,7 @@ export function criarWorker(abrirStore = abrirStoreWorker) {
         urlProducao: env.CHATFLOW_URL_PRODUCAO,
         urlTeste: env.CHATFLOW_URL_TESTE,
         fuso: env.CHATFLOW_FUSO,
+        armazenamento: armazenamentoDeEnv(env), // Backblaze B2: CHATFLOW_B2_KEY_ID, CHATFLOW_B2_APP_KEY (segredos), CHATFLOW_B2_BUCKET, CHATFLOW_B2_ENDPOINT, CHATFLOW_B2_URL_PUBLICA
       })).catch((erro) => {
         contexto = undefined;
         throw erro;

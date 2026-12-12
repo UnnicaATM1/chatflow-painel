@@ -59,9 +59,11 @@ function montarPrompt(e, agente, itens) {
   p += secao('Produtos e serviços', agente.produtos);
   p += secao('Restrições', agente.restricoes);
 
-  if (e.modulos.conhecimento && itens.length) {
+  const links = itens.filter((it) => it.tipo === 'link');
+  const saberes = itens.filter((it) => it.tipo !== 'link'); // links vão na seção própria abaixo, não na base de conhecimento
+  if (e.modulos.conhecimento && saberes.length) {
     const bloco = [];
-    for (const it of itens) {
+    for (const it of saberes) {
       if (it.tipo === 'tabela') bloco.push(`\n### ${it.titulo}\n${tabelaMarkdown(it.tabela)}\n`);
       else if (it.tipo === 'texto') bloco.push(`\n### ${it.titulo}\n${it.texto}\n`);
       else bloco.push(`\n### ${it.titulo} (documento ${it.arquivo.nome})\n${it.texto !== undefined ? it.texto : `Arquivo disponível para consulta em ${it.arquivo.url}`}\n`);
@@ -72,8 +74,12 @@ function montarPrompt(e, agente, itens) {
       p += 'Use estas informações para responder. Se algo não estiver aqui, use a função one_buscar_conhecimento; se mesmo assim não achar, diga que vai confirmar com a equipe e não invente.\n' + completo;
     } else {
       p += 'A empresa tem uma base de conhecimento (preços, horários, regras, documentos). Quando o cliente perguntar sobre preços, produtos, serviços, horários ou regras, chame a função one_buscar_conhecimento com o assunto e responda só com o que ela devolver. Se não achar, diga que vai confirmar com a equipe e não invente.\n';
-      p += `Assuntos disponíveis: ${itens.map((it) => it.titulo).join('; ')}.\n`;
+      p += `Assuntos disponíveis: ${saberes.map((it) => it.titulo).join('; ')}.\n`;
     }
+  }
+  if (e.modulos.conhecimento && links.length) {
+    p += '\n## Links para enviar ao cliente\nQuando o cliente pedir o cardápio, a tabela de preços ou outro arquivo desta lista, envie o endereço correspondente, sozinho numa linha, exatamente como está aqui. Não invente nem altere endereços.\n';
+    for (const l of links) p += `- ${l.titulo}: ${l.link.url}\n`;
   }
 
   if (e.modulos.reservas) {
@@ -96,6 +102,7 @@ async function contexto(store, empresaId, { agora, fuso } = {}) {
     agente,
     recursos: { reservas: r.reservas, conhecimento: r.conhecimento },
     conhecimento: itens,
+    links: itens.filter((it) => it.tipo === 'link').map((it) => ({ titulo: it.titulo, url: it.link.url })),
     prompt: montarPrompt(e, agente, itens),
   };
 }

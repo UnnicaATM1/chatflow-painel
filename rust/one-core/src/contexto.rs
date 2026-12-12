@@ -99,9 +99,18 @@ pub fn montar_prompt(e: &Empresa, agente: &Json, itens: &[Json]) -> String {
     p.push_str(&secao("Produtos e serviços", &campo("produtos")));
     p.push_str(&secao("Restrições", &campo("restricoes")));
 
-    if e.modulos.conhecimento && !itens.is_empty() {
+    // links vão na seção própria abaixo, não na base de conhecimento
+    let links: Vec<&Json> = itens
+        .iter()
+        .filter(|i| i["tipo"].as_str() == Some("link"))
+        .collect();
+    let saberes: Vec<&Json> = itens
+        .iter()
+        .filter(|i| i["tipo"].as_str() != Some("link"))
+        .collect();
+    if e.modulos.conhecimento && !saberes.is_empty() {
         let mut completo = String::new();
-        for it in itens {
+        for it in saberes.iter().copied() {
             let titulo = it["titulo"].as_str().unwrap_or("");
             match it["tipo"].as_str() {
                 Some("tabela") => completo.push_str(&format!(
@@ -133,11 +142,22 @@ pub fn montar_prompt(e: &Empresa, agente: &Json, itens: &[Json]) -> String {
             p.push_str(&completo);
         } else {
             p.push_str("A empresa tem uma base de conhecimento (preços, horários, regras, documentos). Quando o cliente perguntar sobre preços, produtos, serviços, horários ou regras, chame a função one_buscar_conhecimento com o assunto e responda só com o que ela devolver. Se não achar, diga que vai confirmar com a equipe e não invente.\n");
-            let titulos: Vec<&str> = itens
+            let titulos: Vec<&str> = saberes
                 .iter()
                 .map(|i| i["titulo"].as_str().unwrap_or(""))
                 .collect();
             p.push_str(&format!("Assuntos disponíveis: {}.\n", titulos.join("; ")));
+        }
+    }
+
+    if e.modulos.conhecimento && !links.is_empty() {
+        p.push_str("\n## Links para enviar ao cliente\nQuando o cliente pedir o cardápio, a tabela de preços ou outro arquivo desta lista, envie o endereço correspondente, sozinho numa linha, exatamente como está aqui. Não invente nem altere endereços.\n");
+        for l in &links {
+            p.push_str(&format!(
+                "- {}: {}\n",
+                l["titulo"].as_str().unwrap_or(""),
+                l["link"]["url"].as_str().unwrap_or("")
+            ));
         }
     }
 
@@ -171,11 +191,17 @@ pub async fn contexto<R: Repositorio>(
     };
     let r = recursos_de(&e);
     let prompt = montar_prompt(&e, &agente, &itens);
+    let links_ctx: Vec<Json> = itens
+        .iter()
+        .filter(|i| i["tipo"].as_str() == Some("link"))
+        .map(|i| json!({ "titulo": i["titulo"], "url": i["link"]["url"] }))
+        .collect();
     Ok(json!({
         "empresa": { "id": e.id, "nome": e.nome },
         "agente": agente,
         "recursos": { "reservas": r["reservas"], "conhecimento": r["conhecimento"] },
         "conhecimento": itens,
+        "links": links_ctx,
         "prompt": prompt,
     }))
 }

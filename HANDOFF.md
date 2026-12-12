@@ -12,6 +12,7 @@ planejamento-tela-01: 100%
 api-rust: 97%
 worker-sites: 96%
 usuarios-camadas: 92%
+cardapio-link: 85%
 geral: 80%
 <!-- STATUS_END -->
 
@@ -26,6 +27,8 @@ Regras deste bloco, sempre seguir:
   ou criada — nunca deixe desatualizado por mais de uma sessão de trabalho.
 
 ## 📍 Onde paramos
+
+Forward autônomo (2026-12-12): **003 cardápio por link no Backblaze B2** e **004 tabela do Conhecimento sem resumir** commitados em `staging` e `main`. Testes locais: npm test 370/370, Worker 51/51, régua Rust 0 falhas, diferencial 155 sem diferença. Specs em `_reversa_forward/003-*` e `004-*`; adendos em `_reversa_sdd/addenda/`. O envio real ao Backblaze ainda não foi testado (só S3 falso); sem as variáveis `CHATFLOW_B2_*` o envio responde 503 e o link colado à mão funciona.
 
 Cloudflare (2026-12-05): no ar. Teste: branch `staging` -> app `chatflow-painel-staging` -> https://staging.unnicachatflow.com/app/ . Produção: branch `main` -> app `chatflow-painel` -> https://painel.unnicachatflow.com/app/ . Push em cada branch publica sozinho (inclui migrações D1). Domínio fica em outra conta Cloudflare, ligado pelo Worker `chatflow-ponte`. Pendente: segredos em cada app, primeiro acesso, atualizar chave/URL no NicoChat, avaliar dados do site antigo e o limite por IP atrás da ponte.
 
@@ -52,6 +55,8 @@ TASK-009 continua pendente de teste no iFrame e migração real. O contexto da h
 
 ## ✅ Pendências ativas
 
+- [ ] 003 cardápio por link: o João cadastra `CHATFLOW_B2_KEY_ID`, `CHATFLOW_B2_APP_KEY`, `CHATFLOW_B2_BUCKET`, `CHATFLOW_B2_ENDPOINT` (secrets do Worker, staging primeiro; ver `docs/cardapio-link-b2.md`); depois testar envio real de PDF no staging e o agente do NicoChat mandando o link (o `/contexto` já traz `links`; o fluxo do NicoChat pode precisar de um passo que envie o endereço).
+- [ ] 004 tabela completa: conferir no staging com uma tabela longa; texto longo (tipo texto) ainda mostra prévia de 300 caracteres na lista (decisão do João).
 - [ ] TASK-011: corrigir a localização da instalação local do Wrangler e revisar a fixação da conta e a cobertura do texto livre. Validar o dry-run remoto com o João após a correção.
 - [ ] TASK-010 (ambiente de teste, sem commit): o João define no painel da Cloudflare `CHATFLOW_AMBIENTE=teste` e `CHATFLOW_URL_PRODUCAO` no app de teste, e `CHATFLOW_URL_TESTE` na produção, e inclui a origem do NicoChat em `CHATFLOW_FRAME_ANCESTORS` do teste; conferir no iFrame real, e listar a origem do outro ambiente em `CHATFLOW_CORS_ORIGENS` de cada app para a comparação de versões funcionar.
 - [ ] TASK-009 (workspace com várias empresas, JS e Rust prontos, sem commit): o João testa no iFrame do NicoChat (workspace 119255 com 3 empresas) e só então se aplica a migração `0008_workspaces` no banco real (nada foi aplicado no Supabase nem no D1 real); depois de aplicada, criar o workspace 119255 pelo painel (aba Workspaces) ou deixar a migração ligar a empresa que já tem o vínculo. Falta ainda: Mailer real e o domínio do NicoChat em `CHATFLOW_FRAME_ANCESTORS` (TASK-007).

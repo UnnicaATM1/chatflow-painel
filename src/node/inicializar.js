@@ -6,6 +6,7 @@ import { criarServidor } from './servidor.js';
 import fs from 'node:fs';
 import { plataformaNode } from './plataforma.js';
 import { reservarPidSqlite } from './pid-sqlite.js';
+import { armazenamentoDeEnv } from '../armazenamento-b2.js';
 import { calcularVersao } from './versao.js';
 import { fileURLToPath } from 'node:url';
 
@@ -155,6 +156,8 @@ const opcoesServidor = {
   ambiente: process.env.CHATFLOW_AMBIENTE,
   urlProducao: process.env.CHATFLOW_URL_PRODUCAO,
   urlTeste: process.env.CHATFLOW_URL_TESTE,
+  // CHATFLOW_B2_KEY_ID, CHATFLOW_B2_APP_KEY, CHATFLOW_B2_BUCKET, CHATFLOW_B2_ENDPOINT (e CHATFLOW_B2_URL_PUBLICA, opcional): envio de cardápio ao Backblaze B2.
+  armazenamento: armazenamentoDeEnv(process.env),
   confiarProxy: process.env.CHATFLOW_CONFIAR_PROXY === '1',
   // CHATFLOW_LIMITE_CHAVE / CHATFLOW_LIMITE_INVALIDAS: requisições por minuto por chave válida (padrão 300) e por IP com chave inválida (padrão 20).
   limitePorChavePorMinuto: Number(process.env.CHATFLOW_LIMITE_CHAVE) || undefined,

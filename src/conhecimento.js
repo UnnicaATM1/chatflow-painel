@@ -14,9 +14,11 @@ const LIM = {
   celula: 500,
   itens: 200,
   arquivoBytes: 4 * 1024 * 1024,
+  links: 20, // itens do tipo link por empresa (cardápio, tabela de preços em PDF…)
+  url: 500,
   nomeArquivo: 120,
 };
-const TIPOS = ['texto', 'tabela', 'documento'];
+const TIPOS = ['texto', 'tabela', 'documento', 'link'];
 
 // Só tipos conhecidos; nunca HTML/SVG/JS (o arquivo é servido do mesmo endereço do painel).
 const EXT = {
@@ -56,6 +58,26 @@ function validarTabela(t) {
   return { colunas, linhas };
 }
 
+// Endereço público de um arquivo que o agente envia ao cliente: só https, sem usuário e senha.
+function validarUrl(v) {
+  if (typeof v !== 'string') throw erro('o endereço do link deve ser texto', 400);
+  const u = v.trim();
+  if (!u || tam(u) > LIM.url) throw erro(`o endereço do link deve ter de 1 a ${LIM.url} caracteres`, 400);
+  if (/[\u0000-\u0020\u007f]/.test(u)) throw erro('o endereço do link não pode ter espaços nem caracteres de controle', 400);
+  let p;
+  try { p = new URL(u); } catch { throw erro('endereço do link inválido', 400); }
+  if (p.protocol !== 'https:' || !p.hostname || p.username || p.password) throw erro('o endereço do link deve começar com https:// e não pode ter usuário e senha', 400);
+  return u;
+}
+
+// Link informado pela equipe (cadastro manual). mime, tamanho e chave só o servidor grava, no envio ao bucket.
+function validarLink(l) {
+  if (!l || typeof l !== 'object' || Array.isArray(l)) throw erro('link deve ter o endereço (url)', 400);
+  const out = { url: validarUrl(l.url) };
+  if (l.nome !== undefined && l.nome !== '') out.nome = texto(l.nome, 'nome do arquivo', LIM.nomeArquivo, false).trim();
+  return out;
+}
+
 function lerArquivo(store, a) {
   if (!a || typeof a !== 'object' || typeof a.nome !== 'string' || typeof a.base64 !== 'string') throw erro('arquivo deve ter nome e base64', 400);
   const nome = a.nome.split(/[\\/]/).pop().replace(/[\u0000-\u001f]/g, '').trim();
@@ -79,6 +101,62 @@ function lerArquivo(store, a) {
   return { arquivo: { nome, mime: regra.mime, tamanho: buffer.length, base64: a.base64 }, texto: extraido };
 }
 
+// Envio de cardápio e outros arquivos para o armazenamento público (Backblaze B2). Só PDF e imagem, conferidos pelos primeiros bytes.
+const ENVIO_BYTES = 10 * 1024 * 1024;
+const ENVIO_TIPOS = {
+  pdf: { mime: 'application/pdf', magic: (b) => b.length > 4 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 },
+  jpg: { mime: 'image/jpeg', magic: (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  jpeg: { mime: 'image/jpeg', magic: (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  png: { mime: 'image/png', magic: (b) => b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+  webp: { mime: 'image/webp', magic: (b) => b.length > 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50 },
+};
+
+function lerArquivoDeEnvio(store, a) {
+  if (!a || typeof a !== 'object' || typeof a.nome !== 'string' || typeof a.base64 !== 'string') throw erro('arquivo deve ter nome e base64', 400);
+  const nome = a.nome.split(/[\\/]/).pop().replace(/[\u0000-\u001f]/g, '').trim();
+  if (!nome || tam(nome) > LIM.nomeArquivo) throw erro(`nome do arquivo deve ter de 1 a ${LIM.nomeArquivo} caracteres`, 400);
+  const ext = (nome.includes('.') ? nome.split('.').pop() : '').toLowerCase();
+  const regra = ENVIO_TIPOS[ext];
+  if (!regra) throw erro(`tipo de arquivo não permitido; use ${Object.keys(ENVIO_TIPOS).join(', ')}`, 400);
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(a.base64)) throw erro('base64 inválido', 400);
+  if (Math.floor((a.base64.length * 3) / 4) > ENVIO_BYTES + 2) throw erro(`arquivo passa do limite de ${ENVIO_BYTES / 1024 / 1024} MB`, 400);
+  const bytes = store.plat.base64Decodificar(a.base64);
+  if (bytes.length === 0) throw erro('arquivo vazio', 400);
+  if (bytes.length > ENVIO_BYTES) throw erro(`arquivo passa do limite de ${ENVIO_BYTES / 1024 / 1024} MB`, 400);
+  if (!regra.magic(bytes)) throw erro(`o conteúdo não corresponde a um arquivo .${ext}`, 400);
+  return { nome, ext, mime: regra.mime, bytes };
+}
+
+// Envia o arquivo ao bucket e cria o item `link` (ou troca o link do item informado). O arquivo antigo fica no bucket.
+async function enviarArquivo(store, armazenamento, empresaId, dados, itemId) {
+  await empresa(store, empresaId);
+  if (!armazenamento) throw erro('armazenamento de arquivos não configurado', 503);
+  if (!dados || typeof dados !== 'object') throw erro('corpo inválido', 400);
+  let atual;
+  if (itemId !== undefined) {
+    atual = (await achar(store, empresaId, itemId, { incluirArquivo: false })).item;
+    if (atual.tipo !== 'link') throw erro('só item do tipo link recebe arquivo', 400);
+  } else {
+    texto(dados.titulo, 'título', LIM.titulo, true);
+    if ((await store.conhecimentoListar(empresaId, { incluirArquivo: false })).filter((i) => i.tipo === 'link').length >= LIM.links) throw erro(`limite de ${LIM.links} links por empresa`, 400);
+  }
+  const a = lerArquivoDeEnvio(store, dados.arquivo);
+  const agoraIso = new Date(store.plat.agora()).toISOString();
+  const pasta = String(empresaId).replace(/[^A-Za-z0-9_-]/g, '_');
+  const chave = `${pasta}/${agoraIso.slice(0, 10).replace(/-/g, '')}-${store.plat.aleatorio(6)}.${a.ext}`; // nome gerado aqui, nunca o do cliente
+  const r = await armazenamento.enviar({ chave, bytes: a.bytes, mime: a.mime });
+  const link = { url: r.url, nome: a.nome, mime: a.mime, tamanho: a.bytes.length, chave };
+  if (atual) {
+    const novo = { link, atualizadoEm: agoraIso };
+    if (dados.titulo !== undefined) novo.titulo = texto(dados.titulo, 'título', LIM.titulo, true).trim();
+    return store.conhecimentoEditar(empresaId, itemId, novo);
+  }
+  const item = { titulo: dados.titulo.trim(), tipo: 'link', link, criadoEm: agoraIso, atualizadoEm: agoraIso };
+  const cr = await store.conhecimentoCriar(empresaId, item, LIM.itens);
+  if (!cr.ok) throw erro(`limite de ${LIM.itens} itens de conhecimento por empresa`, 400);
+  return cr.item;
+}
+
 async function achar(store, empresaId, id, { incluirArquivo = true } = {}) {
   await empresa(store, empresaId);
   const item = await store.conhecimentoObter(empresaId, id, { incluirArquivo });
@@ -91,6 +169,7 @@ function publica(empresaId, item) {
   const out = { id: item.id, titulo: item.titulo, tipo: item.tipo, atualizadoEm: item.atualizadoEm };
   if (item.texto !== undefined) out.texto = item.texto;
   if (item.tabela) out.tabela = item.tabela;
+  if (item.link) out.link = { url: item.link.url, ...(item.link.nome ? { nome: item.link.nome } : {}), ...(item.link.mime ? { mime: item.link.mime } : {}), ...(item.link.tamanho !== undefined ? { tamanho: item.link.tamanho } : {}) };
   if (item.arquivo) {
     out.arquivo = { nome: item.arquivo.nome, mime: item.arquivo.mime, tamanho: item.arquivo.tamanho, url: `/empresas/${empresaId}/conhecimento/${item.id}/arquivo` };
   }
@@ -102,6 +181,7 @@ function resumo(item) {
   const out = { titulo: item.titulo, tipo: item.tipo };
   if (item.texto !== undefined) out.texto = item.texto;
   if (item.tabela) out.tabela = item.tabela;
+  if (item.link) out.link = { ...item.link };
   if (item.arquivo) out.arquivo = { nome: item.arquivo.nome, mime: item.arquivo.mime, tamanho: item.arquivo.tamanho };
   return out;
 }
@@ -122,10 +202,12 @@ async function criar(store, empresaId, dados) {
   const limite = () => erro(`limite de ${LIM.itens} itens de conhecimento por empresa`, 400);
   if ((await store.conhecimentoListar(empresaId, { incluirArquivo: false })).length >= LIM.itens) throw limite();
   if (!TIPOS.includes(dados.tipo)) throw erro(`tipo deve ser um de: ${TIPOS.join(', ')}`, 400);
+  if (dados.tipo === 'link' && (await store.conhecimentoListar(empresaId, { incluirArquivo: false })).filter((i) => i.tipo === 'link').length >= LIM.links) throw erro(`limite de ${LIM.links} links por empresa`, 400);
   const agora = new Date(store.plat.agora()).toISOString();
   const item = { titulo: texto(dados.titulo, 'título', LIM.titulo, true).trim(), tipo: dados.tipo, criadoEm: agora, atualizadoEm: agora };
   if (dados.tipo === 'texto') item.texto = texto(dados.texto, 'texto', LIM.texto, true);
   if (dados.tipo === 'tabela') item.tabela = validarTabela(dados.tabela);
+  if (dados.tipo === 'link') item.link = validarLink(dados.link);
   if (dados.tipo === 'documento') {
     const l = lerArquivo(store, dados.arquivo);
     item.arquivo = l.arquivo;
@@ -144,6 +226,7 @@ async function editar(store, empresaId, id, dados) {
   if (dados.titulo !== undefined) novo.titulo = texto(dados.titulo, 'título', LIM.titulo, true).trim();
   if (item.tipo === 'texto' && dados.texto !== undefined) novo.texto = texto(dados.texto, 'texto', LIM.texto, true);
   if (item.tipo === 'tabela' && dados.tabela !== undefined) novo.tabela = validarTabela(dados.tabela);
+  if (item.tipo === 'link' && dados.link !== undefined) novo.link = validarLink(dados.link); // endereço novo troca o link inteiro (some o que veio de um envio anterior)
   if (item.tipo === 'documento' && dados.arquivo !== undefined) {
     const l = lerArquivo(store, dados.arquivo);
     novo.arquivo = l.arquivo;
@@ -189,7 +272,7 @@ async function buscar(store, empresaId, consulta, limite = 5) {
   }
   const out = [];
   for (const it of itens) {
-    const noTitulo = acertos(it.titulo + ' ' + (it.arquivo ? it.arquivo.nome : ''), ts);
+    const noTitulo = acertos(it.titulo + ' ' + (it.arquivo ? it.arquivo.nome : '') + (it.link && it.link.nome ? ' ' + it.link.nome : ''), ts);
     if (it.tipo === 'tabela') {
       const linhas = it.tabela.linhas.map((l) => ({ l, s: acertos(l.join(' '), ts) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s);
       if (linhas.length) out.push({ pontos: linhas[0].s * 2 + noTitulo, r: { id: it.id, titulo: it.titulo, tipo: 'tabela', colunas: it.tabela.colunas, linhas: linhas.slice(0, 20).map((x) => x.l), parcial: linhas.length < it.tabela.linhas.length } });
@@ -205,6 +288,8 @@ async function buscar(store, empresaId, consulta, limite = 5) {
       if (noTitulo) {
         out.push({ pontos: (bons.length ? bons[0].s * 2 : 0) + noTitulo, r: { ...base, trechos: paragrafos.slice(0, MAX_LINHAS_BLOCO).map((x) => x.p), ...(paragrafos.length > MAX_LINHAS_BLOCO ? { parcial: true } : {}) } });
       } else if (bons.length) out.push({ pontos: bons[0].s * 2, r: { ...base, trechos: bons.map((x) => x.p) } });
+    } else if (it.tipo === 'link') {
+      if (noTitulo) out.push({ pontos: noTitulo, r: { id: it.id, titulo: it.titulo, tipo: 'link', link: publica(empresaId, it).link } });
     } else if (it.arquivo && noTitulo) {
       out.push({ pontos: noTitulo, r: { id: it.id, titulo: it.titulo, tipo: 'documento', arquivo: { nome: it.arquivo.nome, url: `/empresas/${empresaId}/conhecimento/${it.id}/arquivo` } } });
     }
@@ -214,4 +299,4 @@ async function buscar(store, empresaId, consulta, limite = 5) {
   return { consulta: q, total: out.length, resultados };
 }
 
-export { buscar, LIM, TIPOS, criar, editar, excluir, obter, listarPublico, arquivoDe, publica, resumo, achar };
+export { buscar, validarUrl, enviarArquivo, LIM, TIPOS, criar, editar, excluir, obter, listarPublico, arquivoDe, publica, resumo, achar };

@@ -796,8 +796,9 @@
           })))));
   }
 
-  var TIPO_ROTULO = { texto: 'Texto', tabela: 'Tabela', documento: 'Documento' };
+  var TIPO_ROTULO = { texto: 'Texto', tabela: 'Tabela', documento: 'Documento', link: 'Link' };
   var EXT_OK = ['txt', 'md', 'csv', 'pdf', 'docx', 'xlsx'];
+  var EXT_ENVIO = ['pdf', 'jpg', 'jpeg', 'png', 'webp']; // cardápio enviado ao armazenamento público
 
   function paraBase64(buf) {
     var bin = '', bytes = new Uint8Array(buf), passo = 0x8000;
@@ -830,6 +831,7 @@
     var sc = useState(''), colar = sc[0], setColar = sc[1];
     var sm = useState(''), msg = sm[0], setMsg = sm[1];
     var sg = useState(false), gravando = sg[0], setGravando = sg[1];
+    var su = useState(item && item.link ? item.link.url : ''), url = su[0], setUrl = su[1];
     var base = '/empresas/' + encodeURIComponent(p.empresa) + '/conhecimento';
     var passou = (tipo === 'texto' && contar(texto) > 50000) || contar(titulo) > 120;
 
@@ -855,7 +857,36 @@
       fr.onerror = function () { setMsg('Não foi possível ler o arquivo.'); };
       fr.readAsArrayBuffer(f);
     }
+    function escolherEnvio(ev) {
+      var f = ev.target.files && ev.target.files[0];
+      if (!f) return;
+      var ext = (f.name.indexOf('.') >= 0 ? f.name.split('.').pop() : '').toLowerCase();
+      if (EXT_ENVIO.indexOf(ext) < 0) { setMsg('Tipo não permitido. Use ' + EXT_ENVIO.join(', ') + '.'); ev.target.value = ''; return; }
+      if (f.size > 10 * 1024 * 1024) { setMsg('O arquivo passa de 10 MB.'); ev.target.value = ''; return; }
+      var fr = new FileReader();
+      fr.onload = function () { setArq({ nome: f.name, base64: paraBase64(fr.result), tamanho: f.size }); setMsg(''); };
+      fr.onerror = function () { setMsg('Não foi possível ler o arquivo.'); };
+      fr.readAsArrayBuffer(f);
+    }
     function salvar() {
+      if (tipo === 'link') {
+        // arquivo escolhido: vai ao armazenamento público (Backblaze) e o servidor cria ou troca o link; senão, só o endereço digitado
+        if (arq) {
+          setGravando(true);
+          var envio = { arquivo: { nome: arq.nome, base64: arq.base64 } };
+          if (item) { envio.itemId = item.id; if (titulo.trim() !== item.titulo) envio.titulo = titulo.trim(); } else envio.titulo = titulo.trim();
+          api(p.token, 'POST', base + '/envio', envio).then(function () { p.aoSalvar(); }).catch(function (e) { setMsg(e.message); setGravando(false); });
+          return;
+        }
+        if (!item && !url.trim()) { setMsg('Informe o endereço do link ou escolha um arquivo para enviar.'); return; }
+        var c = item ? {} : { tipo: 'link' };
+        if (!item || titulo.trim() !== item.titulo) c.titulo = titulo.trim();
+        if (!item || url.trim() !== item.link.url) c.link = { url: url.trim() };
+        if (item && Object.keys(c).length === 0) { setMsg('Nada foi alterado.'); return; }
+        setGravando(true);
+        api(p.token, item ? 'PATCH' : 'POST', item ? base + '/' + item.id : base, c).then(function () { p.aoSalvar(); }).catch(function (e) { setMsg(e.message); setGravando(false); });
+        return;
+      }
       var corpo = item ? {} : { tipo: tipo };
       if (!item || titulo.trim() !== item.titulo) corpo.titulo = titulo.trim();
       if (tipo === 'texto' && (!item || texto !== item.texto)) corpo.texto = texto;
@@ -900,6 +931,13 @@
         h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, item ? 'Substituir arquivo (opcional)' : 'Arquivo'),
           h('input', { type: 'file', accept: '.txt,.md,.csv,.pdf,.docx,.xlsx', 'aria-label': 'Arquivo do documento', onChange: escolher })),
         h('div', { style: { color: 'var(--ink-muted)', fontSize: 12 } }, 'Até 4 MB. Arquivos .txt, .md e .csv têm o texto lido direto pela API. PDF, Word e Excel ficam disponíveis para download.')),
+      tipo === 'link' && h('div', { className: 'k1-stack' },
+        arq && h('div', null, 'Arquivo escolhido: ', h('b', null, arq.nome), ' · ' + tamanhoBr(arq.tamanho) + ' · será enviado ao armazenamento ao salvar'),
+        h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'Endereço do link (https)'),
+          h('input', { type: 'url', value: url, disabled: !!arq, placeholder: 'https://…/cardapio.pdf', 'aria-label': 'Endereço do link', onChange: function (e) { setUrl(e.target.value); setMsg(''); } })),
+        h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, item ? 'Ou enviar um arquivo novo (substitui o link)' : 'Ou enviar um arquivo (PDF ou imagem)'),
+          h('input', { type: 'file', accept: '.pdf,.jpg,.jpeg,.png,.webp', 'aria-label': 'Arquivo do cardápio', onChange: escolherEnvio })),
+        h('div', { style: { color: 'var(--ink-muted)', fontSize: 12 } }, 'PDF, JPG, PNG ou WebP, até 10 MB. O arquivo vai para um armazenamento público: qualquer pessoa com o link consegue abrir. Não envie documento sensível. O arquivo anterior continua guardado lá, só o link muda.')),
       msg && h('div', { className: 'erro', role: 'alert' }, msg),
       h('div', { className: 'k1-row' },
         h(K.Button, { disabled: gravando || passou || !titulo.trim(), onClick: salvar }, gravando ? 'Salvando…' : 'Salvar'),
@@ -925,12 +963,15 @@
       it.tipo === 'texto' && h('div', { style: { whiteSpace: 'pre-wrap', color: 'var(--ink-muted)', fontSize: 13 } }, it.texto.length > 300 ? it.texto.slice(0, 300) + '…' : it.texto),
       it.tipo === 'tabela' && h('div', { className: 'grade-edicao' }, h('table', null,
         h('thead', null, h('tr', null, it.tabela.colunas.map(function (c, j) { return h('th', { key: j }, c); }))),
-        h('tbody', null, it.tabela.linhas.slice(0, 8).map(function (l, i) { return h('tr', { key: i }, l.map(function (c, j) { return h('td', { key: j }, c); })); })))),
-      it.tipo === 'tabela' && it.tabela.linhas.length > 8 && h('div', { className: 'rotulo' }, '… e mais ' + (it.tabela.linhas.length - 8) + ' linha(s)'),
+        h('tbody', null, it.tabela.linhas.map(function (l, i) { return h('tr', { key: i }, l.map(function (c, j) { return h('td', { key: j }, c); })); })))),
+      it.tipo === 'tabela' && h('div', { className: 'rotulo' }, it.tabela.linhas.length + ' linha(s) · ' + it.tabela.colunas.length + ' coluna(s)'),
       it.tipo === 'documento' && h('div', { className: 'k1-stack' },
         h('div', { className: 'k1-row' }, h('span', null, it.arquivo.nome + ' · ' + tamanhoBr(it.arquivo.tamanho)),
           h(K.Button, { variant: 'secondary', onClick: function () { baixar(p.token, it.arquivo.url, it.arquivo.nome, setMsg); } }, 'Baixar')),
         it.texto !== undefined && h('div', { style: { whiteSpace: 'pre-wrap', color: 'var(--ink-muted)', fontSize: 13 } }, it.texto.length > 300 ? it.texto.slice(0, 300) + '…' : it.texto)),
+      it.tipo === 'link' && h('div', { className: 'k1-stack' },
+        h('div', { className: 'k1-row' }, h('a', { href: it.link.url, target: '_blank', rel: 'noopener noreferrer', style: { wordBreak: 'break-all' } }, it.link.url),
+          it.link.nome && h('span', { className: 'rotulo' }, it.link.nome + (it.link.tamanho ? ' · ' + tamanhoBr(it.link.tamanho) : '')))),
       msg && h('div', { className: 'erro', role: 'alert' }, msg));
   }
 
@@ -950,7 +991,8 @@
       h('div', { className: 'k1-row' },
         h(K.Button, { variant: 'secondary', onClick: function () { setEditando({ tipo: 'texto' }); } }, '+ Novo texto'),
         h(K.Button, { variant: 'secondary', onClick: function () { setEditando({ tipo: 'tabela' }); } }, '+ Nova tabela'),
-        h(K.Button, { variant: 'secondary', onClick: function () { setEditando({ tipo: 'documento' }); } }, '+ Novo documento')),
+        h(K.Button, { variant: 'secondary', onClick: function () { setEditando({ tipo: 'documento' }); } }, '+ Novo documento'),
+        h(K.Button, { variant: 'secondary', onClick: function () { setEditando({ tipo: 'link' }); } }, '+ Cardápio / link')),
       erro && h('div', { className: 'erro', role: 'alert' }, erro),
       editando && editando.tipo && h(EditorConhecimento, { key: 'novo-' + editando.tipo, tipo: editando.tipo, token: p.token, empresa: p.empresa, aoSalvar: depois, aoCancelar: function () { setEditando(null); } }),
       itens && itens.length === 0 && !editando && h(K.EmptyState, null, 'Nada cadastrado ainda. Adicione uma tabela de preços, um texto ou um documento para o agente consultar.'),

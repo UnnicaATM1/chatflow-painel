@@ -24,6 +24,7 @@ import { mailerNulo } from './mailer.js';
 
 export const LIMITE_CORPO = 512 * 1024; // 5 campos de texto somam até ~49 mil caracteres
 export const LIMITE_CORPO_ARQUIVO = 6 * 1024 * 1024; // documento de até 4 MB em base64
+export const LIMITE_CORPO_ENVIO = 14 * 1024 * 1024; // cardápio de até 10 MB em base64 (envio ao armazenamento público)
 
 // O corpo só é lido DEPOIS da autenticação e só pelas rotas que precisam dele, com o limite da rota.
 // req.corpo (bytes já em mãos, usado em testes e em adaptadores que recebem tudo de uma vez) ou
@@ -327,6 +328,7 @@ export function criarContexto(opcoes = {}) {
   const plat = opcoes.plat || store.plat;
   return {
     store, plat, tokens,
+    armazenamento: opcoes.armazenamento || null, // Backblaze B2 (src/armazenamento-b2.js); sem ele o envio de arquivo responde 503
     mailer: opcoes.mailer || mailerNulo(), // entrega de convite e redefinição (src/mailer.js); o padrão não envia nada
     frameAncestors: fontesDeFrame(opcoes.frameAncestors), // CHATFLOW_FRAME_ANCESTORS: quem pode embutir o painel em iFrame
     versao: versaoDe(opcoes.versao), // gravada no build (Worker) ou calculada ao iniciar (Node): GET /api/versao
@@ -597,6 +599,22 @@ export async function tratar(req, ctx) {
         const item = await conhecimento.criar(store, eid, await lerCorpo(req, LIMITE_CORPO_ARQUIVO));
         await registrar(store, { empresaId: eid, entidade: 'conhecimento', entidadeId: item.id, acao: 'criada', ...ator, depois: conhecimento.resumo(item) });
         return resp(201, conhecimento.publica(eid, item));
+      }
+      // POST /empresas/:id/conhecimento/envio { titulo, arquivo: { nome, base64 }, itemId? }: envia PDF ou imagem ao bucket público e guarda o link
+      if (partes.length === 4 && partes[3] === 'envio' && req.metodo === 'POST') {
+        if (!staff) return semPermissao();
+        const b = await lerCorpo(req, LIMITE_CORPO_ENVIO);
+        const itemId = b.itemId === undefined ? undefined : Number(b.itemId);
+        if (itemId !== undefined && !Number.isInteger(itemId)) return resp(400, { erro: 'itemId inválido' });
+        const antes = itemId === undefined ? null : conhecimento.resumo((await conhecimento.achar(store, eid, itemId, { incluirArquivo: false })).item);
+        const item = await conhecimento.enviarArquivo(store, ctx.armazenamento, eid, b, itemId);
+        if (antes) {
+          const d = diff(antes, conhecimento.resumo(item));
+          if (Object.keys(d.depois).length) await registrar(store, { empresaId: eid, entidade: 'conhecimento', entidadeId: itemId, acao: 'editada', ...ator, ...d });
+        } else {
+          await registrar(store, { empresaId: eid, entidade: 'conhecimento', entidadeId: item.id, acao: 'criada', ...ator, depois: conhecimento.resumo(item) });
+        }
+        return resp(antes ? 200 : 201, conhecimento.publica(eid, item));
       }
       if (partes.length === 4 && partes[3] === 'buscar' && req.metodo === 'GET') {
         return resp(200, await conhecimento.buscar(store, eid, url.searchParams.get('q'), url.searchParams.get('limite')));

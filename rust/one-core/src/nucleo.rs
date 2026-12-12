@@ -41,6 +41,7 @@ use std::sync::{Arc, Mutex};
 pub const LIMITE_CORPO: usize = 512 * 1024;
 /// 6 MiB: documento de até 4 MB em base64.
 pub const LIMITE_CORPO_ARQUIVO: usize = 6 * 1024 * 1024;
+pub const LIMITE_CORPO_ENVIO: usize = 14 * 1024 * 1024;
 const JANELA_MS: i64 = 60_000;
 /// Validade da sessão de usuário.
 const SESSAO_MS: i64 = 12 * 60 * 60 * 1000;
@@ -1816,6 +1817,12 @@ async fn rotear<R: Repositorio>(
             ev.push(("depois", conhecimento::resumo(&item)));
             registrar(repo, evento(ev)).await;
             return passa(cors, 201, conhecimento::publica(&eid, &item));
+        }
+        // O envio de arquivo ao armazenamento público (Backblaze B2) existe só no Worker: aqui o armazenamento nunca está configurado.
+        if partes.len() == 4 && p(3) == Some("envio") && m == "POST" {
+            so_staff(staff)?;
+            let _ = ler_corpo(req, LIMITE_CORPO_ENVIO).await?;
+            return erro(503, "armazenamento de arquivos não configurado");
         }
         if partes.len() == 4 && p(3) == Some("buscar") && m == "GET" {
             return passa(

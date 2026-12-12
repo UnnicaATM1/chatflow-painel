@@ -967,6 +967,142 @@ test('busca no conhecimento devolve só o que o cliente perguntou', async () => 
   fechar();
 });
 
+test('link no conhecimento: cadastro manual, validação, histórico, contexto e busca', async () => {
+  const { f, fechar } = await subir();
+  const json = (caminho, metodo, corpo, token = T.cliente) => f(caminho, { token, method: metodo, body: corpo });
+  const k = await (await json('/empresas/empresa_1/api/chave', 'POST', {}, T.integracao)).json();
+  const base = '/empresas/empresa_1/conhecimento';
+  const URL1 = 'https://exemplo.s3.us-east-005.backblazeb2.com/empresa_1/20261212-abc.pdf';
+  const criado = await json(base, 'POST', { tipo: 'link', titulo: 'Cardápio Park Foz', link: { url: URL1, nome: 'cardapio.pdf' } });
+  assert.strictEqual(criado.status, 201);
+  const item = await criado.json();
+  assert.deepStrictEqual([item.tipo, item.link], ['link', { url: URL1, nome: 'cardapio.pdf' }]);
+  // o cliente não grava mime, tamanho nem chave: só o servidor, no envio ao bucket
+  const extra = await (await json(base, 'POST', { tipo: 'link', titulo: 'Extra', link: { url: URL1, mime: 'application/pdf', tamanho: 9, chave: 'x/y.pdf' } })).json();
+  assert.deepStrictEqual(extra.link, { url: URL1 });
+  // endereços inválidos
+  for (const url of ['http://exemplo.com/a.pdf', 'https://usuario:senha@exemplo.com/a.pdf', 'javascript:alert(1)', 'https://exemplo .com', 'https://', '/relativo.pdf', 'https://exemplo.com/' + 'a'.repeat(500), '', 5]) {
+    assert.strictEqual((await json(base, 'POST', { tipo: 'link', titulo: 'x', link: { url } })).status, 400, String(url));
+  }
+  assert.strictEqual((await json(base, 'POST', { tipo: 'link', titulo: 'x' })).status, 400);
+  // editar: título sem tocar no link; endereço novo troca o link inteiro
+  const t = await (await json(`${base}/${item.id}`, 'PATCH', { titulo: 'Cardápio do Park Foz' })).json();
+  assert.deepStrictEqual([t.titulo, t.link.url], ['Cardápio do Park Foz', URL1]);
+  const URL2 = 'https://cdn.exemplo.com.br/cardapio-2027.pdf';
+  const novo = await (await json(`${base}/${item.id}`, 'PATCH', { link: { url: URL2 } })).json();
+  assert.deepStrictEqual(novo.link, { url: URL2 });
+  assert.strictEqual((await json(`${base}/${item.id}`, 'PATCH', { link: { url: 'ftp://x.com/a' } })).status, 400);
+  // contexto: bloco links, seção no prompt, e o link fora da base de conhecimento
+  const c = await (await f('/empresas/empresa_1/contexto', { token: k.chave })).json();
+  assert.deepStrictEqual(c.links, [{ titulo: 'Cardápio do Park Foz', url: URL2 }, { titulo: 'Extra', url: URL1 }]);
+  assert.ok(c.prompt.includes('## Links para enviar ao cliente') && c.prompt.includes(`- Cardápio do Park Foz: ${URL2}`));
+  assert.ok(!c.prompt.includes('## Base de conhecimento'), 'só links: sem base de conhecimento');
+  // busca pelo título devolve o link
+  const b = await (await f(`${base}/buscar?q=cardapio`, { token: k.chave })).json();
+  assert.deepStrictEqual([b.resultados[0].tipo, b.resultados[0].link], ['link', { url: URL2 }]);
+  // histórico: quem criou e o endereço antigo e o novo
+  const h = await (await f('/empresas/empresa_1/historico?limite=50', { token: T.integracao })).json();
+  const edit = h.find((e) => e.entidade === 'conhecimento' && e.acao === 'editada' && e.depois && e.depois.link);
+  assert.deepStrictEqual([edit.antes.link.url, edit.depois.link.url], [URL1, URL2]);
+  assert.ok(h.some((e) => e.entidade === 'conhecimento' && e.acao === 'criada' && e.depois.link && e.depois.link.url === URL1));
+  // excluir
+  assert.strictEqual((await json(`${base}/${extra.id}`, 'DELETE')).status, 200);
+  fechar();
+});
+
+test('link no conhecimento: no máximo 20 por empresa', async () => {
+  const { f, fechar } = await subir();
+  const json = (caminho, metodo, corpo, token = T.cliente) => f(caminho, { token, method: metodo, body: corpo });
+  for (let i = 1; i <= 20; i++) assert.strictEqual((await json('/empresas/empresa_1/conhecimento', 'POST', { tipo: 'link', titulo: `Link ${i}`, link: { url: `https://exemplo.com/${i}.pdf` } })).status, 201);
+  const r = await json('/empresas/empresa_1/conhecimento', 'POST', { tipo: 'link', titulo: 'Link 21', link: { url: 'https://exemplo.com/21.pdf' } });
+  assert.strictEqual(r.status, 400);
+  assert.ok((await r.json()).erro.includes('20 links'));
+  fechar();
+});
+
+test('envio de arquivo sem armazenamento configurado responde 503 e o link manual segue funcionando', async () => {
+  const { f, fechar } = await subir();
+  const json = (caminho, metodo, corpo, token = T.cliente) => f(caminho, { token, method: metodo, body: corpo });
+  const pdf = Buffer.from('%PDF-1.4 cardapio').toString('base64');
+  const r = await json('/empresas/empresa_1/conhecimento/envio', 'POST', { titulo: 'Cardápio', arquivo: { nome: 'cardapio.pdf', base64: pdf } });
+  assert.strictEqual(r.status, 503);
+  assert.strictEqual((await r.json()).erro, 'armazenamento de arquivos não configurado');
+  assert.strictEqual((await json('/empresas/empresa_1/conhecimento', 'POST', { tipo: 'link', titulo: 'Manual', link: { url: 'https://exemplo.com/c.pdf' } })).status, 201);
+  assert.strictEqual((await f('/empresas/empresa_1/conhecimento/envio', { method: 'POST', body: {} })).status, 401);
+  fechar();
+});
+
+test('envio de arquivo ao armazenamento: cria o link, troca o arquivo, valida e não vaza segredo', INTERNO, async () => {
+  const chamadas = [];
+  let falhar = false;
+  const armazenamento = {
+    async enviar({ chave, bytes, mime }) {
+      if (falhar) throw Object.assign(new Error('o armazenamento recusou o envio (HTTP 403)'), { codigo: 502 });
+      chamadas.push({ chave, tamanho: bytes.length, mime });
+      return { chave, url: `https://b2.exemplo.com/${chave}` };
+    },
+  };
+  const { f, fechar } = await subir({ armazenamento });
+  const json = (caminho, metodo, corpo, token = T.cliente) => f(caminho, { token, method: metodo, body: corpo });
+  const k = await (await json('/empresas/empresa_1/api/chave', 'POST', {}, T.integracao)).json();
+  const envio = '/empresas/empresa_1/conhecimento/envio';
+  const pdf = Buffer.from('%PDF-1.4 cardapio do park foz').toString('base64');
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 1]).toString('base64');
+
+  const r = await json(envio, 'POST', { titulo: 'Cardápio Park Foz', arquivo: { nome: 'C:\\\\fotos\\\\cardapio.pdf', base64: pdf } });
+  assert.strictEqual(r.status, 201);
+  const item = await r.json();
+  assert.strictEqual(chamadas.length, 1);
+  assert.match(chamadas[0].chave, /^empresa_1\/\d{8}-[A-Za-z0-9_-]+\.pdf$/, 'nome gerado pelo servidor');
+  assert.deepStrictEqual([chamadas[0].mime, chamadas[0].tamanho], ['application/pdf', 29]);
+  assert.deepStrictEqual([item.tipo, item.link.nome, item.link.mime, item.link.tamanho, item.link.url], ['link', 'cardapio.pdf', 'application/pdf', 29, `https://b2.exemplo.com/${chamadas[0].chave}`]);
+  assert.ok(!('chave' in item.link), 'a chave do objeto não vai na resposta pública');
+
+  // o agente recebe o link
+  const c = await (await f('/empresas/empresa_1/contexto', { token: k.chave })).json();
+  assert.deepStrictEqual(c.links, [{ titulo: 'Cardápio Park Foz', url: item.link.url }]);
+
+  // troca do arquivo do mesmo item: link novo, histórico com o antigo e o novo
+  const t = await json(envio, 'POST', { itemId: item.id, arquivo: { nome: 'novo.png', base64: png } });
+  assert.strictEqual(t.status, 200);
+  const trocado = await t.json();
+  assert.strictEqual(trocado.id, item.id);
+  assert.notStrictEqual(trocado.link.url, item.link.url);
+  assert.deepStrictEqual([trocado.link.mime, trocado.titulo], ['image/png', 'Cardápio Park Foz']);
+  const h = await (await f('/empresas/empresa_1/historico?limite=50', { token: T.integracao })).json();
+  const ed = h.find((e) => e.entidade === 'conhecimento' && e.acao === 'editada');
+  assert.deepStrictEqual([ed.antes.link.url, ed.depois.link.url], [item.link.url, trocado.link.url]);
+
+  // validações: nada é enviado ao bucket
+  const antes = chamadas.length;
+  const ruim = (corpo) => json(envio, 'POST', corpo).then((x) => x.status);
+  assert.strictEqual(await ruim({ titulo: 'x', arquivo: { nome: 'virus.exe', base64: pdf } }), 400);
+  assert.strictEqual(await ruim({ titulo: 'x', arquivo: { nome: 'falso.pdf', base64: Buffer.from('isto nao e pdf').toString('base64') } }), 400);
+  assert.strictEqual(await ruim({ titulo: 'x', arquivo: { nome: 'vazio.pdf', base64: '' } }), 400);
+  assert.strictEqual(await ruim({ titulo: 'x', arquivo: { nome: 'a.pdf', base64: '%%%' } }), 400);
+  assert.strictEqual(await ruim({ arquivo: { nome: 'a.pdf', base64: pdf } }), 400, 'sem título');
+  assert.strictEqual(await ruim({ titulo: 'x' }), 400, 'sem arquivo');
+  const grande = Buffer.concat([Buffer.from('%PDF-1.4 '), Buffer.alloc(10 * 1024 * 1024)]).toString('base64');
+  assert.strictEqual(await ruim({ titulo: 'x', arquivo: { nome: 'g.pdf', base64: grande } }), 400, 'acima de 10 MB');
+  assert.strictEqual(await ruim({ itemId: 999, arquivo: { nome: 'a.pdf', base64: pdf } }), 404);
+  assert.strictEqual(await ruim({ itemId: 'abc', arquivo: { nome: 'a.pdf', base64: pdf } }), 400);
+  const txt = await (await json('/empresas/empresa_1/conhecimento', 'POST', { tipo: 'texto', titulo: 'T', texto: 'x' })).json();
+  assert.strictEqual(await ruim({ itemId: txt.id, arquivo: { nome: 'a.pdf', base64: pdf } }), 400, 'só item link recebe arquivo');
+  assert.strictEqual(chamadas.length, antes);
+
+  // permissão: a chave da empresa (agente) lê, mas não envia
+  assert.strictEqual((await json(envio, 'POST', { titulo: 'x', arquivo: { nome: 'a.pdf', base64: pdf } }, k.chave)).status, 403);
+  assert.strictEqual((await f(envio, { method: 'POST', body: {} })).status, 401);
+
+  // falha do bucket: 502 sem detalhe de credencial, nada gravado
+  falhar = true;
+  const quantos = (await (await f('/empresas/empresa_1/conhecimento', { token: k.chave })).json()).itens.length;
+  const e502 = await json(envio, 'POST', { titulo: 'Outro', arquivo: { nome: 'a.pdf', base64: pdf } });
+  assert.strictEqual(e502.status, 502);
+  assert.strictEqual((await (await f('/empresas/empresa_1/conhecimento', { token: k.chave })).json()).itens.length, quantos);
+  fechar();
+});
+
 test('prompt carrega o conhecimento pequeno inteiro e o grande só por busca', async () => {
   const { f, fechar } = await subir();
   const json = (caminho, metodo, corpo, token = T.cliente) => f(caminho, { token, method: metodo, body: corpo });
