@@ -943,6 +943,9 @@ test('busca no conhecimento devolve só o que o cliente perguntou', async () => 
   const hor = await buscar('aceita cheque?');
   assert.deepStrictEqual(hor.resultados[0].trechos, ['Não aceitamos cheque.']);
   assert.deepStrictEqual((await buscar('tolerancia atraso')).resultados[0].trechos, ['Tolerância de atraso de 15 minutos.']);
+  // texto cujo título casa com a pergunta: devolve o bloco inteiro, linha a linha (programação com várias datas)
+  await json(base, 'POST', { tipo: 'texto', titulo: 'Programação de música ao vivo', texto: '02/01 Banda A\n09/01 Banda B\n16/01 Banda C rock\n23/01 Banda D' });
+  assert.deepStrictEqual((await buscar('musica ao vivo rock')).resultados[0].trechos, ['02/01 Banda A', '09/01 Banda B', '16/01 Banda C rock', '23/01 Banda D']);
   // documento com texto extraído e link; documento sem texto aparece pelo título
   const regras = (await buscar('animais')).resultados[0];
   assert.deepStrictEqual([regras.titulo, regras.trechos], ['Regras da casa', ['Animais de estimação só na área externa.']]);
@@ -953,7 +956,7 @@ test('busca no conhecimento devolve só o que o cliente perguntou', async () => 
   assert.deepStrictEqual(await buscar('helicóptero'), { consulta: 'helicóptero', total: 0, resultados: [] });
   const geral = await buscar('o que vocês têm?');
   assert.strictEqual(geral.catalogo, true);
-  assert.deepStrictEqual(geral.resultados.map((i) => i.titulo), ['Preços dos pratos', 'Horário de funcionamento', 'Regras da casa', 'Cardápio de vinhos']);
+  assert.deepStrictEqual(geral.resultados.map((i) => i.titulo), ['Preços dos pratos', 'Horário de funcionamento', 'Regras da casa', 'Cardápio de vinhos', 'Programação de música ao vivo']);
   // validação, permissão e isolamento
   assert.strictEqual((await f(`${base}/buscar`, { token: k.chave })).status, 400);
   assert.strictEqual((await f(`${base}/buscar?q=${'x'.repeat(201)}`, { token: k.chave })).status, 400);

@@ -173,6 +173,7 @@ const PALAVRAS_VAZIAS = new Set(['de', 'da', 'do', 'das', 'dos', 'no', 'na', 'no
 function termos(q) {
   return norm(q).split(/[^a-z0-9]+/).filter((t) => t.length >= 2 && !PALAVRAS_VAZIAS.has(t)).map((t) => (t.length > 3 ? t.replace(/s$/, '') : t));
 }
+const MAX_LINHAS_BLOCO = 50; // teto de linhas devolvidas quando o título casa (o resto vem marcado como parcial)
 const acertos = (texto, ts) => { const n = norm(texto); return ts.filter((t) => n.includes(t)).length; };
 
 async function buscar(store, empresaId, consulta, limite = 5) {
@@ -199,8 +200,11 @@ async function buscar(store, empresaId, consulta, limite = 5) {
       const bons = paragrafos.filter((x) => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 5);
       const base = { id: it.id, titulo: it.titulo, tipo: it.tipo };
       if (it.arquivo) base.arquivo = { nome: it.arquivo.nome, url: `/empresas/${empresaId}/conhecimento/${it.id}/arquivo` };
-      if (bons.length) out.push({ pontos: bons[0].s * 2 + noTitulo, r: { ...base, trechos: bons.map((x) => x.p) } });
-      else if (noTitulo) out.push({ pontos: noTitulo, r: { ...base, trechos: [it.texto.slice(0, 600)] } });
+      // A pergunta combina com o título: devolve o bloco inteiro, linha a linha, como foi cadastrado (como na tabela).
+      // Só quando casa com uma frase solta devolve apenas as frases que casam.
+      if (noTitulo) {
+        out.push({ pontos: (bons.length ? bons[0].s * 2 : 0) + noTitulo, r: { ...base, trechos: paragrafos.slice(0, MAX_LINHAS_BLOCO).map((x) => x.p), ...(paragrafos.length > MAX_LINHAS_BLOCO ? { parcial: true } : {}) } });
+      } else if (bons.length) out.push({ pontos: bons[0].s * 2, r: { ...base, trechos: bons.map((x) => x.p) } });
     } else if (it.arquivo && noTitulo) {
       out.push({ pontos: noTitulo, r: { id: it.id, titulo: it.titulo, tipo: 'documento', arquivo: { nome: it.arquivo.nome, url: `/empresas/${empresaId}/conhecimento/${it.id}/arquivo` } } });
     }

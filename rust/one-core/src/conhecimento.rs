@@ -1,7 +1,7 @@
 //! Base de conhecimento de uma empresa (espelha `src/conhecimento.js`): textos, tabelas e documentos, e a busca.
 
 use crate::agentes::empresa;
-use crate::util::{Res, codificar_uri, err, erro, js_string, len16, slice16, tam};
+use crate::util::{Res, codificar_uri, err, erro, js_string, len16, tam};
 use base64::Engine;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use one_store::{CriarItem, Json, Plataforma, Repositorio, iso_ms};
@@ -19,6 +19,7 @@ pub const LIM_ITENS: usize = 200;
 pub const LIM_ARQUIVO_BYTES: usize = 4 * 1024 * 1024;
 pub const LIM_NOME_ARQUIVO: usize = 120;
 const TIPOS: [&str; 3] = ["texto", "tabela", "documento"];
+const MAX_LINHAS_BLOCO: usize = 50; // teto de linhas devolvidas quando o título casa (o resto vem marcado como parcial)
 
 /// Tipos de arquivo aceitos: extensão, mime, se o texto é extraído e a assinatura (magic) esperada.
 struct Ext {
@@ -633,6 +634,9 @@ pub async fn buscar<R: Repositorio>(
                 .filter(|p| !p.is_empty())
                 .map(|p| (acertos(p, &ts), p.to_string()))
                 .collect();
+            // A pergunta combina com o título: devolve o bloco inteiro, linha a linha (como na tabela).
+            let bloco: Vec<Json> = paragrafos.iter().take(MAX_LINHAS_BLOCO).map(|x| Json::from(x.1.clone())).collect();
+            let bloco_parcial = paragrafos.len() > MAX_LINHAS_BLOCO;
             paragrafos.retain(|x| x.0 > 0);
             paragrafos.sort_by_key(|a| std::cmp::Reverse(a.0));
             paragrafos.truncate(5);
@@ -646,7 +650,14 @@ pub async fn buscar<R: Repositorio>(
                     json!({ "nome": a["nome"], "url": url_arquivo(empresa_id, &it["id"]) }),
                 );
             }
-            if let Some(melhor) = paragrafos.first() {
+            if no_titulo > 0 {
+                let melhor = paragrafos.first().map_or(0, |m| m.0 * 2);
+                base.insert("trechos".into(), bloco.into());
+                if bloco_parcial {
+                    base.insert("parcial".into(), Json::Bool(true));
+                }
+                out.push((melhor + no_titulo, Json::Object(base)));
+            } else if let Some(melhor) = paragrafos.first() {
                 base.insert(
                     "trechos".into(),
                     paragrafos
@@ -655,10 +666,7 @@ pub async fn buscar<R: Repositorio>(
                         .collect::<Vec<_>>()
                         .into(),
                 );
-                out.push((melhor.0 * 2 + no_titulo, Json::Object(base)));
-            } else if no_titulo > 0 {
-                base.insert("trechos".into(), json!([slice16(t, 0, 600)]));
-                out.push((no_titulo, Json::Object(base)));
+                out.push((melhor.0 * 2, Json::Object(base)));
             }
         } else if let (Some(a), true) = (it.get("arquivo"), no_titulo > 0) {
             out.push((no_titulo, json!({ "id": it["id"], "titulo": it["titulo"], "tipo": "documento", "arquivo": { "nome": a["nome"], "url": url_arquivo(empresa_id, &it["id"]) } })));
