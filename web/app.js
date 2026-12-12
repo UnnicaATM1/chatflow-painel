@@ -305,24 +305,74 @@
         }))));
   }
 
+  // Cancelar e alterar a reserva da mesa selecionada, direto no mapa.
+  function AcoesReserva(p) {
+    var r = p.reserva, base = '/empresas/' + encodeURIComponent(p.empresa) + '/reservas/' + r.id;
+    var sa = useState(false), editando = sa[0], setEditando = sa[1];
+    var sc = useState(false), confCancelar = sc[0], setConfCancelar = sc[1];
+    var sf = useState({ data: r.data, horario: r.horario, pessoas: String(r.pessoas), observacao: r.observacao || '' }), f = sf[0], setF = sf[1];
+    var sm = useState(''), msg = sm[0], setMsg = sm[1];
+    function enviar(metodo, corpo) {
+      api(p.token, metodo, base, corpo).then(function () { setMsg(''); setEditando(false); setConfCancelar(false); p.aoMudar(corpo && corpo.data ? corpo.data : null, corpo && corpo.horario ? corpo.horario : null); })
+        .catch(function (e) { setMsg(e.status === 409 ? 'A mesa não está livre nessa data e horário, ou não comporta essas pessoas. Escolha outro horário ou mude de mesa na aba Reservas.' : e.message); });
+    }
+    return h('div', { className: 'k1-stack' },
+      h('div', { className: 'k1-row' },
+        !editando && h(K.Button, { variant: 'secondary', onClick: function () { setEditando(true); setMsg(''); } }, 'Alterar reserva'),
+        !confCancelar && !editando && h(K.Button, { variant: 'danger', onClick: function () { setConfCancelar(true); setMsg(''); } }, 'Cancelar reserva')),
+      confCancelar && h('div', { className: 'k1-stack', role: 'alert' },
+        h('span', null, 'Cancelar a reserva de ' + (r.nomeCliente || 'sem nome') + ' em ' + br(r.data) + ' às ' + r.horario + '? A mesa volta a ficar livre.'),
+        h('div', { className: 'k1-row' }, h(K.Button, { variant: 'danger', onClick: function () { enviar('DELETE'); } }, 'Confirmar cancelamento'), h(K.Button, { variant: 'ghost', onClick: function () { setConfCancelar(false); } }, 'Voltar'))),
+      editando && h('div', { className: 'k1-stack' },
+        h('div', { className: 'k1-row' },
+          h('input', { type: 'date', value: f.data, 'aria-label': 'Nova data', onChange: function (e) { setF(Object.assign({}, f, { data: e.target.value })); } }),
+          h('input', { type: 'time', value: f.horario, 'aria-label': 'Novo horário', onChange: function (e) { setF(Object.assign({}, f, { horario: e.target.value })); } }),
+          h('input', { type: 'number', min: 1, value: f.pessoas, style: { width: 80 }, 'aria-label': 'Pessoas', onChange: function (e) { setF(Object.assign({}, f, { pessoas: e.target.value })); } })),
+        h('input', { type: 'text', value: f.observacao, maxLength: 300, placeholder: 'Observação da reserva', 'aria-label': 'Observação da reserva', style: { width: '100%', boxSizing: 'border-box' }, onChange: function (e) { setF(Object.assign({}, f, { observacao: e.target.value })); } }),
+        h('div', { className: 'k1-row' },
+          h(K.Button, { onClick: function () { enviar('PATCH', { data: f.data, horario: f.horario, pessoas: Number(f.pessoas), observacao: f.observacao }); } }, 'Salvar alterações'),
+          h(K.Button, { variant: 'ghost', onClick: function () { setEditando(false); setMsg(''); } }, 'Fechar'))),
+      msg && h('div', { className: 'erro', role: 'alert' }, msg));
+  }
+
   function Mapa(p) {
     var sd = useState(hoje()), data = sd[0], setData = sd[1];
     var sh = useState('20:00'), hora = sh[0], setHora = sh[1];
     var sm = useState(null), mapa = sm[0], setMapa = sm[1];
     var ss = useState(null), sel = ss[0], setSel = ss[1];
     var se = useState(''), erro = se[0], setErro = se[1];
+    var st = useState(null), todas = st[0], setTodas = st[1]; // reservas de todas as datas (para as próximas e para as ações)
+    var sr = useState(0), recarga = sr[0], setRecarga = sr[1];
+    var sp = useState(false), pulou = sp[0], setPulou = sp[1];
+    useEffect(function () {
+      api(p.token, 'GET', '/empresas/' + encodeURIComponent(p.empresa) + '/reservas').then(function (l) { setTodas(l); }).catch(function () { setTodas([]); });
+    }, [p.empresa, p.token, recarga]);
+    var proximas = (todas || []).filter(function (r) { return r.status === 'confirmada' && r.data >= hoje(); })
+      .sort(function (a, b) { return (a.data + a.horario) < (b.data + b.horario) ? -1 : 1; });
+    // Ao abrir, se não há reserva hoje, vai direto para a próxima (antes o mapa abria vazio e parecia que a reserva não tinha sido gravada).
+    useEffect(function () {
+      if (pulou || todas === null) return;
+      setPulou(true);
+      if (proximas.length && !proximas.some(function (r) { return r.data === hoje(); })) { setData(proximas[0].data); setHora(proximas[0].horario); }
+    }, [todas]);
     useEffect(function () {
       setSel(null);
       if (!data || !hora) return;
       api(p.token, 'GET', '/empresas/' + encodeURIComponent(p.empresa) + '/mapa?data=' + data + '&horario=' + hora).then(function (m) { setErro(''); setMapa(m); }).catch(function (e) { setErro(e.message); });
-    }, [p.empresa, data, hora, p.token]);
+    }, [p.empresa, data, hora, p.token, recarga]);
     var mesa = null;
     if (mapa && sel) mapa.forEach(function (a) { a.mesas.forEach(function (m) { if (m.id === sel) mesa = Object.assign({ ambiente: a.ambiente }, m); }); });
+    var reservaDaMesa = mesa && mesa.reserva ? (todas || []).filter(function (r) { return r.status === 'confirmada' && r.data === data && r.mesaId === mesa.id && r.horario === mesa.reserva.horario; })[0] : null;
     return h('div', { className: 'grade' },
       h('section', { className: 'painel k1-stack' },
         h('div', { className: 'k1-row' }, h('h2', null, 'Mapa de mesas'),
           h('input', { type: 'date', value: data, 'aria-label': 'Data', onChange: function (e) { setData(e.target.value); } }),
           h('input', { type: 'time', value: hora, 'aria-label': 'Horário', onChange: function (e) { setHora(e.target.value); } })),
+        proximas.length > 0 && h('div', { className: 'k1-stack' }, h('div', { className: 'rotulo' }, 'Próximas reservas (clique para ver no mapa)'),
+          h('div', { className: 'k1-row' }, proximas.slice(0, 8).map(function (r) {
+            return h(K.Button, { key: r.id, variant: r.data === data && r.horario === hora ? 'primary' : 'secondary', onClick: function () { setData(r.data); setHora(r.horario); } },
+              br(r.data) + ' ' + r.horario + ' · ' + r.mesaId + (r.nomeCliente ? ' · ' + r.nomeCliente : ''));
+          }))),
         erro && h('div', { className: 'erro', role: 'alert' }, erro),
         mapa && mapa.length === 0 && h(K.EmptyState, null, 'Cadastre um salão na aba Configuração antes de reservar mesa.'),
         mapa && mapa.map(function (a) {
@@ -341,11 +391,14 @@
           mesa.descricao && h('div', { style: { color: 'var(--ink-muted)', overflowWrap: 'anywhere' } }, mesa.descricao),
           mesa.reserva
             ? h('div', { className: 'k1-stack' }, h('span', { className: 'k1-pill k1-pill-concluida' }, 'Confirmada'),
+              h('div', null, 'Data: ', h('b', { className: 'mono' }, br(data))),
               h('div', null, 'Horário: ', h('b', { className: 'mono' }, mesa.reserva.horario)), h('div', null, 'Pessoas: ', h('b', { className: 'mono' }, mesa.reserva.pessoas)),
               h('div', null, 'Situação: ', h('b', null, mesa.reserva.status)),
               mesa.reserva.nomeCliente && h('div', null, 'Cliente: ', h('b', null, mesa.reserva.nomeCliente)),
               mesa.reserva.contato && h('div', null, 'Contato: ', h('b', { className: 'mono' }, mesa.reserva.contato)),
-              mesa.reserva.observacao && h('div', { style: { overflowWrap: 'anywhere' } }, 'Observação: ', h('b', null, mesa.reserva.observacao)))
+              mesa.reserva.observacao && h('div', { style: { overflowWrap: 'anywhere' } }, 'Observação: ', h('b', null, mesa.reserva.observacao)),
+              reservaDaMesa && h(AcoesReserva, { key: reservaDaMesa.id + reservaDaMesa.horario + reservaDaMesa.pessoas, reserva: reservaDaMesa, token: p.token, empresa: p.empresa,
+                aoMudar: function (novaData, novaHora) { if (novaData) setData(novaData); if (novaHora) setHora(novaHora); setSel(null); setRecarga(recarga + 1); } }))
             : h('div', null, 'Livre neste horário.'))));
   }
 

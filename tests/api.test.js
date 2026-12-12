@@ -415,6 +415,46 @@ test('editar, cancelar e reativar reserva', async () => {
   fechar();
 });
 
+test('o cliente desmarca ou altera a própria reserva pelo agente, só com o telefone que confere', async () => {
+  const { f, fechar } = await subir();
+  const post = (chave, extra = {}) => f('/empresas/empresa_1/reservas', { token: T.chat, method: 'POST', body: { data: '2099-01-10', horario: '20:00', pessoas: 2, ambiente: 'salao', nomeCliente: 'Maria', contato: '+55 (14) 98803-3996', ...extra }, headers: { 'Idempotency-Key': chave } });
+  const a = await (await post('m1')).json();
+  const id = a.reservaId;
+  const minhas = (contato, token = T.chat) => f(`/empresas/empresa_1/reservas/minhas?contato=${encodeURIComponent(contato)}`, { token });
+  const acao = (rid, op, corpo, token = T.chat) => f(`/empresas/empresa_1/reservas/${rid}/${op}`, { token, method: 'POST', body: corpo });
+  // lista só as do telefone (formato diferente confere pelos 9 últimos dígitos)
+  const l = await (await minhas('5514988033996')).json();
+  assert.deepStrictEqual(l.reservas.map((r) => r.id), [id]);
+  assert.deepStrictEqual((await (await minhas('11999990000')).json()).reservas, []);
+  assert.strictEqual((await minhas('123')).status, 400);
+  assert.strictEqual((await f('/empresas/empresa_1/reservas/minhas?contato=5514988033996')).status, 401);
+  // telefone errado ou ausente não mexe na reserva
+  assert.strictEqual((await acao(id, 'cancelar', { contato: '11999990000' })).status, 403);
+  assert.strictEqual((await acao(id, 'alterar', { pessoas: 3 })).status, 403);
+  assert.strictEqual((await acao('ZZZZZZZZ', 'cancelar', { contato: '5514988033996' })).status, 404);
+  assert.strictEqual((await acao('x', 'cancelar', { contato: '5514988033996' })).status, 404);
+  // altera horário, pessoas e observação
+  const alt = await acao(id, 'alterar', { contato: '14988033996', horario: '21:00', pessoas: 4, observacao: 'aniversário' });
+  assert.strictEqual(alt.status, 200);
+  const ar = (await alt.json()).reserva;
+  assert.deepStrictEqual([ar.horario, ar.pessoas, ar.observacao, ar.status], ['21:00', 4, 'aniversário', 'confirmada']);
+  // acima da capacidade: 409 com opções, nada muda
+  const estouro = await acao(id, 'alterar', { contato: '14988033996', pessoas: 9 });
+  assert.strictEqual(estouro.status, 409);
+  assert.strictEqual((await estouro.json()).status, 'indisponivel');
+  // cancela e some da lista; histórico guarda quem fez
+  const c = await acao(id, 'cancelar', { contato: '+5514988033996' });
+  assert.strictEqual(c.status, 200);
+  assert.strictEqual((await c.json()).status, 'cancelada');
+  assert.deepStrictEqual((await (await minhas('5514988033996')).json()).reservas, []);
+  const h = await (await f(`/empresas/empresa_1/historico?entidade=reserva&id=${id}`, { token: T.cliente })).json();
+  assert.ok(h.some((e) => e.acao === 'cancelada') && h.some((e) => e.acao === 'editada'));
+  // sem telefone gravado na reserva, o agente não consegue mexer
+  const sem = await (await post('m2', { contato: undefined, nomeCliente: undefined })).json();
+  assert.strictEqual((await acao(sem.reservaId, 'cancelar', { contato: '5514988033996' })).status, 403);
+  fechar();
+});
+
 // reservaId (TASK-012): código de 8 caracteres do alfabeto sem 0, O, 1, I e L. O valor é aleatório; a régua só confere o formato.
 const CODIGO_RESERVA = /^[2-9A-HJKMNP-Z]{8}$/;
 

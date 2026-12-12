@@ -764,6 +764,22 @@ async fn executar<R: Repositorio>(repo: &R, lid: &str, rid: &str, op: &Op) -> Re
     }
 }
 
+/// Telefone comparável: só dígitos (espelha `digitosDoContato`; aceita texto ou número).
+fn digitos_do_contato(v: &Json) -> String {
+    match v {
+        Json::String(s) => s.chars().filter(char::is_ascii_digit).collect(),
+        Json::Number(n) => n.to_string().chars().filter(char::is_ascii_digit).collect(),
+        _ => String::new(),
+    }
+}
+
+/// Duas pontas batem se os 9 últimos dígitos forem iguais (ignora +55 e o zero).
+fn mesmo_contato(a: &Json, b: &Json) -> bool {
+    let (x, y) = (digitos_do_contato(a), digitos_do_contato(b));
+    let fim = |s: &str| s[s.len().saturating_sub(9)..].to_string();
+    x.len() >= 8 && y.len() >= 8 && fim(&x) == fim(&y)
+}
+
 /// Executa a operação sobre a reserva e registra o que mudou (se mudou).
 async fn mudar_reserva<R: Repositorio>(
     repo: &R,
@@ -1698,6 +1714,78 @@ async fn rotear<R: Repositorio>(
             registrar(repo, evento(ev)).await;
         }
         return passa(cors, 200, mesa_json(&depois));
+    }
+    // Reservas do próprio cliente, para o agente do chat (espelha o JS): minhas | cancelar | alterar, sempre com o telefone conferido.
+    if p(0) == Some("empresas")
+        && p(2) == Some("reservas")
+        && ((partes.len() == 4 && p(3) == Some("minhas") && m == "GET")
+            || (partes.len() == 5 && matches!(p(4), Some("cancelar" | "alterar")) && m == "POST"))
+    {
+        let lid = dec(p(1).unwrap_or(""))?;
+        if !modulo_ligado(repo, &lid, "reservas").await {
+            return erro(404, "recurso \"reservas\" não habilitado para esta empresa");
+        }
+        if partes.len() == 4 {
+            let contato = q("contato").unwrap_or("");
+            if digitos_do_contato(&Json::from(contato)).len() < 8 {
+                return erro(400, "informe o telefone do cliente em contato");
+            }
+            empresa(repo, &lid).await?;
+            let hoje = crate::tempo::data_de_agora(ctx.plat.agora_ms(), &ctx.cfg.fuso);
+            let mut minhas: Vec<_> = repo
+                .reserva_listar(&lid, None)
+                .await
+                .into_iter()
+                .filter(|r| {
+                    r.status == "confirmada"
+                        && r.data >= hoje
+                        && mesmo_contato(
+                            &Json::from(r.contato.clone().unwrap_or_default()),
+                            &Json::from(contato),
+                        )
+                })
+                .collect();
+            minhas.sort_by(|a, b| (&a.data, &a.horario).cmp(&(&b.data, &b.horario)));
+            let lista: Vec<Json> = minhas.iter().map(publica).collect();
+            return passa(cors, 200, json!({ "reservas": lista }));
+        }
+        let rid = dec(p(3).unwrap_or(""))?;
+        if !codigo_reserva_valido(&rid) {
+            return erro(404, "reserva inexistente");
+        }
+        let b = ler_corpo(req, LIMITE_CORPO).await?;
+        let Some(atual) = repo.reserva_obter(&lid, &rid).await else {
+            return erro(404, "reserva inexistente");
+        };
+        let informado = b.get("contato").cloned().unwrap_or(Json::Null);
+        let gravado = Json::from(atual.contato.clone().unwrap_or_default());
+        if digitos_do_contato(&informado).len() < 8 || !mesmo_contato(&gravado, &informado) {
+            return erro(403, "o telefone informado não confere com o da reserva");
+        }
+        let op = if p(4) == Some("cancelar") {
+            Op::Cancelar
+        } else {
+            Op::Editar(Box::new(Mudancas {
+                pessoas: b.get("pessoas").cloned(),
+                data: b.get("data").cloned(),
+                horario: b.get("horario").cloned(),
+                mesa_id: b.get("mesaId").cloned(),
+                nome_cliente: None,
+                contato: None,
+                observacao: b.get("observacao").cloned(),
+            }))
+        };
+        let cancelar = matches!(op, Op::Cancelar);
+        let r = mudar_reserva(repo, &lid, &rid, op, &ator, None).await?;
+        return passa(
+            cors,
+            if !cancelar && r["status"] == "indisponivel" {
+                409
+            } else {
+                200
+            },
+            r,
+        );
     }
     // PATCH /empresas/:id/reservas/:rid {pessoas?,data?,horario?,mesaId?} | {status:'cancelada'|'confirmada'}; DELETE cancela
     if p(0) == Some("empresas")

@@ -28,6 +28,8 @@ Regras deste bloco, sempre seguir:
 
 ## 📍 Onde paramos
 
+Reservas pelo agente (2026-12-12): rotas novas `GET /empresas/:id/reservas/minhas?contato=`, `POST .../reservas/:rid/cancelar` e `POST .../reservas/:rid/alterar`, sempre com o telefone conferido (9 últimos dígitos). Mapa de Mesas abre na próxima reserva, lista as próximas e tem Alterar/Cancelar na mesa. JS e Rust com paridade; NicoChat: funções `listar_minhas_reservas`, `cancelar_reserva`, `alterar_reserva` (nomes em português) criadas no canal f321777 depois deste commit. Reserva F325E7X7 (R54, 13/12 20:15) estava gravada; o Mapa é que abria em hoje.
+
 Forward autônomo (2026-12-12): **003 cardápio por link no Backblaze B2** e **004 tabela do Conhecimento sem resumir** commitados em `staging` e `main`. Testes locais: npm test 370/370, Worker 51/51, régua Rust 0 falhas, diferencial 155 sem diferença. Specs em `_reversa_forward/003-*` e `004-*`; adendos em `_reversa_sdd/addenda/`. O envio real ao Backblaze ainda não foi testado (só S3 falso); sem as variáveis `CHATFLOW_B2_*` o envio responde 503 e o link colado à mão funciona.
 
 Cloudflare (2026-12-05): no ar. Teste: branch `staging` -> app `chatflow-painel-staging` -> https://staging.unnicachatflow.com/app/ . Produção: branch `main` -> app `chatflow-painel` -> https://painel.unnicachatflow.com/app/ . Push em cada branch publica sozinho (inclui migrações D1). Domínio fica em outra conta Cloudflare, ligado pelo Worker `chatflow-ponte`. Pendente: segredos em cada app, primeiro acesso, atualizar chave/URL no NicoChat, avaliar dados do site antigo e o limite por IP atrás da ponte.
@@ -55,6 +57,7 @@ TASK-009 continua pendente de teste no iFrame e migração real. O contexto da h
 
 ## ✅ Pendências ativas
 
+- [ ] Capacidade real das mesas (hoje 4): alterar para mais pessoas é recusado acima disso. O João informa a capacidade.
 - [ ] 003 cardápio por link: o João cadastra `CHATFLOW_B2_KEY_ID`, `CHATFLOW_B2_APP_KEY`, `CHATFLOW_B2_BUCKET`, `CHATFLOW_B2_ENDPOINT` (secrets do Worker, staging primeiro; ver `docs/cardapio-link-b2.md`); depois testar envio real de PDF no staging e o agente do NicoChat mandando o link (o `/contexto` já traz `links`; o fluxo do NicoChat pode precisar de um passo que envie o endereço).
 - [ ] 004 tabela completa: conferir no staging com uma tabela longa; texto longo (tipo texto) ainda mostra prévia de 300 caracteres na lista (decisão do João).
 - [ ] TASK-011: corrigir a localização da instalação local do Wrangler e revisar a fixação da conta e a cobertura do texto livre. Validar o dry-run remoto com o João após a correção.

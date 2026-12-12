@@ -13,7 +13,7 @@ import { addEmpresa } from './store.js';
 import { mapa } from './mapa.js';
 import * as conhecimento from './conhecimento.js';
 import { contexto, recursosDe } from './contexto.js';
-import { fusoDe } from './tempo.js';
+import { fusoDe, parede } from './tempo.js';
 import { codigoReservaValido } from './plataforma.js';
 import { conferirSenha, ehAdm } from './usuarios.js';
 import { podeFazer } from './permissoes.js';
@@ -98,6 +98,13 @@ function quem(req, papel, auth) {
   let operador = '';
   try { operador = decodeURIComponent(req.headers['x-operador'] || ''); } catch { operador = ''; }
   return { papel, operador: operador.trim().slice(0, 60) || null };
+}
+
+// Telefone comparável: só dígitos; duas pontas batem se os 9 últimos dígitos forem iguais (ignora +55 e o zero).
+function digitosDoContato(v) { return typeof v === 'string' || typeof v === 'number' ? String(v).replace(/\D/g, '') : ''; }
+function mesmoContato(a, b) {
+  const x = digitosDoContato(a), y = digitosDoContato(b);
+  return x.length >= 8 && y.length >= 8 && x.slice(-9) === y.slice(-9);
 }
 
 // Executa a operação sobre a reserva e registra o que mudou (se mudou).
@@ -560,6 +567,34 @@ export async function tratar(req, ctx) {
       const dm = diff(antesMesa, { capacidade: editada.mesa.capacidade, reservavel: editada.mesa.reservavel, descricao: editada.mesa.descricao || '' });
       if (Object.keys(dm.depois).length) await registrar(store, { empresaId: l.id, entidade: 'mesa', entidadeId: mesaId, acao: 'editada', ...quem(req, papel, auth), ...dm });
       return resp(200, editada.mesa);
+    }
+    // Reservas do próprio cliente, para o agente do chat (a chave da empresa basta). O telefone da reserva precisa conferir com o informado.
+    //  GET /empresas/:id/reservas/minhas?contato=...  -> reservas confirmadas de hoje em diante desse telefone
+    //  POST /empresas/:id/reservas/:rid/cancelar {contato}
+    //  POST /empresas/:id/reservas/:rid/alterar {contato, data?, horario?, pessoas?, mesaId?, observacao?}
+    if (partes[0] === 'empresas' && partes[2] === 'reservas' && ((partes.length === 4 && partes[3] === 'minhas' && req.metodo === 'GET')
+      || (partes.length === 5 && (partes[4] === 'cancelar' || partes[4] === 'alterar') && req.metodo === 'POST'))) {
+      const lid = idDe(1);
+      if (!(await moduloLigado(store, lid, 'reservas'))) return resp(404, { erro: 'recurso "reservas" não habilitado para esta empresa' });
+      if (partes.length === 4) {
+        const contato = url.searchParams.get('contato') || '';
+        if (digitosDoContato(contato).length < 8) return resp(400, { erro: 'informe o telefone do cliente em contato' });
+        await empresa(store, lid);
+        const hoje = parede(ctx.agora(), ctx.fuso).data;
+        const minhas = (await store.reservaListar(lid, {})).filter((r) => r.status === 'confirmada' && r.data >= hoje && mesmoContato(r.contato, contato))
+          .sort((a, b) => (a.data + a.horario < b.data + b.horario ? -1 : 1)).map(publica);
+        return resp(200, { reservas: minhas });
+      }
+      const rid = idDe(3);
+      if (!codigoReservaValido(rid)) return resp(404, { erro: 'reserva inexistente' });
+      const b = await lerCorpo(req);
+      const atual = await store.reservaObter(lid, rid);
+      if (!atual) return resp(404, { erro: 'reserva inexistente' });
+      if (digitosDoContato(b.contato).length < 8 || !mesmoContato(atual.contato, b.contato)) return resp(403, { erro: 'o telefone informado não confere com o da reserva' });
+      const ator = quem(req, papel, auth);
+      if (partes[4] === 'cancelar') return resp(200, await mudarReserva(store, lid, rid, (tx) => cancelarReserva(tx, lid, rid), ator));
+      const r = await mudarReserva(store, lid, rid, (tx) => editarReserva(tx, lid, rid, { pessoas: b.pessoas, data: b.data, horario: b.horario, mesaId: b.mesaId, observacao: b.observacao }), ator);
+      return resp(r.status === 'indisponivel' ? 409 : 200, r);
     }
     // PATCH /empresas/:id/reservas/:rid {pessoas?,data?,horario?,mesaId?} | {status:'cancelada'|'confirmada'}; DELETE cancela
     if (partes[0] === 'empresas' && partes[2] === 'reservas' && partes.length === 4 && (req.metodo === 'PATCH' || req.metodo === 'DELETE')) {

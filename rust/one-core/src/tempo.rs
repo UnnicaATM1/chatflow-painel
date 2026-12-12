@@ -37,6 +37,16 @@ pub fn agora_minutos(ms: i64, fuso: &str) -> Res<i64> {
         .div_euclid(60))
 }
 
+/// Data de agora (AAAA-MM-DD) no fuso do negócio (espelha `parede(...).data` de `src/tempo.js`).
+pub fn data_de_agora(ms: i64, fuso: &str) -> String {
+    use chrono::Datelike;
+    let zona = zona(fuso).unwrap_or(chrono_tz::America::Sao_Paulo);
+    let t = chrono::DateTime::from_timestamp_millis(ms)
+        .unwrap_or_default()
+        .with_timezone(&zona);
+    format!("{:04}-{:02}-{:02}", t.year(), t.month(), t.day())
+}
+
 /// Data e hora de agora por extenso, no fuso do negócio (espelha `textoDeAgora` de `src/contexto.js`).
 pub fn texto_de_agora(ms: i64, fuso: &str) -> String {
     use chrono::{Datelike, Timelike};
