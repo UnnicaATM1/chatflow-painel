@@ -455,6 +455,92 @@ test('o cliente desmarca ou altera a própria reserva pelo agente, só com o tel
   fechar();
 });
 
+test('contrato das reservas do agente: telefone, mesa, capacidade, cancelada e isolamento entre empresas', async () => {
+  const mesas = (ids) => ids.map(([id, capacidade]) => ({ id, capacidade, reservavel: true }));
+  const semente = [
+    { ...SEMENTE_PADRAO[0], ambientes: [{ nome: 'salao', mesas: mesas([['S1', 4], ['S2', 4]]) }] },
+    { ...SEMENTE_PADRAO[0], id: 'empresa_2', nome: 'empresa_2', ambientes: [{ nome: 'salao', mesas: mesas([['S1', 4]]) }] },
+  ];
+  const { f, fechar } = await subir({ semente });
+  const base = (e) => `/empresas/${e}/reservas`;
+  const corpo = { data: '2099-02-10', horario: '20:00', pessoas: 2, ambiente: 'salao', nomeCliente: 'Ana', contato: '+55 (14) 98803-3996' };
+  const post = (e, chave, extra = {}) => f(base(e), { token: T.chat, method: 'POST', body: { ...corpo, ...extra }, headers: { 'Idempotency-Key': chave } });
+  const minhas = (e, contato) => f(`${base(e)}/minhas?contato=${encodeURIComponent(contato)}`, { token: T.chat });
+  const acao = (e, rid, op, c) => f(`${base(e)}/${rid}/${op}`, { token: T.chat, method: 'POST', body: c });
+  const doDia = async () => (await (await f(`${base('empresa_1')}?data=2099-02-10`, { token: T.cliente })).json());
+  const livresEm = async (e, horario, pessoas, ignorar) => {
+    const q = `/empresas/${e}/disponibilidade?data=2099-02-10&horario=${horario}&pessoas=${pessoas}` + (ignorar ? `&ignorar=${ignorar}` : '');
+    const r = await f(q, { token: T.chat });
+    assert.strictEqual(r.status, 200);
+    return (await r.json()).ambientes.flatMap((a) => a.mesas.map((m) => m.id)).sort();
+  };
+
+  const a = await (await post('empresa_1', 'k1')).json();
+  assert.strictEqual(a.status, 'confirmada');
+  const id = a.reservaId, mesaOriginal = a.reserva?.mesaId ?? (await doDia()).find((r) => r.id === id).mesaId;
+  const outra = mesaOriginal === 'S1' ? 'S2' : 'S1';
+  const atual = async () => (await doDia()).find((r) => r.id === id);
+
+  // telefone: só os 9 últimos dígitos contam; errado, curto ou ausente é recusado e a reserva não muda
+  assert.deepStrictEqual((await (await minhas('empresa_1', '014988033996')).json()).reservas.map((r) => r.id), [id]);
+  assert.deepStrictEqual((await (await minhas('empresa_1', '5514988033997')).json()).reservas, []);
+  for (const contato of ['5514988033997', '33996', '', undefined]) {
+    const antes = JSON.stringify(await atual());
+    assert.strictEqual((await acao('empresa_1', id, 'cancelar', { contato })).status, 403, `cancelar com ${contato}`);
+    assert.strictEqual((await acao('empresa_1', id, 'alterar', { contato, pessoas: 3 })).status, 403, `alterar com ${contato}`);
+    assert.strictEqual(JSON.stringify(await atual()), antes);
+  }
+  assert.strictEqual((await minhas('empresa_1', '12345')).status, 400);
+
+  // alterar horário mantém a mesa; a consulta com ignorar enxerga a própria mesa como livre
+  assert.deepStrictEqual(await livresEm('empresa_1', '20:00', 2), [outra]);
+  assert.deepStrictEqual(await livresEm('empresa_1', '20:00', 2, id), ['S1', 'S2']);
+  assert.strictEqual((await f('/empresas/empresa_1/disponibilidade?data=2099-02-10&horario=20:00&pessoas=2&ignorar=x', { token: T.chat })).status, 400);
+  const h = await acao('empresa_1', id, 'alterar', { contato: '14988033996', horario: '21:00' });
+  assert.strictEqual(h.status, 200);
+  const hr = await h.json();
+  assert.deepStrictEqual([hr.status, hr.reserva.horario, hr.reserva.mesaId], ['atualizada', '21:00', mesaOriginal]);
+
+  // troca de mesa
+  const t = await acao('empresa_1', id, 'alterar', { contato: '14988033996', mesaId: outra });
+  assert.strictEqual(t.status, 200);
+  assert.strictEqual((await t.json()).reserva.mesaId, outra);
+  assert.strictEqual((await acao('empresa_1', id, 'alterar', { contato: '14988033996', mesaId: 'NAO_EXISTE' })).status, 409);
+  assert.strictEqual((await atual()).mesaId, outra);
+
+  // pessoas acima da capacidade: 409 com opções e nada muda
+  const antes = JSON.stringify(await atual());
+  const estouro = await acao('empresa_1', id, 'alterar', { contato: '14988033996', pessoas: 5, horario: '22:00', mesaId: mesaOriginal });
+  assert.strictEqual(estouro.status, 409);
+  assert.strictEqual((await estouro.json()).status, 'indisponivel');
+  assert.strictEqual(JSON.stringify(await atual()), antes);
+
+  // isolamento: outra empresa não vê, não cancela e não altera a reserva (mesmo código, mesmo telefone)
+  assert.deepStrictEqual((await (await minhas('empresa_2', '5514988033996')).json()).reservas, []);
+  assert.strictEqual((await acao('empresa_2', id, 'cancelar', { contato: '5514988033996' })).status, 404);
+  assert.strictEqual((await acao('empresa_2', id, 'alterar', { contato: '5514988033996', pessoas: 3 })).status, 404);
+  assert.strictEqual(JSON.stringify(await atual()), antes);
+  const b2 = await (await post('empresa_2', 'k2')).json();
+  assert.strictEqual(b2.status, 'confirmada');
+  assert.deepStrictEqual((await (await minhas('empresa_1', '5514988033996')).json()).reservas.map((r) => r.id), [id]);
+
+  // cancelar libera a mesa; cancelada some da lista e não aceita novo cancelamento nem alteração
+  assert.deepStrictEqual(await livresEm('empresa_1', '21:00', 2), [mesaOriginal]);
+  const c = await acao('empresa_1', id, 'cancelar', { contato: '5514988033996' });
+  assert.strictEqual(c.status, 200);
+  assert.strictEqual((await c.json()).status, 'cancelada');
+  assert.deepStrictEqual(await livresEm('empresa_1', '21:00', 2), ['S1', 'S2']);
+  assert.deepStrictEqual((await (await minhas('empresa_1', '5514988033996')).json()).reservas, []);
+  const alterarCancelada = await acao('empresa_1', id, 'alterar', { contato: '5514988033996', pessoas: 3 });
+  assert.strictEqual(alterarCancelada.status, 409);
+  assert.strictEqual((await atual()).status, 'cancelada');
+  const denovo = await acao('empresa_1', id, 'cancelar', { contato: '5514988033996' });
+  assert.strictEqual(denovo.status, 200);
+  assert.strictEqual((await denovo.json()).status, 'cancelada');
+  assert.strictEqual((await atual()).status, 'cancelada');
+  fechar();
+});
+
 // reservaId (TASK-012): código de 8 caracteres do alfabeto sem 0, O, 1, I e L. O valor é aleatório; a régua só confere o formato.
 const CODIGO_RESERVA = /^[2-9A-HJKMNP-Z]{8}$/;
 
