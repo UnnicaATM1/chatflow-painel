@@ -344,6 +344,11 @@
     var st = useState(null), todas = st[0], setTodas = st[1]; // reservas de todas as datas (para as próximas e para as ações)
     var sr = useState(0), recarga = sr[0], setRecarga = sr[1];
     var sp = useState(false), pulou = sp[0], setPulou = sp[1];
+    var sv = useState(false), verProximas = sv[0], setVerProximas = sv[1]; // a lista de próximas reservas só aparece se a pessoa pedir
+    var sno = useState(false), novo = sno[0], setNovo = sno[1]; // modo "nova reserva escolhendo a mesa no mapa"
+    var snf = useState({ pessoas: '2', nome: '', contato: '', obs: '' }), nf = snf[0], setNf = snf[1];
+    var snm = useState(''), mesaNova = snm[0], setMesaNova = snm[1];
+    var snmsg = useState(''), msgNova = snmsg[0], setMsgNova = snmsg[1];
     useEffect(function () {
       api(p.token, 'GET', '/empresas/' + encodeURIComponent(p.empresa) + '/reservas').then(function (l) { setTodas(l); }).catch(function () { setTodas([]); });
     }, [p.empresa, p.token, recarga]);
@@ -360,6 +365,18 @@
       if (!data || !hora) return;
       api(p.token, 'GET', '/empresas/' + encodeURIComponent(p.empresa) + '/mapa?data=' + data + '&horario=' + hora).then(function (m) { setErro(''); setMapa(m); }).catch(function (e) { setErro(e.message); });
     }, [p.empresa, data, hora, p.token, recarga]);
+    var destaque = proximas.length && proximas[0].data === data && proximas[0].horario === hora ? proximas[0].mesaId : null; // a próxima reserva já abre destacada no mapa
+    function abrirNovo() { setNovo(true); setSel(null); setMesaNova(''); setMsgNova(''); setVerProximas(false); }
+    function fecharNovo() { setNovo(false); setMesaNova(''); setMsgNova(''); }
+    function confirmarNova() {
+      if (!mesaNova) { setMsgNova('Escolha uma mesa livre no mapa.'); return; }
+      setMsgNova('Salvando…');
+      api(p.token, 'POST', '/empresas/' + encodeURIComponent(p.empresa) + '/reservas', { data: data, horario: hora, pessoas: Number(nf.pessoas), mesaId: mesaNova, chave: chaveNova(), nomeCliente: nf.nome.trim() || undefined, contato: nf.contato.trim() || undefined, observacao: nf.obs.trim() || undefined })
+        .then(function (r) {
+          if (r.status === 'confirmada') { var id = mesaNova; setNovo(false); setMesaNova(''); setMsgNova(''); setNf({ pessoas: '2', nome: '', contato: '', obs: '' }); setRecarga(recarga + 1); setSel(id); }
+          else { setMsgNova('Essa mesa acabou de ser reservada. Escolha outra.'); setMesaNova(''); setRecarga(recarga + 1); }
+        }).catch(function (e) { setMsgNova(e.status === 409 ? 'A mesa não comporta essas pessoas ou já está ocupada nesse horário. Escolha outra.' : e.message); });
+    }
     var mesa = null;
     if (mapa && sel) mapa.forEach(function (a) { a.mesas.forEach(function (m) { if (m.id === sel) mesa = Object.assign({ ambiente: a.ambiente }, m); }); });
     var reservaDaMesa = mesa && mesa.reserva ? (todas || []).filter(function (r) { return r.status === 'confirmada' && r.data === data && r.mesaId === mesa.id && r.horario === mesa.reserva.horario; })[0] : null;
@@ -368,7 +385,11 @@
         h('div', { className: 'k1-row' }, h('h2', null, 'Mapa de mesas'),
           h('input', { type: 'date', value: data, 'aria-label': 'Data', onChange: function (e) { setData(e.target.value); } }),
           h('input', { type: 'time', value: hora, 'aria-label': 'Horário', onChange: function (e) { setHora(e.target.value); } })),
-        proximas.length > 0 && h('div', { className: 'k1-stack' }, h('div', { className: 'rotulo' }, 'Próximas reservas (clique para ver no mapa)'),
+        h('div', { className: 'k1-row' },
+          !novo && h(K.Button, { onClick: abrirNovo }, '+ Nova reserva'),
+          proximas.length > 0 && !novo && h(K.Button, { variant: 'secondary', 'aria-expanded': String(verProximas), onClick: function () { setVerProximas(!verProximas); } }, (verProximas ? 'Esconder' : 'Ver') + ' próximas reservas (' + proximas.length + ')')),
+        novo && h('div', { className: 'rotulo' }, 'Nova reserva: escolha a data e o horário acima, informe os dados e toque numa mesa livre do mapa.'),
+        verProximas && proximas.length > 0 && h('div', { className: 'k1-stack' }, h('div', { className: 'rotulo' }, 'Próximas reservas (clique para ver no mapa)'),
           h('div', { className: 'k1-row' }, proximas.slice(0, 8).map(function (r) {
             return h(K.Button, { key: r.id, variant: r.data === data && r.horario === hora ? 'primary' : 'secondary', onClick: function () { setData(r.data); setHora(r.horario); } },
               br(r.data) + ' ' + r.horario + ' · ' + r.mesaId + (r.nomeCliente ? ' · ' + r.nomeCliente : ''));
@@ -378,14 +399,26 @@
         mapa && mapa.map(function (a) {
           return h('div', { key: a.ambiente }, h('div', { className: 'rotulo', style: { marginBottom: 8 } }, a.ambiente),
             h('div', { className: 'mesas' }, a.mesas.map(function (m) {
-              return h('button', { key: m.id, type: 'button', className: 'mesa', 'data-situacao': m.situacao, 'aria-pressed': String(sel === m.id), onClick: function () { setSel(m.id); } },
+              var pressionada = novo ? mesaNova === m.id : sel === m.id;
+              var bloqueada = novo && (m.situacao !== 'livre' || m.capacidade < Number(nf.pessoas));
+              return h('button', { key: m.id, type: 'button', className: 'mesa', 'data-situacao': m.situacao, 'data-destaque': String(destaque === m.id && !novo), disabled: bloqueada, 'aria-pressed': String(pressionada),
+                onClick: function () { if (novo) { setMesaNova(m.id); setMsgNova(''); } else setSel(m.id); } },
                 h('b', null, m.id), m.capacidade + ' lugares · ' + (m.situacao === 'reservada' ? 'reservada' : 'livre'));
             })));
         })),
       h('aside', { className: 'painel k1-stack' },
-        h('h2', null, 'Detalhe da mesa'),
-        !mesa && h(K.EmptyState, null, 'Selecione uma mesa.'),
-        mesa && h('div', { className: 'k1-stack' },
+        h('h2', null, novo ? 'Nova reserva' : 'Detalhe da mesa'),
+        novo && h('div', { className: 'k1-stack' },
+          h('div', null, 'Data: ', h('b', { className: 'mono' }, br(data)), ' · Horário: ', h('b', { className: 'mono' }, hora)),
+          h('label', { className: 'k1-row' }, 'Pessoas', h('input', { type: 'number', min: 1, value: nf.pessoas, style: { width: 80 }, 'aria-label': 'Pessoas', onChange: function (e) { setNf(Object.assign({}, nf, { pessoas: e.target.value })); setMesaNova(''); } })),
+          h('input', { type: 'text', value: nf.nome, maxLength: 80, placeholder: 'Nome do cliente (opcional)', 'aria-label': 'Nome do cliente', onChange: function (e) { setNf(Object.assign({}, nf, { nome: e.target.value })); } }),
+          h('input', { type: 'text', value: nf.contato, maxLength: 40, placeholder: 'Telefone ou e-mail (opcional)', 'aria-label': 'Contato do cliente', onChange: function (e) { setNf(Object.assign({}, nf, { contato: e.target.value })); } }),
+          h('input', { type: 'text', value: nf.obs, maxLength: 300, placeholder: 'Observação (opcional)', 'aria-label': 'Observação da reserva', onChange: function (e) { setNf(Object.assign({}, nf, { obs: e.target.value })); } }),
+          h('div', null, 'Mesa: ', h('b', { className: 'mono' }, mesaNova || 'toque numa mesa livre no mapa')),
+          msgNova && h('div', { role: 'status', className: /Salvando/.test(msgNova) ? 'rotulo' : 'erro' }, msgNova),
+          h('div', { className: 'k1-row' }, h(K.Button, { disabled: !mesaNova || Number(nf.pessoas) < 1, onClick: confirmarNova }, 'Confirmar reserva'), h(K.Button, { variant: 'ghost', onClick: fecharNovo }, 'Cancelar'))),
+        !novo && !mesa && h(K.EmptyState, null, 'Selecione uma mesa.'),
+        !novo && mesa && h('div', { className: 'k1-stack' },
           h('div', { className: 'mono', style: { fontSize: 20, fontWeight: 700 } }, mesa.id),
           h('div', null, mesa.ambiente + ' · ' + mesa.capacidade + ' lugares'),
           mesa.descricao && h('div', { style: { color: 'var(--ink-muted)', overflowWrap: 'anywhere' } }, mesa.descricao),

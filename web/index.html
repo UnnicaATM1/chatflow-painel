@@ -31,6 +31,8 @@
   .mesa-campo-descricao input { flex: 1; min-width: 0; }
   .mesa[data-situacao="reservada"] { border-left-color: var(--status-pendente); background: var(--surface-sunken); }
   .mesa[aria-pressed="true"] { outline: 2px solid var(--brand-500); }
+.mesa[data-destaque="true"] { border-left-color: var(--status-pendente); box-shadow: 0 0 0 2px var(--status-pendente); }
+.mesa:disabled { opacity: .45; cursor: not-allowed; }
   .mesa:focus-visible { outline: 2px solid var(--brand-500); outline-offset: 2px; }
   .grade { display: grid; grid-template-columns: 1fr 280px; gap: var(--space-4); }
   @media (max-width: 760px) { .pagina { padding: var(--space-4); } .grade { grid-template-columns: 1fr; } }
