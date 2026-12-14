@@ -17,6 +17,10 @@ const mod = () => import('../scripts/espelhar-para-teste.mjs');
 const configPath = join(raiz, 'wrangler.jsonc');
 const bancosReais = async () => (await mod()).lerBancos(readFileSync(join(raiz, 'wrangler.jsonc'), 'utf8'));
 
+// Conta Cloudflare sintética: o wrangler.jsonc do projeto não traz account_id, então a referência vem da variável ESPERADO.
+const CONTA = 'a1'.repeat(16);
+const ENV_OK = { CLOUDFLARE_ACCOUNT_ID: CONTA, CHATFLOW_CLOUDFLARE_ACCOUNT_ID_ESPERADO: CONTA };
+
 const PII = { nome: 'Maria Teste Silvério', contato: '+55 11 90000-1234', obs: 'alergia a amendoim, aniversário' };
 const hashSenha = 'a'.repeat(64);
 
@@ -107,6 +111,7 @@ function criarAmbiente({ testeAntigo = true, migracoesTeste, semMigracoesProd = 
   const executar = async (args, opcoes) => {
     chamadas.push(args);
     assert.equal(opcoes?.cwd, raiz, 'o wrangler roda na raiz do projeto');
+    assert.equal(opcoes?.conta, CONTA, 'o processo recebe a conta validada');
     const arquivo = args[args.indexOf('--file') + 1];
     if (args[1] === 'export') {
       writeFileSync(args[args.indexOf('--output') + 1], exportar(args[2] === 'chatflow-prod' ? prod : staging));
@@ -168,7 +173,7 @@ test('a trava lê o banco de teste do wrangler.jsonc e recusa qualquer outro des
   ];
   for (const [argv, padrao] of recusados) {
     const amb = criarAmbiente();
-    await assert.rejects(() => espelhar({ configPath, cwd: raiz, argv, bancos, executar: amb.executar }), (e) => e instanceof ErroTrava && padrao.test(e.message), JSON.stringify(argv));
+    await assert.rejects(() => espelhar({ configPath, cwd: raiz, env: ENV_OK, argv, bancos, executar: amb.executar }), (e) => e instanceof ErroTrava && padrao.test(e.message), JSON.stringify(argv));
     assert.equal(amb.chamadas.length, 0, `nenhum comando para ${JSON.stringify(argv)}`);
   }
   assert.deepEqual(validarArgumentos(['--destino', 'chatflow-staging', '--backup-dir', pasta], bancos), { destino: 'chatflow-staging', gravar: false, completo: false, backupDir: pasta });
@@ -210,7 +215,7 @@ test('dry-run (padrão): lê produção e teste, mostra as contagens e não grav
   const amb = criarAmbiente();
   const pasta = pastaTemp(t);
   const antes = tudoDoBanco(amb.staging);
-  const r = await espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--backup-dir', pasta], bancos, executar: amb.executar });
+  const r = await espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--backup-dir', pasta], bancos, executar: amb.executar });
   assert.equal(r.modo, 'dry-run');
   assert.equal(tudoDoBanco(amb.staging), antes, 'o teste não mudou');
   assert.equal(r.backup, null);
@@ -234,7 +239,7 @@ test('--gravar anonimiza por padrão: o texto original não fica em lugar nenhum
   const amb = criarAmbiente();
   const pasta = pastaTemp(t);
   const revisaoAntes = q(amb.staging, 'SELECT revisao FROM chatflow_revisao')[0]?.revisao;
-  const r = await espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: amb.executar, agora: Date.parse('2026-12-08T12:00:00Z') });
+  const r = await espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: amb.executar, agora: Date.parse('2026-12-08T12:00:00Z') });
   assert.equal(r.modo, 'gravado');
   assert.ok(r.tabelas.every((x) => x.origem === x.destinoDepois), JSON.stringify(r.tabelas));
   // anonimização: nada do cliente real em tabela alguma do destino
@@ -288,7 +293,7 @@ test('--completo preserva os dados do cliente e avisa que dado pessoal real foi 
   const bancos = await bancosReais();
   const amb = criarAmbiente();
   const pasta = pastaTemp(t);
-  const r = await espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--gravar', '--completo', '--backup-dir', pasta], bancos, executar: amb.executar });
+  const r = await espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--gravar', '--completo', '--backup-dir', pasta], bancos, executar: amb.executar });
   const reserva = q(amb.staging, "SELECT nome_cliente, contato, observacao FROM reservas WHERE id = 'r1'")[0];
   assert.deepEqual(reserva, { nome_cliente: PII.nome, contato: PII.contato, observacao: PII.obs });
   assert.ok(q(amb.staging, "SELECT evento FROM historico WHERE entidade_id = 'AAAAAAAA'")[0].evento.includes(PII.nome));
@@ -303,9 +308,9 @@ test('rodar de novo não duplica nada e dá as mesmas contagens', async (t) => {
   const amb = criarAmbiente();
   const pasta = pastaTemp(t);
   const argv = ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta];
-  await espelhar({ configPath, cwd: raiz, argv, bancos, executar: amb.executar, agora: 1_000_000 });
+  await espelhar({ configPath, cwd: raiz, env: ENV_OK, argv, bancos, executar: amb.executar, agora: 1_000_000 });
   const depois1 = foto(amb.staging);
-  const r2 = await espelhar({ configPath, cwd: raiz, argv, bancos, executar: amb.executar, agora: 2_000_000 });
+  const r2 = await espelhar({ configPath, cwd: raiz, env: ENV_OK, argv, bancos, executar: amb.executar, agora: 2_000_000 });
   assert.ok(r2.tabelas.every((x) => x.origem === x.destinoAntes && x.origem === x.destinoDepois), JSON.stringify(r2.tabelas));
   assert.equal(foto(amb.staging), depois1);
   assert.equal(readdirSync(pasta).length, 2, 'um backup por execução');
@@ -318,7 +323,7 @@ test('contagem divergente: o teste é restaurado ao estado anterior e o erro diz
   const pasta = pastaTemp(t);
   const antes = foto(amb.staging);
   amb.ganchos.aposImportar = (db) => db.exec("DELETE FROM membro_empresas"); // simula perda no meio do caminho
-  await assert.rejects(() => espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: amb.executar }),
+  await assert.rejects(() => espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: amb.executar }),
     /contagens divergem \(membro_empresas esperado 1 obtido 0\).*restaurado ao estado anterior/);
   amb.ganchos.aposImportar = null;
   assert.equal(foto(amb.staging), antes, 'voltou ao que era (inclusive o histórico do teste antigo)');
@@ -339,13 +344,13 @@ test('falha do comando de importação também restaura; e migrações diferente
     return amb.executar(args, opcoes);
   };
   const antes = foto(amb.staging);
-  await assert.rejects(() => espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: quebrado }),
+  await assert.rejects(() => espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: quebrado }),
     /wrangler d1 execute falhou.*restaurado ao estado anterior/);
   assert.equal(foto(amb.staging), antes);
 
   const velho = criarAmbiente({ migracoesTeste: 3, testeAntigo: false });
   const antesVelho = tudoDoBanco(velho.staging);
-  await assert.rejects(() => espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: velho.executar }), /migrações do teste .* diferem/);
+  await assert.rejects(() => espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: velho.executar }), /migrações do teste .* diferem/);
   assert.equal(tudoDoBanco(velho.staging), antesVelho);
   assert.ok(velho.chamadas.every((c) => !c.includes('--yes')), 'nada foi importado');
 });
@@ -371,7 +376,7 @@ test('rollback com cascata: usuario_empresas e idempotencia voltam e as contagen
   assert.equal(contagem(amb.staging, 'usuario_empresas'), 1);
   assert.equal(contagem(amb.staging, 'idempotencia'), 2);
   amb.ganchos.aposImportar = (db) => { assert.equal(contagem(db, 'idempotencia'), 0, 'a cascata apagou'); db.exec('DELETE FROM mesas'); };
-  await assert.rejects(() => espelhar({ configPath, cwd: raiz, argv, bancos, executar: amb.executar }), /contagens divergem \(mesas esperado 1 obtido 0\).*restaurado ao estado anterior e as contagens conferem/);
+  await assert.rejects(() => espelhar({ configPath, cwd: raiz, env: ENV_OK, argv, bancos, executar: amb.executar }), /contagens divergem \(mesas esperado 1 obtido 0\).*restaurado ao estado anterior e as contagens conferem/);
   amb.ganchos.aposImportar = null;
   assert.equal(foto(amb.staging), antes, 'tudo de volta, inclusive as tabelas apagadas por cascata');
   assert.equal(contagem(amb.staging, 'usuario_empresas'), 1);
@@ -383,7 +388,7 @@ test('rollback com cascata: usuario_empresas e idempotencia voltam e as contagen
   const amb2 = criarAmbiente();
   amb2.ganchos.aposImportar = (db) => db.exec('DELETE FROM mesas');
   amb2.ganchos.aposRestaurar = (db) => db.exec('DELETE FROM usuario_empresas');
-  await assert.rejects(() => espelhar({ configPath, cwd: raiz, argv, bancos, executar: amb2.executar }), (e) => {
+  await assert.rejects(() => espelhar({ configPath, cwd: raiz, env: ENV_OK, argv, bancos, executar: amb2.executar }), (e) => {
     assert.match(e.message, /restauração automática NÃO foi confirmada \(contagens da restauração divergem \(usuario_empresas esperado 1 obtido 0\)\)/);
     assert.doesNotMatch(e.message, /foi restaurado ao estado anterior/);
     assert.match(e.message, /restaure à mão com o backup/);
@@ -397,11 +402,11 @@ test('sem d1_migrations no export da produção: --gravar é recusado sem altera
   const pasta = pastaTemp(t);
   const amb = criarAmbiente({ semMigracoesProd: true });
   const antes = tudoDoBanco(amb.staging);
-  await assert.rejects(() => espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: amb.executar }), (e) => e instanceof ErroTrava && /d1_migrations/.test(e.message));
+  await assert.rejects(() => espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: amb.executar }), (e) => e instanceof ErroTrava && /d1_migrations/.test(e.message));
   assert.equal(tudoDoBanco(amb.staging), antes);
   assert.ok(amb.chamadas.every((c) => c[2] === 'chatflow-prod' || c.includes('--json')), 'nem backup nem importação');
   assert.deepEqual(readdirSync(pasta), []);
-  const seco = await espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--backup-dir', pasta], bancos, executar: criarAmbiente({ semMigracoesProd: true }).executar });
+  const seco = await espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--backup-dir', pasta], bancos, executar: criarAmbiente({ semMigracoesProd: true }).executar });
   assert.ok(seco.avisos.some((a) => /d1_migrations.*seria recusado/.test(a)));
 });
 
@@ -413,7 +418,7 @@ test('config divergente ou ausente: nenhum comando roda', async (t) => {
   writeFileSync(outro, JSON.stringify({ d1_databases: [{ database_name: 'chatflow-prod', database_id: 'x1' }], env: { staging: { d1_databases: [{ database_name: 'chatflow-staging', database_id: 'x2' }] } } }));
   for (const cfg of [outro, join(pasta, 'nao-existe.jsonc'), 'wrangler.jsonc', undefined]) {
     const amb = criarAmbiente();
-    await assert.rejects(() => espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--backup-dir', pasta], bancos, executar: amb.executar, configPath: cfg }), ErroTrava, String(cfg));
+    await assert.rejects(() => espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--backup-dir', pasta], bancos, executar: amb.executar, configPath: cfg }), ErroTrava, String(cfg));
     assert.equal(amb.chamadas.length, 0);
   }
 });
@@ -425,7 +430,7 @@ test('anonimização: evento com JSON inválido ou que não é objeto é RECUSAD
   for (const evento of ['{"depois":{"nomeCliente":"Fulano Quebrado"', 'não é json', '"texto solto com Fulano Quebrado"', '[1,2]', 'null', '']) {
     const amb = criarAmbiente({ eventos: [['editada', evento]] });
     const antes = tudoDoBanco(amb.staging);
-    await assert.rejects(() => espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: amb.executar }), /evento do histórico seq \d+ n.o é (JSON válido|um objeto JSON): recusado/, evento);
+    await assert.rejects(() => espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: amb.executar }), /evento do histórico seq \d+ n.o é (JSON válido|um objeto JSON): recusado/, evento);
     assert.equal(tudoDoBanco(amb.staging), antes, 'teste intacto');
     assert.ok(amb.chamadas.every((c) => c[1] === 'export' ? c[2] === 'chatflow-prod' : c.includes('--json')), 'nada importado');
     assert.deepEqual(readdirSync(pasta), []);
@@ -433,7 +438,7 @@ test('anonimização: evento com JSON inválido ou que não é objeto é RECUSAD
   assert.throws(() => anonimizar({ reservas: [], historico: [{ seq: 7, evento: '{' }] }), ErroAnonimizacao);
   // com --completo o evento é copiado como está (decisão do dono)
   const amb = criarAmbiente({ eventos: [['editada', 'texto cru']] });
-  await espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--gravar', '--completo', '--backup-dir', pasta], bancos, executar: amb.executar });
+  await espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--gravar', '--completo', '--backup-dir', pasta], bancos, executar: amb.executar });
   assert.equal(q(amb.staging, "SELECT count(*) AS n FROM historico WHERE evento = 'texto cru'")[0].n, 1);
 });
 
@@ -454,7 +459,7 @@ test('anonimização: todas as formas conhecidas do evento (aninhadas, outras gr
   ];
   const amb = criarAmbiente({ eventos });
   amb.prod.exec(`UPDATE reservas SET nome_cliente = '${V.n1.replace(/'/g, "''")}', observacao = '${V.o1}' WHERE id = 'r1'`);
-  await espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: amb.executar });
+  await espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: amb.executar });
   const dump = tudoDoBanco(amb.staging);
   const formas = (v) => [String(v), JSON.stringify(String(v)).slice(1, -1), JSON.stringify(JSON.stringify(String(v))).slice(1, -1).replace(/^\\"|\\"$/g, ''), JSON.stringify(String(v)).slice(1, -1).replace(/\\\\/g, '\\\\\\\\')];
   for (const v of Object.values(V)) for (const forma of formas(v)) assert.ok(!dump.includes(forma), `"${forma}" sobrou no teste`);
@@ -481,7 +486,7 @@ test('anonimização: todas as formas conhecidas do evento (aninhadas, outras gr
   const amb2 = criarAmbiente({ eventos: [['editada', e({ depois: { nomeCliente: 'Hortênsia Vazada' }, resumo: 'pedido de Hortênsia Vazada confirmado' })]] });
   amb2.prod.exec("UPDATE reservas SET nome_cliente = 'Hortênsia Vazada' WHERE id = 'r1'");
   const antes2 = tudoDoBanco(amb2.staging);
-  await assert.rejects(() => espelhar({ configPath, cwd: raiz, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: amb2.executar }), /dado de cliente restou fora dos campos anonimizados/);
+  await assert.rejects(() => espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta], bancos, executar: amb2.executar }), /dado de cliente restou fora dos campos anonimizados/);
   assert.equal(tudoDoBanco(amb2.staging), antes2);
 });
 
@@ -533,4 +538,95 @@ test('localizarWrangler: resolve via wrangler/package.json e o campo bin, sem in
   writeFileSync(join(pacoteGlobal, 'package.json'), JSON.stringify({ name: 'wrangler', bin: { wrangler: './bin/wrangler.js' } }));
   writeFileSync(join(pacoteGlobal, 'bin', 'wrangler.js'), '//');
   assert.equal(localizarWrangler(vazia, { path: ['', join(global, 'bin-global')].join(require('node:path').delimiter) }), join(pacoteGlobal, 'bin', 'wrangler.js'));
+});
+
+test('conta explícita e coerente com produção, staging e variável antiga', async () => {
+  const { validarConta } = await mod();
+  const id = 'a'.repeat(32);
+  const outro = 'b'.repeat(32);
+  const env = { CLOUDFLARE_ACCOUNT_ID: id };
+  assert.doesNotThrow(() => validarConta({ account_id: id }, env));
+  for (const valor of [undefined, ' ', id.slice(1), 'z'.repeat(32)]) {
+    assert.throws(() => validarConta({}, { CLOUDFLARE_ACCOUNT_ID: valor }), /CLOUDFLARE_ACCOUNT_ID/);
+  }
+  for (const config of [{ account_id: outro }, { env: { staging: { account_id: outro } } }]) {
+    assert.throws(() => validarConta(config, env), /divergentes/);
+  }
+  assert.throws(() => validarConta({ account_id: id }, { ...env, CF_ACCOUNT_ID: outro }), /divergentes/);
+  assert.equal(validarConta({ account_id: id }, env), id, 'devolve a conta validada');
+});
+
+test('texto livre reconhece nomes curtos isolados, variação de caixa, acentos e espaços', async () => {
+  const { valoresRestantes } = await mod();
+  const dados = { reservas: [], historico: [{ evento: JSON.stringify({ resumo: 'Para ANA, falar com JOAO   LOPES.' }) }] };
+  assert.equal(valoresRestantes(dados, new Set(['Ana', 'João Lopes'])), 2);
+  assert.equal(valoresRestantes(dados, new Set(['Ara', 'Lop'])), 0);
+});
+
+test('conta: sem referência do projeto ou com ID diferente, espelhar() recusa com ZERO comandos e destino intacto', async (t) => {
+  const { espelhar, ErroTrava } = await mod();
+  const bancos = await bancosReais();
+  const pasta = pastaTemp(t);
+  const outra = 'b2'.repeat(16);
+  const casos = [
+    [{ CLOUDFLARE_ACCOUNT_ID: CONTA }, /sem conta Cloudflare esperada/], // qualquer ID de 32 hex sem referência: recusado
+    [{ CLOUDFLARE_ACCOUNT_ID: outra, CHATFLOW_CLOUDFLARE_ACCOUNT_ID_ESPERADO: CONTA }, /divergentes/],
+    [{ CLOUDFLARE_ACCOUNT_ID: CONTA, CHATFLOW_CLOUDFLARE_ACCOUNT_ID_ESPERADO: CONTA, CF_ACCOUNT_ID: outra }, /divergentes/],
+    [{ CLOUDFLARE_ACCOUNT_ID: CONTA, CHATFLOW_CLOUDFLARE_ACCOUNT_ID_ESPERADO: 'curto' }, /inválida/],
+    [{ CHATFLOW_CLOUDFLARE_ACCOUNT_ID_ESPERADO: CONTA }, /CLOUDFLARE_ACCOUNT_ID/],
+    [{}, /CLOUDFLARE_ACCOUNT_ID/],
+  ];
+  for (const [env, padrao] of casos) {
+    for (const flags of [[], ['--gravar']]) {
+      const amb = criarAmbiente();
+      const antes = tudoDoBanco(amb.staging);
+      await assert.rejects(() => espelhar({ configPath, cwd: raiz, env, argv: ['--destino', 'chatflow-staging', ...flags, '--backup-dir', join(pasta, 'bk')], bancos, executar: amb.executar }),
+        (e) => e instanceof ErroTrava && padrao.test(e.message), JSON.stringify(env));
+      assert.equal(amb.chamadas.length, 0, 'nenhum comando executado');
+      assert.equal(tudoDoBanco(amb.staging), antes, 'teste intacto');
+      assert.ok(!existsSync(join(pasta, 'bk')), 'nem a pasta de backup foi criada');
+    }
+  }
+  // o executor real também não inicia o wrangler sem conta validada
+  const { executarWranglerReal } = await mod();
+  await assert.rejects(() => executarWranglerReal(['d1', 'export', 'chatflow-prod', '--remote'], { cwd: raiz }), /conta Cloudflare não validada/);
+});
+
+test('texto livre: telefone só no resumo ou com outra pontuação NÃO chega ao teste (recusa com destino intacto)', async (t) => {
+  const { espelhar, anonimizar, valoresRestantes, textoLivreSuspeito } = await mod();
+  const bancos = await bancosReais();
+  const pasta = pastaTemp(t);
+  const e = (o) => JSON.stringify(o);
+  const argv = ['--destino', 'chatflow-staging', '--gravar', '--backup-dir', pasta];
+  const recusas = [
+    // mesmo número do contato da reserva, escrito de outro jeito num campo livre
+    [e({ depois: { contato: PII.contato }, resumo: 'cliente ligou do 11900001234' }), /restou fora dos campos anonimizados/],
+    [e({ depois: { contato: PII.contato }, anotacao: 'ligar para (11) 9.0000-1234' }), /restou fora dos campos anonimizados/],
+    [e({ depois: { contato: PII.contato }, anotacao: 'wpp 55 11 90000 1234' }), /restou fora dos campos anonimizados/],
+    // telefone que NÃO está em nenhum campo reconhecido: não há original para comparar, o padrão de telefone pega
+    [e({ depois: { pessoas: 3 }, anotacao: 'retornar para +55 (21) 97777-6666' }), /telefone em campo livre/],
+    [e({ depois: { pessoas: 3 }, lista: ['ok', { x: '21 977776666' }] }), /telefone em campo livre/],
+    // chave que por nome carrega dado de cliente fora das reconhecidas
+    [e({ depois: { nome_do_cliente: 'Beatriz Fora Do Campo' } }), /campo livre de cliente fora dos reconhecidos/],
+    [e({ depois: { resumo: 'pedido da Beatriz' } }), /campo livre de cliente fora dos reconhecidos/],
+    [e({ depois: { telefone_alt: 'sem numero' } }), /campo livre de cliente fora dos reconhecidos/],
+  ];
+  for (const [evento, padrao] of recusas) {
+    const amb = criarAmbiente({ eventos: [['editada', evento]] });
+    const antes = tudoDoBanco(amb.staging);
+    await assert.rejects(() => espelhar({ configPath, cwd: raiz, env: ENV_OK, argv, bancos, executar: amb.executar }), padrao, evento);
+    assert.equal(tudoDoBanco(amb.staging), antes, 'teste intacto');
+    assert.ok(amb.chamadas.every((c) => (c[1] === 'export' ? c[2] === 'chatflow-prod' : c.includes('--json'))), 'nada importado');
+  }
+  // a mensagem de recusa nunca repete o dado real
+  const amb = criarAmbiente({ eventos: [['editada', e({ depois: { pessoas: 3 }, anotacao: 'retornar para +55 (21) 97777-6666' })]] });
+  await assert.rejects(() => espelhar({ configPath, cwd: raiz, env: ENV_OK, argv, bancos, executar: amb.executar }), (erro) => !/97777|6666/.test(erro.message));
+  // eventos normais (datas, horas, ids numéricos, substitutos) não são falso positivo
+  const limpo = anonimizar({ reservas: [], historico: [{ seq: 1, entidade: 'reserva', evento: e({ acao: 'editada', quando: '2026-12-10T20:00:00.000Z', depois: { data: '2026-12-10', horario: '20:00', pessoas: 2, inicio: 1765396800000, nomeCliente: 'Fulano', contato: '11900001234' }, usuarioNome: 'Equipe' }) }] });
+  assert.deepEqual(textoLivreSuspeito(limpo.dados), []);
+  assert.equal(valoresRestantes(limpo.dados, limpo.originais), 0);
+  // com --completo a decisão é do dono: copia como está
+  const completo = criarAmbiente({ eventos: [['editada', e({ depois: { pessoas: 3 }, anotacao: 'retornar para +55 (21) 97777-6666' })]] });
+  await espelhar({ configPath, cwd: raiz, env: ENV_OK, argv: [...argv, '--completo'], bancos, executar: completo.executar });
+  assert.equal(q(completo.staging, "SELECT count(*) AS n FROM historico WHERE evento LIKE '%97777-6666%'")[0].n, 1);
 });

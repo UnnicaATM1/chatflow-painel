@@ -179,6 +179,30 @@ const chaveCliente = (k) => {
   return n === 'observacoes' ? 'observacao' : n;
 };
 export class ErroAnonimizacao extends Error {}
+const soDigitos = (s) => String(s).replace(/\D/g, '');
+
+// Campos livres de EVENTO DE RESERVA fora dos reconhecidos (nomeCliente/contato/observacao): um telefone escrito neles, com qualquer
+// pontuação, ou uma chave que por nome carrega dado de cliente (telefone, cliente, resumo, mensagem...) com texto, não pode ir ao teste.
+// Datas e horas ISO são descontadas antes de procurar o telefone. Devolve descrições SEM o valor (nunca repete dado real).
+const CHAVE_LIVRE_DE_CLIENTE = /(telefone|celular|whats|fone|phone|cliente|resumo|mensagem|texto|descricao|comentario|nota|detalhe|email)/;
+const TELEFONE = /\+?\d(?:[\s().-]{0,2}\d){7,}/;
+const semDatas = (t) => t.replace(/\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/g, ' ').replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ');
+export function textoLivreSuspeito(copia) {
+  const achados = [];
+  const visitar = (v, chave, seq) => {
+    if (Array.isArray(v)) { for (const x of v) visitar(x, chave, seq); return; }
+    if (v && typeof v === 'object') { for (const [k, x] of Object.entries(v)) visitar(x, k, seq); return; }
+    if (typeof v !== 'string' || v === '' || Object.values(SUBSTITUTOS).includes(v)) return;
+    const nome = String(chave).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[_\s-]/g, '').toLowerCase();
+    if (TELEFONE.test(semDatas(v))) achados.push(`evento seq ${seq}: telefone em campo livre (${chave})`);
+    else if (CHAVE_LIVRE_DE_CLIENTE.test(nome) && SUBSTITUTOS[chaveCliente(chave)] === undefined) achados.push(`evento seq ${seq}: campo livre de cliente fora dos reconhecidos (${chave})`);
+  };
+  for (const h of copia.historico) {
+    if (h.entidade !== 'reserva') continue;
+    visitar(JSON.parse(h.evento), '', h.seq);
+  }
+  return achados;
+}
 
 function textos(valor, saida) {
   if (typeof valor === 'string') { if (valor !== '') saida.add(valor); } else if (valor && typeof valor === 'object') for (const v of Object.values(valor)) textos(v, saida);
@@ -225,8 +249,20 @@ export function valoresRestantes(copia, originais) {
     for (const [k, v] of Object.entries(h)) { if (k === 'evento') textos(JSON.parse(v), folhas); else textos(v, folhas); }
   }
   const substitutos = Object.values(SUBSTITUTOS);
-  const todos = [...folhas].map((f) => substitutos.reduce((x, sub) => x.split(sub).join(''), f));
-  return [...originais].filter((o) => !substitutos.includes(o) && (folhas.has(o) || (o.length >= 4 && todos.some((f) => f.includes(o))))).length;
+  const normalizar = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const todos = [...folhas].filter((f) => !substitutos.includes(f)).map(normalizar);
+  const digitosDasFolhas = [...folhas].filter((f) => !substitutos.includes(f)).map(soDigitos);
+  const palavras = new Set(todos.flatMap((f) => f.match(/[\p{L}\p{N}]+/gu) ?? []));
+  return [...originais].filter((o) => {
+    const termo = normalizar(o);
+    if (!termo) return false;
+    if (folhas.has(o) && !substitutos.includes(o)) return true;
+    // Telefone: compara por dígitos (os 9 últimos, como o sistema), então pontuação, DDI e espaços diferentes não escondem o número.
+    const d = soDigitos(o);
+    if (d.length >= 8) { const fim = d.slice(-9); if (digitosDasFolhas.some((f) => f.includes(fim))) return true; }
+    if (termo.length < 4) return /^\p{L}+$/u.test(termo) && palavras.has(termo);
+    return todos.some((f) => f.includes(termo));
+  }).length;
 }
 
 // ---------- geração do SQL de importação
@@ -312,11 +348,14 @@ export function localizarWrangler(raiz, { path = process.env.PATH } = {}) {
 // Mensagens nossas (caminhos, nomes de tabela): só tiramos códigos de controle.
 const semControle = (t) => String(t).replace(/[\u0000-\u001f]/g, ' ');
 
-export function executarWranglerReal(args, { cwd } = {}) {
+export function executarWranglerReal(args, { cwd, conta } = {}) {
   return new Promise((resolver, rejeitar) => {
     let bin;
+    if (!/^[a-f0-9]{32}$/i.test(conta ?? '')) { rejeitar(new ErroTrava('conta Cloudflare não validada: o wrangler não foi iniciado')); return; }
     try { bin = localizarWrangler(cwd ?? process.cwd()); } catch (e) { rejeitar(e); return; }
-    const filho = spawn(process.execPath, [bin, ...args], { cwd, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    // O processo recebe SÓ a conta validada (as duas variáveis que o wrangler lê), nunca outra herdada do ambiente.
+    const env = { ...process.env, CLOUDFLARE_ACCOUNT_ID: conta, CF_ACCOUNT_ID: conta };
+    const filho = spawn(process.execPath, [bin, ...args], { cwd, env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     filho.stdout.on('data', (d) => { stdout += d; });
@@ -341,13 +380,15 @@ function lerMigracoes(stdout) {
 
 // Espelha produção -> teste. `executar(args, { cwd })` recebe os argumentos do wrangler e devolve { stdout }; nos testes é um dublê.
 // `configPath`: wrangler.jsonc absoluto (relido e conferido contra `bancos`); `cwd`: raiz do projeto.
-export async function espelhar({ argv, bancos, executar, configPath, cwd = process.cwd(), agora = Date.now() }) {
+export async function espelhar({ argv, bancos, executar, configPath, cwd = process.cwd(), agora = Date.now(), env = process.env }) {
   const opcoes = validarArgumentos(argv, bancos); // antes de qualquer comando
   if (!configPath || !isAbsolute(configPath) || !existsSync(configPath)) throw new ErroTrava('o wrangler.jsonc (--config) não foi informado em caminho absoluto ou não existe');
   const relido = lerBancos(readFileSync(configPath, 'utf8'));
   for (const k of ['producao', 'teste', 'producaoId', 'testeId']) if (relido[k] !== bancos[k]) throw new ErroTrava(`o wrangler.jsonc em ${configPath} não confere com os bancos validados (${k}): recusado`);
+  // A conta Cloudflare também é conferida AQUI, antes do primeiro comando (e antes de criar a pasta de backup): ela é passada ao processo.
+  const conta = validarConta(JSON.parse(removerComentariosJsonc(readFileSync(configPath, 'utf8'))), env);
   const pastaBackup = resolve(cwd, opcoes.backupDir);
-  const run = async (args) => { const completo = [...args, '--config', configPath]; conferirComando(completo, bancos, configPath); return executar(completo, { cwd }); };
+  const run = async (args) => { const completo = [...args, '--config', configPath]; conferirComando(completo, bancos, configPath); return executar(completo, { cwd, conta }); };
   const marca = new Date(agora).toISOString().replace(/[:.]/g, '-');
   mkdirSync(pastaBackup, { recursive: true });
   const arquivos = {
@@ -389,6 +430,8 @@ export async function espelhar({ argv, bancos, executar, configPath, cwd = proce
       copia = anon.dados;
       const restou = valoresRestantes(copia, anon.originais);
       if (restou) throw new Error(`dado de cliente restou fora dos campos anonimizados (${restou} valor(es)): nada foi gravado; use --completo só se for decisão sua`);
+      const suspeitos = textoLivreSuspeito(copia);
+      if (suspeitos.length) throw new Error(`texto livre de evento de reserva com telefone ou dado de cliente fora dos campos reconhecidos (${suspeitos.slice(0, 5).join('; ')}${suspeitos.length > 5 ? `; +${suspeitos.length - 5}` : ''}): nada foi gravado; use --completo só se for decisão sua`);
     }
     const anexos = copia.conhecimento.filter((c) => /"arquivoChave"\s*:/.test(String(c.item))).length;
     if (anexos) relatorio.avisos.push(`${anexos} item(ns) de conhecimento com anexo no R2: os arquivos NÃO ${simula ? 'seriam copiados' : 'foram copiados'} (lacuna conhecida; o teste mostra o item, mas o anexo não abre)`);
@@ -449,13 +492,30 @@ export function formatar(r) {
   return linhas.join('\n');
 }
 
+// A conta tem de ser a ESPERADA pelo projeto: account_id no wrangler.jsonc (raiz ou env.staging) ou, na falta, a variável
+// CHATFLOW_CLOUDFLARE_ACCOUNT_ID_ESPERADO. Sem nenhuma referência é recusado (qualquer ID de 32 hex não basta). Devolve o ID validado.
+export function validarConta(config, env) {
+  const hex = (v) => /^[a-f0-9]{32}$/i.test(v ?? '');
+  const id = env.CLOUDFLARE_ACCOUNT_ID;
+  if (!hex(id)) throw new ErroTrava('defina CLOUDFLARE_ACCOUNT_ID com o ID da conta do projeto');
+  const referencias = [config?.account_id, config?.env?.staging?.account_id, env.CHATFLOW_CLOUDFLARE_ACCOUNT_ID_ESPERADO].filter((v) => v !== undefined && v !== '');
+  if (!referencias.length) throw new ErroTrava('sem conta Cloudflare esperada: defina account_id no wrangler.jsonc ou CHATFLOW_CLOUDFLARE_ACCOUNT_ID_ESPERADO; nenhum comando foi executado');
+  if (referencias.some((r) => !hex(r))) throw new ErroTrava('conta Cloudflare esperada inválida (precisa ter 32 caracteres hexadecimais)');
+  for (const outra of [...referencias, env.CF_ACCOUNT_ID]) {
+    if (outra !== undefined && outra.toLowerCase() !== id.toLowerCase()) throw new ErroTrava('contas Cloudflare divergentes entre configuração e ambiente');
+  }
+  return id.toLowerCase();
+}
+
 async function principal(argv) {
   const raiz = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
   const configPath = join(raiz, 'wrangler.jsonc');
   let bancos;
   try {
-    bancos = lerBancos(readFileSync(configPath, 'utf8'));
+    const texto = readFileSync(configPath, 'utf8');
+    bancos = lerBancos(texto);
     validarArgumentos(argv, bancos);
+    validarConta(JSON.parse(removerComentariosJsonc(texto)), process.env);
   } catch (erro) {
     if (!(erro instanceof ErroTrava)) throw erro;
     console.error(`RECUSADO: ${erro.message}\nuso: node scripts/espelhar-para-teste.mjs --destino <banco de teste> [--gravar] [--completo] [--backup-dir <pasta>]`);
