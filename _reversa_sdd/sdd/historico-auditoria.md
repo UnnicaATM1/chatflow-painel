@@ -1,0 +1,2 @@
+# SDD historico-auditoria  (score estimado 80)
+Toda mudança relevante (reserva criada, alterada, cancelada, mesa, ambiente, conhecimento, membro, vínculo) grava uma linha imutável no Histórico da empresa com quem fez e o que mudou. Reservas têm desfazer. Visível para gestor e ADM; a equipe não vê a aba. Linhas antigas podem guardar o papel antigo (`superadmin`, `admin`); a tela traduz para ADM e Gestor. Segredos e códigos de convite nunca entram no histórico.

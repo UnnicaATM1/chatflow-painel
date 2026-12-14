@@ -1,19 +1,20 @@
 # 🔄 Handoff de Turno — ChatFlow Painel
-> Última atualização: 2026-12-08 — por: Codex
+> Última atualização: 2026-12-14 — por: Claude Code
 
 ## 📊 Status
 
 <!-- STATUS_START -->
-design-system: 60%
+design-system: 65%
 telas-referencia: 100%
-frontend: 82%
+frontend: 86%
 backend: 96%
 planejamento-tela-01: 100%
 api-rust: 97%
 worker-sites: 96%
 usuarios-camadas: 92%
 cardapio-link: 85%
-geral: 80%
+reversa-docs: 90%
+geral: 84%
 <!-- STATUS_END -->
 
 Regras deste bloco, sempre seguir:
@@ -28,35 +29,26 @@ Regras deste bloco, sempre seguir:
 
 ## 📍 Onde paramos
 
-Reservas pelo agente (2026-12-12): rotas novas `GET /empresas/:id/reservas/minhas?contato=`, `POST .../reservas/:rid/cancelar` e `POST .../reservas/:rid/alterar`, sempre com o telefone conferido (9 últimos dígitos). Mapa de Mesas abre na próxima reserva, lista as próximas e tem Alterar/Cancelar na mesa. JS e Rust com paridade; NicoChat: funções `listar_minhas_reservas`, `cancelar_reserva`, `alterar_reserva` (nomes em português) criadas no canal f321777 depois deste commit. Reserva F325E7X7 (R54, 13/12 20:15) estava gravada; o Mapa é que abria em hoje.
+2026-12-14: `main` e `staging` em `a96f5f0` (mais o commit do tema escuro, ver abaixo). Feito nesta sessão: reservas pelo agente (cancelar, alterar, trocar mesa; funções NicoChat em português `listar_minhas_reservas`, `consultar_mesas_para_alterar`, `cancelar_reserva`, `alterar_reserva`), testes de contrato (TASK-013), Mapa com próximas reservas sob demanda e "+ Nova reserva" escolhendo a mesa (feature 006), tema claro/escuro e logo a 24 px (007). Fase D do Reversa: features 005 a 007 registradas em `_reversa_forward/`, adendos, specs novas em `_reversa_sdd/sdd/` e `prd.md` atualizado. A reserva real F325E7X7 (R54, 13/12 20:15) foi cancelada por um teste e precisa ser reativada na aba Reservas.
 
-Forward autônomo (2026-12-12): **003 cardápio por link no Backblaze B2** e **004 tabela do Conhecimento sem resumir** commitados em `staging` e `main`. Testes locais: npm test 370/370, Worker 51/51, régua Rust 0 falhas, diferencial 155 sem diferença. Specs em `_reversa_forward/003-*` e `004-*`; adendos em `_reversa_sdd/addenda/`. O envio real ao Backblaze ainda não foi testado (só S3 falso); sem as variáveis `CHATFLOW_B2_*` o envio responde 503 e o link colado à mão funciona.
+Cloudflare: produção = branch `main` (app `chatflow-painel`, https://painel.unnicachatflow.com/app/); teste = branch `staging` (app `chatflow-painel-staging`, https://staging.unnicachatflow.com/app/). Push em cada branch publica sozinho e aplica migrações D1; o domínio fica em outra conta, ligado pelo Worker `chatflow-ponte`. Versão 0.2.0; a rota de versão exige login.
 
-Cloudflare (2026-12-05): no ar. Teste: branch `staging` -> app `chatflow-painel-staging` -> https://staging.unnicachatflow.com/app/ . Produção: branch `main` -> app `chatflow-painel` -> https://painel.unnicachatflow.com/app/ . Push em cada branch publica sozinho (inclui migrações D1). Domínio fica em outra conta Cloudflare, ligado pelo Worker `chatflow-ponte`. Pendente: segredos em cada app, primeiro acesso, atualizar chave/URL no NicoChat, avaliar dados do site antigo e o limite por IP atrás da ponte.
+Modelo (2026-12-07): um `workspace_id` do NicoChat (teste 119255) vale para várias empresas, cada uma com chave e canal próprios; o app começa em branco. Acesso por camadas ADM, Gestor e Equipe, entrada pelo iFrame (`/app/?workspace_id=&user_email=`), convite com código visível uma vez. Contrato em `docs/contrato-acesso.md`. Migração `0008_workspaces` já está no D1 do staging; no banco real só depois do teste no iFrame (TASK-014, em revisão).
 
-DECISÃO DE MODELO (2026-12-07, João): um `workspace_id` do NicoChat (teste: 119255, Unnica Flow) vale para VÁRIAS empresas do ChatFlow (3 hoje). Cada empresa tem a própria chave de API e o próprio canal e número de WhatsApp no NicoChat; por ora só a empresa 1 está ligada, as empresas 2 e 3 entram quando forem montadas. O app deve começar EM BRANCO (sem semente de demonstração): o ADM cria a workspace e as empresas. **O código das TASKs 005 a 008 ainda trata workspace = empresa (vínculo único `nicochat_workspace_id` por empresa, membros por empresa); isso precisa mudar** (ver pendência no topo). Commit das TASKs 005 a 008 enviado a `main` (não publica o site; nada aplicado no Supabase nem no D1 real).
+Cardápio B2 (003) e tabela completa (004) estão em `main`; o envio real ao Backblaze ainda não foi testado (TASK-012 bloqueada nas chaves `CHATFLOW_B2_*`; roteiro em `docs/roteiro-teste-b2-staging.md`). NicoChat: canal waapi `f321777`, agente Nico ONE; montagem em `nicochat/fluxos/ONE/README.md`.
 
-TASK-006 (camadas de acesso renomeadas, em `main`): superadmin virou `adm` e admin virou `gestor` (equipe fica); rótulos na tela ADM, Gestor e Equipe. Permissões iguais. Nomes antigos continuam aceitos nas rotas de usuário e viram os novos na leitura; migração `0006_papeis_adm_gestor.sql` (SQLite e D1) converte os usuários gravados e mantém sessões e liberações. JS, Rust, `web/` e docs alterados; o método do repositório `usuarioSuperadminsAtivos` manteve o nome (contrato do Banco). Linhas de Histórico antigas, imutáveis, podem guardar o papel antigo; a tela traduz. Verificação: `npm test` com `CHATFLOW_TESTE_OPERACAO=1` (206), worker (44) e worker D1 (45), cargo fmt/test, diferenciais 132 e 65 sem diferença.
-
-TASK-007 (acesso pelo iFrame do NicoChat, em `main`; JS e Rust prontos, falta teste real no NicoChat): `/app/?workspace_id=…&user_email=…` abre a tela de acesso (e-mail travado, nome editável, senha, "esqueci minha senha"); API `/api/acesso/contexto|entrar|definir-senha|esqueci`, `PATCH /api/acesso/nome` e membros em `/empresas/:id/membros` (permissão `membros.gerir`); sessão `a1_` por cookie (exige cabeçalho `X-ChatFlow-Acesso: 1`) ou Authorization; Mailer nulo (`src/mailer.js`, `mailer.rs`) não envia nada; CSP `frame-ancestors` lê `CHATFLOW_FRAME_ANCESTORS`. Testes: `tests/acesso-api.test.js`, `tests/diferencial-acesso.js`, testes em `rust/one-core/src/nucleo/acesso.rs`. Contrato em `docs/contrato-acesso.md`.
-
-TASK-008 (primeiro teste no NicoChat, em `main`; JS e Rust prontos): ao cadastrar membro (`POST /empresas/:id/membros`) e ao reemitir (`POST /empresas/:id/membros/:mid/convite`) a resposta traz `codigoConvite` e `codigoExpiraEm` UMA vez, só para quem tem `membros.gerir`; só o hash fica guardado, nunca vai a log, histórico ou listagem, e reemitir invalida o anterior; a tela de membros mostra o aviso com botão Copiar e botão "Gerar código" por linha. Vínculo: `GET/PUT /empresas/:id/nicochat` com `{workspace_id}` (só adm, não vale para sessão do iFrame; 409 se em uso; histórico `nicochat_vinculado`), campo "Workspace do NicoChat" na Configuração; novo método de repositório `empresaNicochatObter` nos 4 repositórios e no Rust. CORS agora lista PUT. Temporário: sair desse código visível quando o Mailer real existir.
-
-TASK-009 (workspace com várias empresas, em `main`; JS e Rust prontos): um `workspace_id` do NicoChat vale para várias empresas, cada uma com a própria chave de API. Rotas novas: `GET/POST /workspaces`, `PATCH/DELETE /workspaces/:wid` (só ADM do painel), `POST /workspaces/:wid/empresas` (ADM do painel, ou ADM do iFrame só no próprio workspace; `POST /empresas` aceita `workspace_id`), membros em `/workspaces/:wid/membros[/:mid[/convite]]` com `empresas` (lista das empresas permitidas; adm vê todas; gestor só concede o que tem). `/api/acesso/*` recebe o id do workspace direto e a sessão carrega as empresas permitidas, que alimentam o seletor de empresas. As rotas `GET/PUT /empresas/:id/nicochat` saíram (o repositório mantém `empresaNicochatDefinir` só por compatibilidade, usada pela semente). Evento de membro vai ao histórico de cada empresa do membro, ou da primeira do workspace quando ele não tem nenhuma. A tela ganhou a aba Workspaces (ADM do painel), `workspaceId` na lista de empresas e as empresas permitidas na gestão de membros. O repositório JS (4 modos) é do T002 (contrato v2 em `docs/contrato-acesso.md`); o Rust (`rust/one-store`) foi atualizado aqui. Testes: `tests/acesso-api.test.js`, `tests/diferencial-acesso.js` (100 chamadas), `rust/one-core/src/nucleo/acesso.rs`.
-
-Último trabalho (2026-11-27): **reserva pela conversa do NicoChat com nome, telefone e observação**. Site (commitado e enviado para `main`, **ainda sem publicar**): campo `observacao` na reserva (uma linha, até 300), em nova reserva, edição, lista, mapa, API, histórico e desfazer; migração `0005_reserva_observacao` (SQLite e D1); `/contexto` troca `{{data_hora_atual}}`; Rust paritário (corrigido: o Rust não registrava no histórico a mudança que só apagava um campo). Verificação: `npm test` (202), `api.test.js` em SQLite (65), contra o binário Rust (43, 22 internos pulados), worker (44), worker D1 (45), cargo test/clippy/fmt, diferenciais 132 e 65 sem diferença; tela local conferida pelo conteúdo da página. NicoChat **já publicado**: ver "Reserva pela conversa" em `nicochat/fluxos/ONE/README.md`. Antes, no mesmo dia: a descrição das mesas passou a valer no NicoChat (testada em sandbox; `one_reservas` chega como `1`; `idle_minutes` do bloco do `#one` em 1440); o site publicado estava na `main` 7dbbc41.
-
-Estado que continua valendo: feature 002 (usuários por camada), o menu "Estrutura de Negócio" e a camada de permissões (`src/permissoes.js` e `permissoes.rs`, matriz em `tests/permissoes.test.js`) estão em `main`. `git push` NÃO publica o site `https://chatflow-painel.joaolopes.chatgpt.site` (publicação pelo plugin Sites/Codex).
-NicoChat (workspace 119255, canal web `f124625`): a PARK FOZ funciona em sandbox. Hotword `start_with #one` (`f124625k559029`), sub-fluxo `f124625s5116871`, variáveis `one_agente` (`f124625v19416131`), `one_empresa_nome` (`f124625v19416133`) e `one_reservas` (`f124625v19416199`), agente Nico ONE (gpt-5.4). Montagem em `nicochat/fluxos/ONE/README.md`. Gerar nova chave em `one_chave` antes de cliente real (a atual passou pelo chat). Faltam no texto do agente os valores de `{{data_hora_atual}}`, `{{link_ingressos}}`, `{{link_site}}`, `{{link_instagram}}` e `{{endereco_parque}}`; conhecimento com 0 itens; busca no conhecimento e reserva sem prova de ponta a ponta (disponibilidade provada em 2026-11-27). Apagar na tela o contato de teste `f124625u1076588481`.
-
-TASK-011 revalidada com 16 testes locais (SQLite e dublê). O rollback recuperou vínculos legados e idempotência. Antes de rodar remotamente, resolver a localização do Wrangler local e revisar os limites da validação da conta e da anonimização.
-TASK-009 continua pendente de teste no iFrame e migração real. O contexto da homologação Cloudflare e das integrações segue registrado no histórico recente.
-
-TASK-011 revalidada com 16 testes locais (SQLite e dublê). O rollback recuperou vínculos legados e idempotência. Antes de rodar remotamente, resolver a localização do Wrangler local e revisar os limites da validação da conta e da anonimização.
-TASK-009 continua pendente de teste no iFrame e migração real. O contexto da homologação Cloudflare e das integrações segue registrado no histórico recente.
+TASK-011 (espelho de produção para teste): revisão de segurança aponta 2 problemas altos (conta Cloudflare sem validação no executor real; telefone em texto livre pode escapar da anonimização), em correção pelo T06.
 
 ## ✅ Pendências ativas
 
+- [ ] Reativar a reserva F325E7X7 (R54, 13/12 20:15) na aba Reservas e conferir no Histórico as mudanças de teste (F325E7X7, D27GG6YD).
+- [ ] Testar no WhatsApp real do João cancelar e alterar reserva (o sandbox usa telefone falso).
+- [ ] Revisar o contraste do tema escuro nas abas Configuração, Conhecimento e Histórico; decidir com o João a tela separada de todas as reservas (feature 006).
+- [ ] Renomear as funções antigas do NicoChat para português (`search_company_knowledge`, `check_table_availability`, `book_table`) ajustando as instruções do agente.
+- [ ] Decidir: cancelar reserva já cancelada devolve 200 sem efeito; manter ou mudar para 409.
+- [ ] Reconciliar a pasta local `C:\Claude Code\DESENVOLVIMENTOS\Chat Flow Painel` (atrás da `origin/main`, com alterações antigas não commitadas): comparar e descartar o que já está em `main` antes de voltar a trabalhar nela; usar worktree enquanto isso.
+- [ ] TASK-012 (B2 no staging) e TASK-014 (iFrame do NicoChat) aguardam ações do João (chaves e teste no NicoChat).
+- [ ] Refatorar `src/nucleo.js` (842 linhas) e `web/app.js` (cerca de 1600 linhas), terminar a tabela declarativa de rotas JS e Rust (OPP-t8zr) e medir a lentidão do D1.
 - [ ] Capacidade real das mesas (hoje 4): alterar para mais pessoas é recusado acima disso. O João informa a capacidade.
 - [ ] 003 cardápio por link: o João cadastra `CHATFLOW_B2_KEY_ID`, `CHATFLOW_B2_APP_KEY`, `CHATFLOW_B2_BUCKET`, `CHATFLOW_B2_ENDPOINT` (secrets do Worker, staging primeiro; ver `docs/cardapio-link-b2.md`); depois testar envio real de PDF no staging e o agente do NicoChat mandando o link (o `/contexto` já traz `links`; o fluxo do NicoChat pode precisar de um passo que envie o endereço).
 - [ ] 004 tabela completa: conferir no staging com uma tabela longa; texto longo (tipo texto) ainda mostra prévia de 300 caracteres na lista (decisão do João).
@@ -64,7 +56,6 @@ TASK-009 continua pendente de teste no iFrame e migração real. O contexto da h
 - [ ] TASK-010 (ambiente de teste, sem commit): o João define no painel da Cloudflare `CHATFLOW_AMBIENTE=teste` e `CHATFLOW_URL_PRODUCAO` no app de teste, e `CHATFLOW_URL_TESTE` na produção, e inclui a origem do NicoChat em `CHATFLOW_FRAME_ANCESTORS` do teste; conferir no iFrame real, e listar a origem do outro ambiente em `CHATFLOW_CORS_ORIGENS` de cada app para a comparação de versões funcionar.
 - [ ] TASK-009 (workspace com várias empresas, JS e Rust prontos, sem commit): o João testa no iFrame do NicoChat (workspace 119255 com 3 empresas) e só então se aplica a migração `0008_workspaces` no banco real (nada foi aplicado no Supabase nem no D1 real); depois de aplicada, criar o workspace 119255 pelo painel (aba Workspaces) ou deixar a migração ligar a empresa que já tem o vínculo. Falta ainda: Mailer real e o domínio do NicoChat em `CHATFLOW_FRAME_ANCESTORS` (TASK-007).
 - [ ] TASK-007: o João informa o domínio do NicoChat (`CHATFLOW_FRAME_ANCESTORS`), configura o Mailer real e testa a URL dentro do iFrame; só então aplicar migrações 0006/0007 no banco real (nada foi aplicado no Supabase).
-- [ ] Reserva pelo chat: publicar a `main` atual no Sites **junto com a migração D1 `0005_reserva_observacao`** (sem a coluna, ler reservas falha). Enquanto não publicar, o NicoChat já registra reserva, mas o site **descarta a observação** que o agente mostra ao cliente, e o agente não tem a data atual. Depois, com autorização do João, fazer uma reserva real de teste (data distante, nome "TESTE NicoChat"), conferir no painel e cancelar; repetir com uma segunda para ver códigos distintos.
 - [ ] Lentidão da API no Sites: cada leitura leva de 1 a 1,8 s (medido em 2026-11-26 em reservas, mapa e estrutura). Medir onde o tempo é gasto no D1 (hipótese não verificada: várias consultas em sequência por pedido) e reduzir.
 - [ ] NicoChat, conversa (visto no WhatsApp real em 2026-11-27): (a) data: a correção está no `/contexto` e só vale após publicar; é lida no `#one` e, com sessão de 24 h, pode ficar velha depois da meia-noite; (b) "6 pessoas" guardadas: os parâmetros passaram a `memory: 0`, falta provar em conversa real; (c) saudação repetida: segue em aberto.
 - [ ] Reserva pelo chat: nome acima de 80, contato acima de 40 ou observação acima de 300 caracteres dão 400 depois da publicação; o agente diz que não confirmou e ninguém é avisado. Opção: o resultado de falha mostrar o erro para o agente encurtar e tentar uma vez (cuidado: com data válida a nova tentativa grava reserva real).
@@ -78,7 +69,6 @@ TASK-009 continua pendente de teste no iFrame e migração real. O contexto da h
 - [ ] Validar o plano da tela 01, os breakpoints propostos e as referências ausentes de conversa preenchida, histórico móvel e apagamentos
 - [ ] Após definir stack e escopo, implementar o estado vazio desktop/celular da tela 01 usando `docs/plano-01-atendimento-conversas.md`
 
-- [ ] Validar escrita no R2 e download autorizado de anexo no Sites publicado. O binding D1 e as tabelas migradas foram confirmados pelo plugin.
 - [ ] Combinar com a equipe de integração o contrato final da API e a emissão/rotação dos tokens
 - [ ] Revisar premissas 🟡 de `_reversa_sdd/prd.md` (duração 90 min, métricas, LGPD)
 
@@ -111,7 +101,6 @@ TASK-009 continua pendente de teste no iFrame e migração real. O contexto da h
   - Sugestões a confirmar (não vieram no pedido): o bloqueio também valer na API (disponibilidade e criação de reserva, para o agente do NicoChat não oferecer mesa bloqueada), permitir desbloquear antes do prazo, registrar no Histórico e manter JS e Rust paritários.
   - A definir antes de implementar: o bloqueio vale para a empresa toda, por ambiente e/ou por mesa.
 
-- [ ] Publicação (decisão do João): o `/sites` só aceita estático ou Worker (ES module com `fetch`), sem processo Node persistente. Para o teste com o NicoChat: API Node em hospedagem que mantém processo ligado (a definir pelo João) e painel `web/` estático no `/sites`. TASK-002 (publicar) BLOQUEADA até o João informar a hospedagem e o endereço; TASK-003 (T01, CONCLUÍDA e validada, 39/39 testes, commits e50ec5b, 36998fd e a639d62): `src/` preparado com package.json, `/saude`, CORS por `CHATFLOW_CORS_ORIGENS`, rate limit, demo só com `CHATFLOW_DEMO=1`, `.env.example`, `config.js` na lista estática e redirect de `/app` para `/app/`; TASK-004 (T02): cotar a portabilidade do ONE para Worker (docs/portabilidade-worker.md). Plano completo em `docs/publicacao-sites.md`
 
 - [ ] Medir a vazão do D1 sob contenção da revisão global e acompanhar as lacunas documentadas em `docs/atomicidade.md`.
 
@@ -238,5 +227,5 @@ TASK-010 (ambiente de teste, sem commit; JS e Rust prontos): variáveis `CHATFLO
 
 Último trabalho (2026-11-27): **reserva pela conversa do NicoChat com nome, telefone e observação**. Site (commitado e enviado para `main`, **ainda sem publicar**): campo `observacao` na reserva (uma linha, até 300), em nova reserva, edição, lista, mapa, API, histórico e desfazer; migração `0005_reserva_observacao` (SQLite e D1); `/contexto` troca `{{data_hora_atual}}`; Rust paritário (corrigido: o Rust não registrava no histórico a mudança que só apagava um campo). Verificação: `npm test` (202), `api.test.js` em SQLite (65), contra o binário Rust (43, 22 internos pulados), worker (44), worker D1 (45), cargo test/clippy/fmt, diferenciais 132 e 65 sem diferença; tela local conferida pelo conteúdo da página. NicoChat **já publicado**: ver "Reserva pela conversa" em `nicochat/fluxos/ONE/README.md`. Antes, no mesmo dia: a descrição das mesas passou a valer no NicoChat (testada em sandbox; `one_reservas` chega como `1`; `idle_minutes` do bloco do `#one` em 1440); o site publicado estava na `main` 7dbbc41.
 
-Estado que continua valendo: feature 002 (usuários por camada), o menu "Estrutura de Negócio" e a camada de permissões (`src/permissoes.js` e `permissoes.rs`, matriz em `tests/permissoes.test.js`) estão em `main`. `git push` NÃO publica o site `https://chatflow-painel.joaolopes.chatgpt.site` (publicação pelo plugin Sites/Codex).
+Estado que continua valendo: feature 002 (usuários por camada), o menu "Estrutura de Negócio" e a camada de permissões (`src/permissoes.js` e `permissoes.rs`, matriz em `tests/permissoes.test.js`) estão em `main`. O site antigo em `chatflow-painel.joaolopes.chatgpt.site` (plugin Sites/Codex) foi substituído pelo Cloudflare.
 NicoChat (workspace 119255, canal web `f124625`): a PARK FOZ funciona em sandbox. Hotword `start_with #one` (`f124625k559029`), sub-fluxo `f124625s5116871`, variáveis `one_agente` (`f124625v19416131`), `one_empresa_nome` (`f124625v19416133`) e `one_reservas` (`f124625v19416199`), agente Nico ONE (gpt-5.4). Montagem em `nicochat/fluxos/ONE/README.md`. Gerar nova chave em `one_chave` antes de cliente real (a atual passou pelo chat). Faltam no texto do agente os valores de `{{data_hora_atual}}`, `{{link_ingressos}}`, `{{link_site}}`, `{{link_instagram}}` e `{{endereco_parque}}`; conhecimento com 0 itens; busca no conhecimento e reserva sem prova de ponta a ponta (disponibilidade provada em 2026-11-27). Apagar na tela o contato de teste `f124625u1076588481`.

@@ -1,0 +1,2 @@
+# SDD ambiente-teste-versao  (score estimado 75)
+Dois apps Cloudflare: produção (branch `main`) e teste (branch `staging`), com D1 separados e migrações aplicadas no deploy. Variáveis: `CHATFLOW_AMBIENTE=teste` (tarja vermelha e botão de voltar), `CHATFLOW_URL_PRODUCAO`, `CHATFLOW_URL_TESTE`, `CHATFLOW_FRAME_ANCESTORS`, `CHATFLOW_CORS_ORIGENS`. Rodapé mostra `vX.Y.Z · commit`; o ADM vê a comparação de versões entre ambientes. O script `scripts/espelhar-para-teste.mjs` copia produção para teste com travas e anonimização (revisão de segurança em andamento na TASK-011).
