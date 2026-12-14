@@ -172,6 +172,19 @@
             usuario ? 'Entrar com chave de acesso' : 'Entrar com e-mail e senha'))));
   }
 
+  // Tema claro ou escuro (fundo azul escuro do design system). A escolha fica neste navegador.
+  function lerTema() { try { return localStorage.getItem('chatflow-tema') === 'dark' ? 'dark' : 'light'; } catch (e) { return 'light'; } }
+  function BotaoTema() {
+    var st = useState(lerTema()), tema = st[0], setTema = st[1];
+    function alternar() {
+      var novo = tema === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', novo);
+      try { localStorage.setItem('chatflow-tema', novo); } catch (e) { /* sem armazenamento: vale só nesta sessão */ }
+      setTema(novo);
+    }
+    return h(K.Button, { variant: 'ghost', 'aria-pressed': String(tema === 'dark'), 'aria-label': 'Alternar tema claro e escuro', onClick: alternar }, tema === 'dark' ? 'Tema claro' : 'Tema escuro');
+  }
+
   function chaveNova() { return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random(); }
 
   function NovaReserva(p) {
@@ -1576,7 +1589,7 @@
           ehAdm && !PARAMS_ACESSO && h(Workspaces, { token: token, aoMudar: aposMudarWorkspaces }),
           h('div', { className: 'k1-row' },
             (ehAdm || !sessaoUsuario) && h(NovaEmpresa, { escolherWorkspace: ehAdm && !PARAMS_ACESSO, token: token, aoCriar: function (id) { api(token, 'GET', '/empresas').then(function (l) { setEmpresas(l); setEmpresa(id); setAba('Configuração'); }); } }),
-            h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')))));
+            h(BotaoTema), h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')))));
     }
     var modAtual = (empresas.filter(function (l) { return l.id === empresa; })[0] || {}).modulos || { reservas: true, conhecimento: true };
     var abas = [].concat(modAtual.reservas ? ['Workspace', 'Mapa de mesas'] : [], ['Configuração', 'Agentes'], modAtual.conhecimento ? ['Conhecimento'] : [], (ehAdm ? ['API'] : []), (papelEu && papelEu !== 'equipe' ? ['Histórico'] : []), (ehAdm ? ['Usuários'] : []), (ehAdm && !PARAMS_ACESSO ? ['Workspaces'] : []));
@@ -1592,7 +1605,7 @@
           amb.ambiente !== 'teste' && ehAdm && amb.urlTeste && h('a', { href: urlDoOutroAmbiente(amb.urlTeste, wsAtual, emailAtual), target: '_self', className: 'rotulo', style: { textDecoration: 'underline' } }, 'Ambiente de teste'),
           amb.ambiente !== 'teste' && ehAdm && amb.urlTeste && h('span', { className: 'rotulo', 'data-comparacao': 'versao' }, compararVersoes(ver, versaoOutro, 'teste')),
           sessaoUsuario && h(MinhaConta, { token: token }),
-          h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')),
+          h(BotaoTema), h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')),
         h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa }))));
   }
 
