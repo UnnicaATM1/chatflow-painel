@@ -174,6 +174,7 @@
 
   // Tema claro ou escuro (fundo azul escuro do design system). A escolha fica neste navegador.
   function lerTema() { try { return localStorage.getItem('chatflow-tema') === 'dark' ? 'dark' : 'light'; } catch (e) { return 'light'; } }
+  // Ícone de tema no canto superior direito da barra: lua no tema claro (vai para o escuro) e sol no escuro.
   function BotaoTema() {
     var st = useState(lerTema()), tema = st[0], setTema = st[1];
     function alternar() {
@@ -182,8 +183,15 @@
       try { localStorage.setItem('chatflow-tema', novo); } catch (e) { /* sem armazenamento: vale só nesta sessão */ }
       setTema(novo);
     }
-    return h(K.Button, { variant: 'ghost', 'aria-pressed': String(tema === 'dark'), 'aria-label': 'Alternar tema claro e escuro', onClick: alternar }, tema === 'dark' ? 'Tema claro' : 'Tema escuro');
+    var rotulo = tema === 'dark' ? 'Mudar para o tema claro' : 'Mudar para o tema escuro';
+    var traco = { fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' };
+    return h('button', { type: 'button', className: 'btn-tema', 'aria-label': rotulo, title: rotulo, 'aria-pressed': String(tema === 'dark'), onClick: alternar },
+      tema === 'dark'
+        ? h('svg', Object.assign({ width: 18, height: 18, viewBox: '0 0 24 24', 'aria-hidden': 'true' }, traco), h('circle', { cx: 12, cy: 12, r: 4 }),
+          h('path', { d: 'M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41' }))
+        : h('svg', Object.assign({ width: 18, height: 18, viewBox: '0 0 24 24', 'aria-hidden': 'true' }, traco), h('path', { d: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z' })));
   }
+  function TopoComTema(p) { return h('div', { className: 'topo-tema' }, h(K.TopBar, p), h(BotaoTema)); }
 
   function chaveNova() { return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random(); }
 
@@ -1714,21 +1722,21 @@
     var nome = (empresas.filter(function (l) { return l.id === empresa; })[0] || {}).nome || '';
     if (empresas.length === 0) {
       return comTarja(h('div', null,
-        h(K.TopBar, { logoSrc: 'logo-chatflow.png', brandSub: 'Painel', unit: '', modules: ['Atendimento', 'Estrutura de Negócio'], active: 'Atendimento', user: (eu && eu.nome) || lerOperador() || 'Equipe', initials: ((eu && eu.nome) || lerOperador() || 'EQ').slice(0, 2).toUpperCase() }),
+        h(TopoComTema, { logoSrc: 'logo-chatflow.png', brandSub: 'Painel', unit: '', modules: ['Atendimento', 'Estrutura de Negócio'], active: 'Atendimento', user: (eu && eu.nome) || lerOperador() || 'Equipe', initials: ((eu && eu.nome) || lerOperador() || 'EQ').slice(0, 2).toUpperCase() }),
         h('main', { className: 'pagina' },
           h('h1', null, 'Nenhuma empresa'),
           h(K.EmptyState, null, ehAdm || !sessaoUsuario ? 'Crie o primeiro workspace e a primeira empresa para começar.' : 'Nenhuma empresa liberada para você. Peça ao ADM.'),
           ehAdm && !PARAMS_ACESSO && h(Workspaces, { token: token, aoMudar: aposMudarWorkspaces }),
           h('div', { className: 'k1-row' },
             (ehAdm || !sessaoUsuario) && h(NovaEmpresa, { escolherWorkspace: ehAdm && !PARAMS_ACESSO, token: token, aoCriar: function (id) { api(token, 'GET', '/empresas').then(function (l) { setEmpresas(l); setEmpresa(id); setAba('Configuração'); }); } }),
-            h(BotaoTema), h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')))));
+            h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')))));
     }
     var modAtual = (empresas.filter(function (l) { return l.id === empresa; })[0] || {}).modulos || { reservas: true, conhecimento: true };
     var abas = [].concat(modAtual.reservas ? ['Workspace', 'Mapa de mesas'] : [], ['Configuração', 'Agentes'], modAtual.conhecimento ? ['Conhecimento'] : [], (ehAdm ? ['API'] : []), (papelEu && papelEu !== 'equipe' ? ['Histórico'] : []), (ehAdm ? ['Usuários'] : []), (ehAdm && !PARAMS_ACESSO ? ['Workspaces'] : []));
     var abaAtual = abas.indexOf(aba) >= 0 ? aba : abas[0];
     var tela = abaAtual === 'Workspace' ? Reservas : abaAtual === 'Mapa de mesas' ? Mapa : abaAtual === 'Configuração' ? Configuracao : abaAtual === 'Histórico' ? Historico : abaAtual === 'API' ? ApiEmpresa : abaAtual === 'Usuários' ? Usuarios : abaAtual === 'Workspaces' ? Workspaces : abaAtual === 'Conhecimento' ? Conhecimento : Agentes;
     return comTarja(h('div', null,
-      h(K.TopBar, { logoSrc: 'logo-chatflow.png', brandSub: 'Painel', unit: nome, modules: modAtual.reservas ? ['Atendimento', 'Estrutura de Negócio'] : ['Atendimento'], active: modAtual.reservas && ['Workspace', 'Mapa de mesas', 'Configuração'].indexOf(abaAtual) >= 0 ? 'Estrutura de Negócio' : 'Atendimento', user: (eu && eu.nome) || lerOperador() || 'Equipe', initials: ((eu && eu.nome) || lerOperador() || 'EQ').slice(0, 2).toUpperCase() }),
+      h(TopoComTema, { logoSrc: 'logo-chatflow.png', brandSub: 'Painel', unit: nome, modules: modAtual.reservas ? ['Atendimento', 'Estrutura de Negócio'] : ['Atendimento'], active: modAtual.reservas && ['Workspace', 'Mapa de mesas', 'Configuração'].indexOf(abaAtual) >= 0 ? 'Estrutura de Negócio' : 'Atendimento', user: (eu && eu.nome) || lerOperador() || 'Equipe', initials: ((eu && eu.nome) || lerOperador() || 'EQ').slice(0, 2).toUpperCase() }),
       h(K.Tabs, { items: abas, value: abaAtual, onChange: setAba }),
       h('main', { className: 'pagina' },
         h('div', { className: 'k1-row' }, h('h1', null, abaAtual + ' · ' + nome),
@@ -1737,7 +1745,7 @@
           amb.ambiente !== 'teste' && ehAdm && amb.urlTeste && h('a', { href: urlDoOutroAmbiente(amb.urlTeste, wsAtual, emailAtual), target: '_self', className: 'rotulo', style: { textDecoration: 'underline' } }, 'Ambiente de teste'),
           amb.ambiente !== 'teste' && ehAdm && amb.urlTeste && h('span', { className: 'rotulo', 'data-comparacao': 'versao' }, compararVersoes(ver, versaoOutro, 'teste')),
           sessaoUsuario && h(MinhaConta, { token: token }),
-          h(BotaoTema), h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')),
+          h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')),
         h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa }))));
   }
 
