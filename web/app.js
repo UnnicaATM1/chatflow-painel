@@ -1116,8 +1116,35 @@
         h(K.Button, { variant: 'ghost', onClick: p.aoCancelar }, 'Cancelar')));
   }
 
+  // Busca no Conhecimento: destaca o termo (sem diferenciar maiúsculas e acentos) e conta as ocorrências de cada item.
+  function termoAtivo(termo) { return String(termo || '').trim().length >= 2; }
+  function marcar(texto, termo) {
+    texto = String(texto == null ? '' : texto);
+    var achados = acharTodos(texto, termo);
+    if (!achados.length) return texto;
+    var saida = [], pos = 0;
+    achados.forEach(function (m, i) {
+      saida.push(texto.slice(pos, m.ini));
+      saida.push(h('mark', { key: i, 'data-busca': '1', style: { background: 'var(--brand-500)', color: 'var(--on-brand)', padding: '0 2px', borderRadius: 2 } }, texto.slice(m.ini, m.fim)));
+      pos = m.fim;
+    });
+    saida.push(texto.slice(pos));
+    return saida;
+  }
+  function textosDoItem(it) {
+    var t = [it.titulo];
+    if (typeof it.texto === 'string') t.push(it.texto);
+    if (it.tabela) { it.tabela.colunas.forEach(function (c) { t.push(c); }); it.tabela.linhas.forEach(function (l) { l.forEach(function (c) { t.push(c); }); }); }
+    if (it.arquivo) t.push(it.arquivo.nome);
+    if (it.link) { t.push(it.link.url); if (it.link.nome) t.push(it.link.nome); }
+    return t;
+  }
+  function contarItem(it, termo) {
+    return textosDoItem(it).reduce(function (n, x) { return n + acharTodos(x, termo).length; }, 0);
+  }
+
   function ItemConhecimento(p) {
-    var it = p.item;
+    var it = p.item, termo = p.termo, buscando = termoAtivo(termo);
     var sa = useState(false), confirmar = sa[0], setConfirmar = sa[1];
     var sm = useState(''), msg = sm[0], setMsg = sm[1];
     function excluir() {
@@ -1125,25 +1152,25 @@
     }
     return h('div', { className: 'item k1-stack' },
       h('div', { className: 'k1-row', style: { justifyContent: 'space-between' } },
-        h('div', { className: 'k1-row' }, h('b', null, it.titulo), h('span', { className: 'k1-pill k1-pill-pendente' }, TIPO_ROTULO[it.tipo]),
+        h('div', { className: 'k1-row' }, h('b', null, marcar(it.titulo, termo)), h('span', { className: 'k1-pill k1-pill-pendente' }, TIPO_ROTULO[it.tipo]),
           h('span', { className: 'rotulo' }, 'atualizado em ' + new Date(it.atualizadoEm).toLocaleString('pt-BR'))),
         h('div', { className: 'k1-row' },
           h(K.Button, { variant: 'secondary', onClick: p.aoEditar }, 'Editar'),
           !confirmar && h(K.Button, { variant: 'danger', onClick: function () { setConfirmar(true); } }, 'Excluir'),
           confirmar && h(K.Button, { variant: 'danger', onClick: excluir }, 'Confirmar exclusão'),
           confirmar && h(K.Button, { variant: 'ghost', onClick: function () { setConfirmar(false); } }, 'Cancelar'))),
-      it.tipo === 'texto' && h('div', { style: { whiteSpace: 'pre-wrap', color: 'var(--ink-muted)', fontSize: 13 } }, it.texto.length > 300 ? it.texto.slice(0, 300) + '…' : it.texto),
+      it.tipo === 'texto' && h('div', { style: { whiteSpace: 'pre-wrap', color: 'var(--ink-muted)', fontSize: 13 } }, buscando ? marcar(it.texto, termo) : (it.texto.length > 300 ? it.texto.slice(0, 300) + '…' : it.texto)),
       it.tipo === 'tabela' && h('div', { className: 'grade-edicao' }, h('table', null,
-        h('thead', null, h('tr', null, it.tabela.colunas.map(function (c, j) { return h('th', { key: j }, c); }))),
-        h('tbody', null, it.tabela.linhas.map(function (l, i) { return h('tr', { key: i }, l.map(function (c, j) { return h('td', { key: j }, c); })); })))),
+        h('thead', null, h('tr', null, it.tabela.colunas.map(function (c, j) { return h('th', { key: j }, marcar(c, termo)); }))),
+        h('tbody', null, it.tabela.linhas.map(function (l, i) { return h('tr', { key: i }, l.map(function (c, j) { return h('td', { key: j }, marcar(c, termo)); })); })))),
       it.tipo === 'tabela' && h('div', { className: 'rotulo' }, it.tabela.linhas.length + ' linha(s) · ' + it.tabela.colunas.length + ' coluna(s)'),
       it.tipo === 'documento' && h('div', { className: 'k1-stack' },
-        h('div', { className: 'k1-row' }, h('span', null, it.arquivo.nome + ' · ' + tamanhoBr(it.arquivo.tamanho)),
+        h('div', { className: 'k1-row' }, h('span', null, marcar(it.arquivo.nome, termo), ' · ' + tamanhoBr(it.arquivo.tamanho)),
           h(K.Button, { variant: 'secondary', onClick: function () { baixar(p.token, it.arquivo.url, it.arquivo.nome, setMsg); } }, 'Baixar')),
-        it.texto !== undefined && h('div', { style: { whiteSpace: 'pre-wrap', color: 'var(--ink-muted)', fontSize: 13 } }, it.texto.length > 300 ? it.texto.slice(0, 300) + '…' : it.texto)),
+        it.texto !== undefined && h('div', { style: { whiteSpace: 'pre-wrap', color: 'var(--ink-muted)', fontSize: 13 } }, buscando ? marcar(it.texto, termo) : (it.texto.length > 300 ? it.texto.slice(0, 300) + '…' : it.texto))),
       it.tipo === 'link' && h('div', { className: 'k1-stack' },
-        h('div', { className: 'k1-row' }, h('a', { href: it.link.url, target: '_blank', rel: 'noopener noreferrer', style: { wordBreak: 'break-all' } }, it.link.url),
-          it.link.nome && h('span', { className: 'rotulo' }, it.link.nome + (it.link.tamanho ? ' · ' + tamanhoBr(it.link.tamanho) : '')))),
+        h('div', { className: 'k1-row' }, h('a', { href: it.link.url, target: '_blank', rel: 'noopener noreferrer', style: { wordBreak: 'break-all' } }, marcar(it.link.url, termo)),
+          it.link.nome && h('span', { className: 'rotulo' }, marcar(it.link.nome, termo), (it.link.tamanho ? ' · ' + tamanhoBr(it.link.tamanho) : '')))),
       msg && h('div', { className: 'erro', role: 'alert' }, msg));
   }
 
@@ -1152,13 +1179,45 @@
     var se = useState(''), erro = se[0], setErro = se[1];
     var sd = useState(null), editando = sd[0], setEditando = sd[1]; // { tipo } novo | { item } edição
     var sr = useState(0), recarga = sr[0], setRecarga = sr[1];
+    var sbq = useState(''), busca = sbq[0], setBusca = sbq[1];
+    var sat = useState(0), atual = sat[0], setAtual = sat[1];
+    var raiz = R.useRef(null);
+    var buscando = termoAtivo(busca);
     useEffect(function () {
       api(p.token, 'GET', '/empresas/' + encodeURIComponent(p.empresa) + '/conhecimento').then(function (r) { setErro(''); setItens(r.itens); })
         .catch(function (e) { setErro(e.message); });
     }, [p.empresa, p.token, recarga]);
     function depois() { setEditando(null); setRecarga(recarga + 1); }
-    return h('section', { className: 'painel k1-stack' },
+    var contagens = {}, total = 0, itensComAchado = 0;
+    if (itens && buscando) itens.forEach(function (it) { var n = contarItem(it, busca); contagens[it.id] = n; total += n; if (n) itensComAchado++; });
+    var visiveis = itens ? (buscando ? itens.filter(function (it) { return contagens[it.id] > 0 || (editando && editando.item && editando.item.id === it.id); }) : itens) : null;
+    // Marca a ocorrência atual no texto (contorno) e, ao navegar, rola até ela.
+    function marcarAtual(indice, rolar) {
+      var el = raiz.current; if (!el) return;
+      var marcas = el.querySelectorAll('mark[data-busca]');
+      marcas.forEach(function (m) { m.removeAttribute('data-atual'); });
+      var m = marcas[indice]; if (!m) return;
+      m.setAttribute('data-atual', 'true');
+      if (rolar) m.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    useEffect(function () { setAtual(0); marcarAtual(0, false); }, [busca, itens]);
+    function ir(i) {
+      var marcas = raiz.current ? raiz.current.querySelectorAll('mark[data-busca]').length : 0;
+      if (!marcas) return;
+      var n = (i + marcas) % marcas;
+      setAtual(n); marcarAtual(n, true);
+    }
+    return h('section', { className: 'painel k1-stack', ref: raiz },
       h('h2', null, 'Base de conhecimento'),
+      itens && h('div', { className: 'k1-row', role: 'search', style: { position: 'sticky', top: 0, zIndex: 2, background: 'var(--surface-card)', padding: '8px 0' } },
+        h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', 'aria-hidden': 'true', style: { color: 'var(--ink-muted)', flex: '0 0 auto' } }, h('circle', { cx: 11, cy: 11, r: 7 }), h('line', { x1: 21, y1: 21, x2: 16.65, y2: 16.65 })),
+        h('input', { type: 'search', value: busca, placeholder: 'Buscar no conhecimento (títulos, textos, tabelas, links…)', 'aria-label': 'Buscar no conhecimento', style: { flex: '1 1 320px', minWidth: 0 },
+          onChange: function (e) { setBusca(e.target.value); },
+          onKeyDown: function (e) { if (e.key === 'Enter') { e.preventDefault(); ir(e.shiftKey ? atual - 1 : atual + 1); } if (e.key === 'Escape') setBusca(''); } }),
+        buscando && h('span', { className: 'rotulo', role: 'status', 'aria-live': 'polite' }, total ? total + (total === 1 ? ' resultado' : ' resultados') + ' em ' + itensComAchado + (itensComAchado === 1 ? ' item' : ' itens') + (total > 1 ? ' · ' + (atual + 1) + ' de ' + total : '') : 'Nenhum resultado'),
+        buscando && total > 1 && h(K.Button, { variant: 'secondary', 'aria-label': 'Resultado anterior', onClick: function () { ir(atual - 1); } }, '↑'),
+        buscando && total > 1 && h(K.Button, { variant: 'secondary', 'aria-label': 'Próximo resultado', onClick: function () { ir(atual + 1); } }, '↓'),
+        busca && h(K.Button, { variant: 'ghost', onClick: function () { setBusca(''); } }, 'Limpar')),
       h('div', { className: 'rotulo' }, 'O sistema de conversa lê tudo isto de uma vez pela API: GET /empresas/' + p.empresa + '/conhecimento'),
       h('div', { className: 'k1-row' },
         h(K.Button, { variant: 'secondary', onClick: function () { setEditando({ tipo: 'texto' }); } }, '+ Novo texto'),
@@ -1168,10 +1227,10 @@
       erro && h('div', { className: 'erro', role: 'alert' }, erro),
       editando && editando.tipo && h(EditorConhecimento, { key: 'novo-' + editando.tipo, tipo: editando.tipo, token: p.token, empresa: p.empresa, aoSalvar: depois, aoCancelar: function () { setEditando(null); } }),
       itens && itens.length === 0 && !editando && h(K.EmptyState, null, 'Nada cadastrado ainda. Adicione uma tabela de preços, um texto ou um documento para o agente consultar.'),
-      itens && itens.map(function (it) {
+      visiveis && visiveis.map(function (it) {
         return editando && editando.item && editando.item.id === it.id
           ? h(EditorConhecimento, { key: 'ed-' + it.id, item: it, token: p.token, empresa: p.empresa, aoSalvar: depois, aoCancelar: function () { setEditando(null); } })
-          : h(ItemConhecimento, { key: it.id + it.atualizadoEm, item: it, token: p.token, empresa: p.empresa, aoMudar: depois, aoEditar: function () { setEditando({ item: it }); } });
+          : h(ItemConhecimento, { key: it.id + it.atualizadoEm, item: it, termo: busca, token: p.token, empresa: p.empresa, aoMudar: depois, aoEditar: function () { setEditando({ item: it }); } });
       }));
   }
 
