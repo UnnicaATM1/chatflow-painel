@@ -37,3 +37,4 @@ _reversa_refactor/
 ## Contextos
 
 - `nucleo-api`: `src/nucleo.js` (roteamento, autenticação, usuários e camadas).
+- `web-painel`: `web/app.js`, `web/index.html` e arquivos estáticos servidos pelo Worker (tela, cache, buscas).
