@@ -144,24 +144,54 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
     const conhecimentoDaEmpresa = async (empresa) =>
       (await listar('SELECT item FROM conhecimento WHERE empresa_id = ? ORDER BY id', empresa)).map((linha) => JSON.parse(linha.item));
 
-    async function lerEmpresa(linha, incluirConhecimento) {
-      if (!linha) return null;
+    // Monta a empresa a partir das linhas já lidas (sem acesso ao banco).
+    function montarEmpresa(linha, layout, conhecimento) {
       const { id, nome, agente, chave, modulos, prox_conhecimento, workspace_id } = linha;
-      const layout = await listar(`SELECT a.id AS ambiente_id, a.nome, m.mesa_id, m.capacidade, m.reservavel, m.descricao
-        FROM ambientes a LEFT JOIN mesas m ON m.ambiente_id = a.id AND m.empresa_id = a.empresa_id
-        WHERE a.empresa_id = ? ORDER BY a.id, m.ordem`, id);
       const ambientes = new Map();
-      for (const linha of layout) {
-        if (!ambientes.has(linha.ambiente_id)) ambientes.set(linha.ambiente_id, { nome: linha.nome, mesas: [] });
-        if (linha.mesa_id !== null) ambientes.get(linha.ambiente_id).mesas.push(lerMesa(linha));
-      }
-      const conhecimento = [];
-      if (incluirConhecimento) {
-        for (const item of await conhecimentoDaEmpresa(id)) conhecimento.push(await carregarItem(item, true));
+      for (const l of layout) {
+        if (!ambientes.has(l.ambiente_id)) ambientes.set(l.ambiente_id, { nome: l.nome, mesas: [] });
+        if (l.mesa_id !== null) ambientes.get(l.ambiente_id).mesas.push(lerMesa(l));
       }
       return { id, nome, agente: JSON.parse(agente), ambientes: [...ambientes.values()], chave: JSON.parse(chave),
         modulos: JSON.parse(modulos), conhecimento, proxConhecimento: prox_conhecimento, workspaceId: workspace_id ?? null };
     }
+
+    async function lerEmpresa(linha, incluirConhecimento) {
+      if (!linha) return null;
+      const layout = await listar(`SELECT a.id AS ambiente_id, a.nome, m.mesa_id, m.capacidade, m.reservavel, m.descricao
+        FROM ambientes a LEFT JOIN mesas m ON m.ambiente_id = a.id AND m.empresa_id = a.empresa_id
+        WHERE a.empresa_id = ? ORDER BY a.id, m.ordem`, linha.id);
+      const conhecimento = [];
+      if (incluirConhecimento) {
+        for (const item of await conhecimentoDaEmpresa(linha.id)) conhecimento.push(await carregarItem(item, true));
+      }
+      return montarEmpresa(linha, layout, conhecimento);
+    }
+
+    // Leitura rápida (sem conhecimento, sem R2): empresa e layout vão em UM db.batch, que o D1 executa como um
+    // instantâneo consistente. Não precisa da checagem de revisão da `transacao` (4 idas viram 1).
+    const SQL_LAYOUT_TODAS = `SELECT a.empresa_id, a.id AS ambiente_id, a.nome, m.mesa_id, m.capacidade, m.reservavel, m.descricao
+      FROM ambientes a LEFT JOIN mesas m ON m.ambiente_id = a.id AND m.empresa_id = a.empresa_id`;
+    async function lerEmpresasRapido(sqlEmpresas, argsEmpresas, filtroLayout, argsLayout) {
+      const [empresas, layout] = await db.batch([
+        preparar(sqlEmpresas, ...argsEmpresas),
+        preparar(`${SQL_LAYOUT_TODAS}${filtroLayout} ORDER BY a.empresa_id, a.id, m.ordem`, ...argsLayout),
+      ]);
+      const porEmpresa = new Map();
+      for (const l of layout.results) {
+        if (!porEmpresa.has(l.empresa_id)) porEmpresa.set(l.empresa_id, []);
+        porEmpresa.get(l.empresa_id).push(l);
+      }
+      return empresas.results.map((linha) => montarEmpresa(linha, porEmpresa.get(linha.id) ?? [], []));
+    }
+    const rapido = {
+      async obter(id) {
+        return (await lerEmpresasRapido('SELECT * FROM empresas WHERE id = ?', [id], ' WHERE a.empresa_id = ?', [id]))[0] ?? null;
+      },
+      listar: () => lerEmpresasRapido('SELECT * FROM empresas ORDER BY rowid', [], '', []),
+      listarDoWorkspace: (workspaceId) => lerEmpresasRapido('SELECT * FROM empresas WHERE workspace_id = ? ORDER BY rowid', [idDeWorkspace(workspaceId)],
+        ' WHERE a.empresa_id IN (SELECT id FROM empresas WHERE workspace_id = ?)', [idDeWorkspace(workspaceId)]),
+    };
 
     async function idemObter(empresa, chave) {
       const linha = await obter('SELECT resposta, criada_em FROM idempotencia WHERE empresa_id = ? AND chave = ?', empresa, chave);
@@ -505,6 +535,12 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
     for (const nome of ['empresaObter', 'empresaListar', 'empresaListarDoWorkspace', 'empresaProximoId', 'conhecimentoListar', 'conhecimentoObter']) {
       store[nome] = (...args) => transacao((interno) => interno[nome](...args));
     }
+    // Sem conhecimento não há leitura de anexo nem composição: o caminho rápido (1 ida) devolve o mesmo resultado.
+    const semConhecimento = (opcoes) => opcoes?.incluirConhecimento === false;
+    const lenta = { obter: store.empresaObter, listar: store.empresaListar, listarDoWorkspace: store.empresaListarDoWorkspace };
+    store.empresaObter = (id, opcoes) => semConhecimento(opcoes) ? rapido.obter(id) : lenta.obter(id, opcoes);
+    store.empresaListar = (opcoes) => semConhecimento(opcoes) ? rapido.listar() : lenta.listar(opcoes);
+    store.empresaListarDoWorkspace = (workspaceId, opcoes) => semConhecimento(opcoes) ? rapido.listarDoWorkspace(workspaceId) : lenta.listarDoWorkspace(workspaceId, opcoes);
     return store;
   }
   return fachada();

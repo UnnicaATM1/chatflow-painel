@@ -1,0 +1,8 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Plano OPP-20261215-d1e4</title>
+<body style="font-family:sans-serif;max-width:760px;margin:2rem auto">
+<h1>Ler a empresa em uma ida só ao D1</h1>
+<p><b>Gargalo:</b> leituras de empresa passam por <code>transacao</code> e fazem 4 idas seguidas ao D1.</p>
+<p><b>Otimização:</b> com <code>incluirConhecimento: false</code>, empresa e layout vão em um único <code>db.batch</code> (instantâneo consistente), sem checar a revisão. Com conhecimento, nada muda.</p>
+<p><b>Ganho medido:</b> de 4 para 1 ida (empresa) e de 9 para 3 (mapa, reservas, disponibilidade).</p>
+<p><b>Prova:</b> 90 de 90 testes (d1 e api) verdes na cópia; equivalência de saída em 4 empresas e na lista.</p>
+<p><b>Arquivo tocado:</b> <code>src/d1/repositorio.js</code> (liberado por allowedPaths src/**). Reversão: aplicar CHG-001.diff ao contrário.</p></body></html>

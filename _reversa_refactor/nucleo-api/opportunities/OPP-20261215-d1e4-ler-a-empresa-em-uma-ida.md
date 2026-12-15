@@ -14,7 +14,7 @@ roi:
   impact: hotpath: quase toda rota autenticada lê a empresa; a lentidão de 1 a 1,8 s por leitura registrada no HANDOFF casa com idas seriais ao D1
   cost: medium
   est_return: de 4 idas para 1 por leitura de empresa (empresa e layout em um `db.batch`, que é um instantâneo atômico), cortando o grosso da latência de leitura
-state: proposed
+state: applied
 traceability:
   soul: []
   specs: [_reversa_sdd/sdd/cadastro-mesas.md]
