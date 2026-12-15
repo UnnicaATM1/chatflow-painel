@@ -3,6 +3,7 @@ import { armazenamentoDeEnv } from '../src/armazenamento-b2.js';
 import { criarStoreD1 } from '../src/d1/repositorio.js';
 import { criarStore } from '../src/store.js';
 import painel from 'chatflow:assets';
+import { cachePainel } from '../src/cache-painel.js';
 import versao from 'chatflow:versao';
 
 const LIMITE_DESCARTE = 32 * 1024 * 1024;
@@ -95,7 +96,9 @@ export function criarWorker(abrirStore = abrirStoreWorker) {
         const nome = pathname === '/app/' ? 'index.html' : pathname.slice(5);
         const asset = painel.get(nome);
         if (!asset) return responder(404, cors, { erro: 'arquivo inexistente' });
-        return responder(200, { ...cors, ...cabecalhosPagina({ frameAncestors: fontesDeFrame(env.CHATFLOW_FRAME_ANCESTORS) }), 'Content-Type': asset.tipo }, asset.bytes);
+        const { headers, atual } = cachePainel(nome, asset.etag, req.headers['if-none-match']);
+        const pagina = cabecalhosPagina({ frameAncestors: fontesDeFrame(env.CHATFLOW_FRAME_ANCESTORS) });
+        return responder(atual ? 304 : 200, { ...cors, ...pagina, ...headers, 'Content-Type': asset.tipo }, atual ? null : asset.bytes);
       }
 
       contexto ??= Promise.resolve(abrirStore(env)).then((store) => criarContexto({

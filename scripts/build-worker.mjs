@@ -1,6 +1,7 @@
 import { copyFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
+import { build, transform } from 'esbuild';
+import { createHash } from 'node:crypto';
 import { empacotarMigracoes } from './worker-migrations.mjs';
 import { calcularVersao } from '../src/node/versao.js';
 
@@ -21,7 +22,13 @@ async function listarAssets(dir, prefixo = '') {
     } else if (item.isFile()) {
       const tipo = tipos[nome.split('.').at(-1)];
       if (!tipo) throw new Error(`Tipo de asset do painel desconhecido: ${nome}`);
-      nomes.push([nome, { tipo, bytes: (await readFile(new URL(nome, new URL('web/', raiz)))).toString('base64') }]);
+      let bytes = await readFile(new URL(nome, new URL('web/', raiz)));
+      if (nome === 'app.js') {
+        const { code } = await transform(bytes, { minify: true, target: 'es2022', charset: 'utf8' });
+        bytes = Buffer.from(code);
+      }
+      const etag = '"' + createHash('sha256').update(bytes).digest('hex') + '"';
+      nomes.push([nome, { tipo, etag, bytes: bytes.toString('base64') }]);
     }
   }
   return nomes;
@@ -48,7 +55,7 @@ export async function buildWorker(entrada, saida) {
           const assets = await listarAssets(new URL('web/', raiz));
           return {
             contents: `export default new Map(${JSON.stringify(assets)}.map(([nome, asset]) => [
-              nome, { tipo: asset.tipo, bytes: Uint8Array.from(atob(asset.bytes), c => c.charCodeAt(0)) }
+              nome, { tipo: asset.tipo, etag: asset.etag, bytes: Uint8Array.from(atob(asset.bytes), c => c.charCodeAt(0)) }
             ]));`,
           };
         });

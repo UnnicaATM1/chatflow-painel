@@ -158,6 +158,7 @@ async fn estatico(
     web: &Option<PathBuf>,
     caminho: &str,
     query: Option<&str>,
+    condicao: Option<&str>,
     cors: &[(String, String)],
     cfg: &Config,
 ) -> Response {
@@ -190,7 +191,27 @@ async fn estatico(
             let mut h = cors.to_vec();
             h.extend(cabecalhos_pagina(cfg));
             h.push(("Content-Type".into(), (*tipo).to_string()));
-            montar(200, &h, CorpoResp::Bytes(bytes))
+            use sha2::{Digest, Sha256};
+            let etag = format!(r#""{:x}""#, Sha256::digest(&bytes));
+            let cache = if nome.starts_with("vendor/") || matches!(nome, "bundle.js" | "bundle.css")
+            {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            };
+            let atual = condicao.is_some_and(|lista| {
+                lista
+                    .split(',')
+                    .map(str::trim)
+                    .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag)
+            });
+            h.push(("ETag".into(), etag));
+            h.push(("Cache-Control".into(), cache.into()));
+            if atual {
+                montar(304, &h, CorpoResp::Vazio)
+            } else {
+                montar(200, &h, CorpoResp::Bytes(bytes))
+            }
         }
         None => montar(
             404,
@@ -218,7 +239,8 @@ async fn atender(
     };
     if metodo == "GET" && (caminho == "/app" || caminho.starts_with("/app/")) {
         let cors = cabecalhos_cors(&ctx.cfg, &metodo, headers.get("origin").map(String::as_str));
-        return estatico(web, &caminho, query.as_deref(), &cors, &ctx.cfg).await;
+        let condicao = headers.get("if-none-match").map(String::as_str);
+        return estatico(web, &caminho, query.as_deref(), condicao, &cors, &ctx.cfg).await;
     }
     let compartilhado = Arc::new(Mutex::new(Some(req.into_body())));
     let mut r = Req {

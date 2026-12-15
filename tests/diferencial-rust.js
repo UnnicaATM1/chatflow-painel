@@ -52,6 +52,8 @@ const roteiro = [
   ['POST', '/empresas/empresa_1/reservas', { t: T.chat, b: { data: '2026-11-22', horario: '20:00', pessoas: 2, observacao: 5 }, h: { 'idempotency-key': 'o1' } }],
   ['POST', '/empresas/empresa_1/reservas', { t: T.chat, b: { data: '2026-11-22', horario: '20:00', pessoas: 2, nomeCliente: 'Bia', observacao: '  Aniversário\n com "criança"  ' }, h: { 'idempotency-key': 'o2' } }],
   ['GET', '/empresas/empresa_1/mapa?data=2026-11-22&horario=20:00', { t: T.cl }],
+  ...['2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23', '2024-02-29', '2026-02-29', '0099-01-01', '20/11', '', '2026-11-21&data=2026-11-20']
+    .map((desde) => ['GET', '/empresas/empresa_1/reservas?a_partir_de=' + desde, { t: T.cl }]),
   ['GET', '/empresas/empresa_1/reservas', { t: T.cl }], ['GET', '/empresas/empresa_1/reservas?data=2026-11-20', { t: T.cl }],
   ['GET', '/empresas/empresa_1/mapa?data=2026-11-20&horario=20:30', { t: T.cl }], ['GET', '/empresas/empresa_1/mapa?data=2026-11-20', { t: T.cl }],
   ['PATCH', '/empresas/empresa_1/reservas/{R1}', { t: T.cl, b: { pessoas: 3 } }], ['PATCH', '/empresas/empresa_1/reservas/{R1}', { t: T.cl, b: { horario: '21:00', mesaId: 'S2' } }],

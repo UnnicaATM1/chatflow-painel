@@ -13,7 +13,7 @@ import { addEmpresa } from './store.js';
 import { mapa } from './mapa.js';
 import * as conhecimento from './conhecimento.js';
 import { contexto, recursosDe } from './contexto.js';
-import { fusoDe, parede } from './tempo.js';
+import { fusoDe, minutosAbsolutos, parede } from './tempo.js';
 import { codigoReservaValido } from './plataforma.js';
 import { conferirSenha, ehAdm } from './usuarios.js';
 import { podeFazer } from './permissoes.js';
@@ -759,7 +759,10 @@ export async function tratar(req, ctx) {
       if (!staff) return semPermissao();
       await empresa(store, empresaId);
       const data = url.searchParams.get('data');
+      const desde = url.searchParams.get('a_partir_de');
+      if (desde !== null) minutosAbsolutos(desde, '00:00');
       return resp(200, (await store.reservaListar(empresaId, { data }))
+        .filter((r) => desde === null || r.data >= desde)
         .map(publica));
     }
     if (recurso === 'historico' && req.metodo === 'GET') {

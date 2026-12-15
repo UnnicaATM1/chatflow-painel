@@ -214,6 +214,25 @@ test('edição e mapa só para staff, com permissão por campo', async () => {
   fechar();
 });
 
+test('reservas por janela inclusiva preservam ordem, campos e filtro de dia', async (t) => {
+  const { f, fechar } = await subir();
+  t.after(fechar);
+  const base = '/empresas/empresa_1/reservas';
+  const obter = (query) => f(base + query, { token: T.cliente });
+  for (const data of ['2026-11-22', '2026-11-20', '2026-11-21']) {
+    await f(base, { token: T.chat, method: 'POST', body: { ...res, data }, headers: { 'Idempotency-Key': data } });
+  }
+  const todas = await (await obter('')).json();
+  assert.strictEqual(todas.length, 3);
+  const janela = '?a_partir_de=2026-11-21';
+  assert.deepStrictEqual(await (await obter(janela)).json(), todas.filter((r) => r.data >= '2026-11-21'));
+  assert.deepStrictEqual(await (await obter(janela + '&data=2026-11-20')).json(), []);
+  assert.deepStrictEqual(await (await obter('?a_partir_de=2024-02-29')).json(), todas);
+  for (const invalida of ['', '2026-02-29', '2026-1-01', '20/11/2026']) {
+    assert.strictEqual((await obter('?a_partir_de=' + invalida)).status, 400);
+  }
+});
+
 test('listagens, estrutura, edição de mesa e front estático', async () => {
   const { f, fechar } = await subir();
   assert.strictEqual((await f('/empresas', { token: T.chat })).status, 403);
@@ -462,11 +481,16 @@ test('contrato das reservas do agente: telefone, mesa, capacidade, cancelada e i
     { ...SEMENTE_PADRAO[0], id: 'empresa_2', nome: 'empresa_2', ambientes: [{ nome: 'salao', mesas: mesas([['S1', 4]]) }] },
   ];
   const { f, fechar } = await subir({ semente });
+  // No Worker a chave da semente só autoriza empresa_1.
+  const chave2 = await f('/empresas/empresa_2/api/chave', { token: T.integracao, method: 'POST' });
+  assert.strictEqual(chave2.status, 201);
+  const token2 = (await chave2.json()).chave;
+  const tokenEmpresa = (e) => e === 'empresa_2' ? token2 : T.chat;
   const base = (e) => `/empresas/${e}/reservas`;
   const corpo = { data: '2099-02-10', horario: '20:00', pessoas: 2, ambiente: 'salao', nomeCliente: 'Ana', contato: '+55 (14) 98803-3996' };
-  const post = (e, chave, extra = {}) => f(base(e), { token: T.chat, method: 'POST', body: { ...corpo, ...extra }, headers: { 'Idempotency-Key': chave } });
-  const minhas = (e, contato) => f(`${base(e)}/minhas?contato=${encodeURIComponent(contato)}`, { token: T.chat });
-  const acao = (e, rid, op, c) => f(`${base(e)}/${rid}/${op}`, { token: T.chat, method: 'POST', body: c });
+  const post = (e, chave, extra = {}) => f(base(e), { token: tokenEmpresa(e), method: 'POST', body: { ...corpo, ...extra }, headers: { 'Idempotency-Key': chave } });
+  const minhas = (e, contato) => f(`${base(e)}/minhas?contato=${encodeURIComponent(contato)}`, { token: tokenEmpresa(e) });
+  const acao = (e, rid, op, c) => f(`${base(e)}/${rid}/${op}`, { token: tokenEmpresa(e), method: 'POST', body: c });
   const doDia = async () => (await (await f(`${base('empresa_1')}?data=2099-02-10`, { token: T.cliente })).json());
   const livresEm = async (e, horario, pessoas, ignorar) => {
     const q = `/empresas/${e}/disponibilidade?data=2099-02-10&horario=${horario}&pessoas=${pessoas}` + (ignorar ? `&ignorar=${ignorar}` : '');
@@ -1615,6 +1639,44 @@ test('GET /app sem barra redireciona 301 para /app/ (preservando a query)', asyn
   assert.strictEqual(q.headers.get('location'), '/app/?x=1');
   assert.strictEqual((await f('/app/')).status, 200);
   fechar();
+});
+
+test('links imutáveis do painel mudam de versão quando o conteúdo muda', () => {
+  const ler = (nome) => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'web', nome), 'utf8');
+  const html = ler('index.html');
+  for (const nome of ['bundle.css', 'bundle.js', 'vendor/react.production.min.js', 'vendor/react-dom.production.min.js']) {
+    const versao = require('node:crypto').createHash('sha256').update(ler(nome).replace(/\r\n/g, '\n')).digest('hex').slice(0, 12);
+    assert.ok(html.includes('"' + nome + '?v=' + versao + '"'), 'Atualize a versão de ' + nome + ' para ' + versao);
+  }
+});
+
+test('cache do painel usa o hash dos bytes servidos e revalida com 304 sem corpo', async (t) => {
+  const { f, fechar } = await subir();
+  t.after(fechar);
+  const { createHash } = require('node:crypto');
+  const longo = 'public, max-age=31536000, immutable';
+  for (const [nome, cache] of [['', 'no-cache'], ['index.html', 'no-cache'], ['app.js', 'no-cache'],
+    ['bundle.js', longo], ['bundle.css', longo], ['vendor/react.production.min.js', longo]]) {
+    const url = '/app/' + nome;
+    const r = await f(url, { headers: { 'If-None-Match': '"antiga"' } });
+    assert.strictEqual(r.status, 200, nome);
+    const bytes = Buffer.from(await r.arrayBuffer());
+    const etag = '"' + createHash('sha256').update(bytes).digest('hex') + '"';
+    assert.strictEqual(r.headers.get('etag'), etag, nome);
+    assert.strictEqual(r.headers.get('cache-control'), cache, nome);
+    if (nome === 'app.js') {
+      const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'web', nome));
+      if (WORKER) assert.ok(bytes.length < fonte.length);
+      else assert.deepStrictEqual(bytes, fonte);
+    }
+    for (const valor of [etag, '"antiga", W/' + etag, '*']) {
+      const atual = await f(url, { headers: { 'If-None-Match': valor } });
+      assert.strictEqual(atual.status, 304, nome);
+      assert.strictEqual(atual.headers.get('etag'), etag);
+      assert.strictEqual(atual.headers.get('cache-control'), cache);
+      assert.strictEqual(await atual.text(), '');
+    }
+  }
 });
 
 test('GET /app/config.js é servido como JavaScript', async () => {

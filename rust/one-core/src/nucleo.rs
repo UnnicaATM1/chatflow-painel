@@ -2152,10 +2152,19 @@ async fn rotear<R: Repositorio>(
     if recurso == "reservas" && m == "GET" {
         so_staff(staff)?;
         empresa(repo, &empresa_id).await?;
+        let desde = q("a_partir_de");
+        if let Some(data) = desde {
+            crate::tempo::minutos_absolutos(data, "00:00")?;
+            // Date.UTC do validador JS interpreta anos 00xx como 19xx e os rejeita.
+            if data.starts_with("00") {
+                return erro(400, "data ou horário inválido");
+            }
+        }
         let lista: Vec<Json> = repo
             .reserva_listar(&empresa_id, q("data"))
             .await
             .iter()
+            .filter(|r| desde.is_none_or(|inicio| r.data.as_str() >= inicio))
             .map(publica)
             .collect();
         return passa(cors, 200, Json::Array(lista));

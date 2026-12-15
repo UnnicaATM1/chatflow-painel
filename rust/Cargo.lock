@@ -361,6 +361,7 @@ dependencies = [
  "one-core",
  "one-store",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 

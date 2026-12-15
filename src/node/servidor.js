@@ -2,6 +2,8 @@
 // Só aqui existem node:http, node:fs e Buffer. Os arquivos do painel (web/) também só são servidos aqui:
 // no Worker os assets são do Sites.
 import http from 'node:http';
+import { createHash } from 'node:crypto';
+import { cachePainel } from '../cache-painel.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -79,7 +81,10 @@ export function criarServidor(store, tokens, opcoes = {}) {
         const nome = caminho === '/app/' ? 'index.html' : caminho.slice(5);
         const tipo = ESTATICOS[nome];
         if (!tipo) return escrever(res, 404, cors, { erro: 'arquivo inexistente' });
-        return escrever(res, 200, { ...cors, ...cabecalhosPagina(ctx), 'Content-Type': tipo }, new Uint8Array(fs.readFileSync(path.join(WEB_DIR, nome))));
+        const bytes = fs.readFileSync(path.join(WEB_DIR, nome));
+        const etag = '"' + createHash('sha256').update(bytes).digest('hex') + '"';
+        const { headers, atual } = cachePainel(nome, etag, req.headers['if-none-match']);
+        return escrever(res, atual ? 304 : 200, { ...cors, ...cabecalhosPagina(ctx), ...headers, 'Content-Type': tipo }, atual ? null : bytes);
       }
       const r = await tratar(reqN, ctx);
       descartar(req, estado);

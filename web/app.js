@@ -362,7 +362,9 @@
     var sm = useState(null), mapa = sm[0], setMapa = sm[1];
     var ss = useState(null), sel = ss[0], setSel = ss[1];
     var se = useState(''), erro = se[0], setErro = se[1];
-    var st = useState(null), todas = st[0], setTodas = st[1]; // reservas de todas as datas (para as próximas e para as ações)
+    var st = useState(null), todas = st[0], setTodas = st[1]; // reservas de hoje em diante
+    var saPassado = useState([]), anteriores = saPassado[0], setAnteriores = saPassado[1];
+    var diaPassado = data && data < hoje() ? data : '';
     var sr = useState(0), recarga = sr[0], setRecarga = sr[1];
     var sp = useState(false), pulou = sp[0], setPulou = sp[1];
     var sv = useState(false), verProximas = sv[0], setVerProximas = sv[1]; // a lista de próximas reservas só aparece se a pessoa pedir
@@ -371,8 +373,18 @@
     var snm = useState(''), mesaNova = snm[0], setMesaNova = snm[1];
     var snmsg = useState(''), msgNova = snmsg[0], setMsgNova = snmsg[1];
     useEffect(function () {
-      api(p.token, 'GET', '/empresas/' + encodeURIComponent(p.empresa) + '/reservas').then(function (l) { setTodas(l); }).catch(function () { setTodas([]); });
+      api(p.token, 'GET', '/empresas/' + encodeURIComponent(p.empresa) + '/reservas?a_partir_de=' + hoje()).then(function (l) { setTodas(l); }).catch(function () { setTodas([]); });
     }, [p.empresa, p.token, recarga]);
+    // As ações da mesa precisam do id, que não vem em /mapa.
+    useEffect(function () {
+      setAnteriores([]);
+      if (!diaPassado) return;
+      var ativo = true;
+      api(p.token, 'GET', '/empresas/' + encodeURIComponent(p.empresa) + '/reservas?data=' + diaPassado)
+        .then(function (l) { if (ativo) setAnteriores(l); })
+        .catch(function (e) { if (ativo) setErro(e.message); });
+      return function () { ativo = false; };
+    }, [p.empresa, p.token, recarga, diaPassado]);
     var proximas = (todas || []).filter(function (r) { return r.status === 'confirmada' && r.data >= hoje(); })
       .sort(function (a, b) { return (a.data + a.horario) < (b.data + b.horario) ? -1 : 1; });
     // Ao abrir, se não há reserva hoje, vai direto para a próxima (antes o mapa abria vazio e parecia que a reserva não tinha sido gravada).
@@ -400,7 +412,7 @@
     }
     var mesa = null;
     if (mapa && sel) mapa.forEach(function (a) { a.mesas.forEach(function (m) { if (m.id === sel) mesa = Object.assign({ ambiente: a.ambiente }, m); }); });
-    var reservaDaMesa = mesa && mesa.reserva ? (todas || []).filter(function (r) { return r.status === 'confirmada' && r.data === data && r.mesaId === mesa.id && r.horario === mesa.reserva.horario; })[0] : null;
+    var reservaDaMesa = mesa && mesa.reserva ? (diaPassado ? anteriores : todas || []).filter(function (r) { return r.status === 'confirmada' && r.data === data && r.mesaId === mesa.id && r.horario === mesa.reserva.horario; })[0] : null;
     return h('div', { className: 'grade' },
       h('section', { className: 'painel k1-stack' },
         h('div', { className: 'k1-row' }, h('h2', null, 'Mapa de mesas'),
