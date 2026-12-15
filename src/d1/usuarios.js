@@ -1,3 +1,4 @@
+import { sessaoComUsuarioSql } from '../acesso.js';
 import { normalizarPapel } from '../usuarios.js';
 // Usuários e sessões no D1 (contrato E). Não passam pela revisão global: não disputam mesa nem reserva.
 // Operações com várias instruções usam db.batch (tudo ou nada).
@@ -54,6 +55,7 @@ export function operacoesUsuariosD1(db, plat) {
     async usuarioLoginMarcar(id, quando) { await preparar('UPDATE usuarios SET ultimo_login = ? WHERE id = ?', quando, id).run(); },
     async usuarioSuperadminsAtivos() { return (await listar("SELECT id FROM usuarios WHERE papel = 'adm' AND ativo = 1 ORDER BY rowid")).map((l) => l.id); },
     async sessaoCriar(s) { await preparar('INSERT INTO sessoes (token_hash, usuario_id, criada_em, expira_em) VALUES (?, ?, ?, ?)', s.tokenHash, s.usuarioId, s.criadaEm, s.expiraEm).run(); },
+    sessaoComUsuario: (hash) => sessaoComUsuarioSql(listar, hash),
     async sessaoPorHash(hash) {
       const l = await obter('SELECT usuario_id AS usuarioId, criada_em AS criadaEm, expira_em AS expiraEm, reautenticado_em AS reautenticadoEm FROM sessoes WHERE token_hash = ?', hash);
       return l ? { ...l } : null;

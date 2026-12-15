@@ -43,6 +43,28 @@ async function criar(modo, t) {
 }
 
 for (const modo of ['memoria', 'sqlite', 'd1', 'postgres']) {
+  test(`sessão com membro reflete alterações sem trazer credenciais (${modo})`, async (t) => {
+    const s = await criar(modo, t);
+    const m = await s.membroCriar(WA, novo({ ...cred, empresas: [A3, A1] }));
+    const dados = { tokenHash: 'par', membroId: m.id, email: m.email, papel: 'equipe', criadaEm: AGORA, expiraEm: mais(60000) };
+    await s.acessoSessaoCriar(WA, dados);
+    const par = await s.acessoSessaoComMembro('par');
+    assert.deepEqual(par.sessao.empresas, [A1, A3]);
+    assert.deepEqual(par.membro, { id: m.id, nome: m.nome, ativo: true });
+    await s.membroAtualizar(WA, m.id, { nome: 'Ana B', empresas: [A2], ativo: false });
+    const atual = await s.acessoSessaoComMembro('par');
+    assert.deepEqual(atual.sessao.empresas, [A2]);
+    assert.deepEqual(atual.membro, { id: m.id, nome: 'Ana B', ativo: false });
+    assert.equal(await s.acessoSessaoComMembro('ausente'), null);
+    await s.acessoSessaoCriar(WA, { ...dados, tokenHash: 'expirada', expiraEm: AGORA });
+    assert.equal(await s.acessoSessaoComMembro('expirada'), null);
+    await s.acessoSessaoCriar(WA, { ...dados, tokenHash: 'global', papel: 'adm', membroId: null });
+    const global = await s.acessoSessaoComMembro('global');
+    assert.equal(global.membro, null);
+    assert.deepEqual(global.sessao.empresas, [A1, A2, A3]);
+    if (modo === 'postgres') assert.equal(await s.sessaoComUsuario('par'), null);
+  });
+
   test(`workspaces: criar, obter, listar, renomear, remover só vazio (${modo})`, async (t) => {
     const s = await criar(modo, t);
     assert.deepEqual(await s.workspaceCriar({ id: WA, nome: 'Outro nome' }), { erro: 'workspace_existente' });

@@ -1,5 +1,8 @@
 'use strict';
 // Conta as idas ao D1 (first/all/run/raw e batch) por operação. Uso: node medir-d1.cjs <raiz-do-projeto>
+// OPP-s3ua, GET /eu em Miniflare, equipe com uma empresa:
+// sessão global s1_    f54de07: 4 (3 first + 1 all)   depois: 1 all
+// sessão de acesso a1_ f54de07: 4 (2 first + 2 all)   depois: 1 all
 // OPP-r7wk, Miniflare, 30 confirmadas (29 anteriores), por GET:
 //                           690ef91             depois
 // mapa e disponibilidade    3 idas / 30 linhas  2 idas / 1 linha
@@ -41,7 +44,9 @@ function envolverDB(DB) {
   const d1 = await abrirD1(t);
   const E = 'empresa_1';
   const semeador = d1.abrir();
-  await semeador.empresaCriar({ id: E, nome: 'Cantina', agente: {}, ambientes: [{ nome: 'Salão', mesas: ['S1', 'S2', 'S3', 'S4'].map((id) => ({ id, capacidade: 4, reservavel: true })) }] });
+  const workspaceId = 'ws_medicao';
+  await semeador.workspaceCriar({ id: workspaceId, nome: 'Teste' });
+  await semeador.empresaCriar({ id: E, workspaceId, nome: 'Cantina', agente: {}, ambientes: [{ nome: 'Salão', mesas: ['S1', 'S2', 'S3', 'S4'].map((id) => ({ id, capacidade: 4, reservavel: true })) }] });
   // 29 dias anteriores e uma reserva que cruza a janela das 20h.
   for (let i = 0; i < 30; i++) {
     const data = new Date(Date.UTC(2030, 0, 1 - i)).toISOString().slice(0, 10);
@@ -61,6 +66,24 @@ function envolverDB(DB) {
     await fn(); const n = idas, reservasRetornadas = linhas; const det = { ...porTipo };
     const t0 = process.hrtime.bigint(); for (let i = 0; i < reps; i++) await fn(); const ms = Number(process.hrtime.bigint() - t0) / 1e6 / reps;
     console.log(JSON.stringify({ operacao: nome, idas: n, reservasRetornadas, detalhe: det, ms_medio_local: Number(ms.toFixed(2)) }));
+  }
+  const criadaEm = new Date().toISOString();
+  const expiraEm = new Date(Date.now() + 3600000).toISOString();
+  const dados = { nome: 'Teste', email: 'teste@example.invalid', papel: 'equipe', empresas: [E],
+    senhaHash: 'a'.repeat(64), salt: 'b'.repeat(32), iteracoes: 100000 };
+  const usuario = await semeador.usuarioCriar({ ...dados, criadoEm: criadaEm });
+  const membro = await semeador.membroCriar(workspaceId, dados);
+  for (const tipo of ['s1_', 'a1_']) {
+    const token = tipo + store.plat.aleatorio(32);
+    const tokenHash = await store.plat.sha256Hex(token);
+    const sessao = { tokenHash, criadaEm, expiraEm };
+    if (tipo === 's1_') await semeador.sessaoCriar({ ...sessao, usuarioId: usuario.id });
+    else await semeador.acessoSessaoCriar(workspaceId, { ...sessao, membroId: membro.id, email: dados.email, papel: dados.papel });
+    await medir('GET /eu ' + tipo, async () => {
+      const r = await tratar({ metodo: 'GET', url: '/eu', headers: { authorization: 'Bearer ' + token }, corpo: null }, ctx);
+      const eu = typeof r.corpo === 'string' ? JSON.parse(r.corpo) : r.corpo;
+      if (r.status !== 200 || eu.empresas?.[0] !== E) throw new Error('sessão ' + tipo + ' ' + r.status);
+    });
   }
   await medir('empresaObter(sem conhecimento)', () => store.empresaObter(E, { incluirConhecimento: false }));
   await medir('empresaListar(sem conhecimento)', () => store.empresaListar({ incluirConhecimento: false }));

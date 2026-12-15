@@ -31,6 +31,20 @@ async function criar(modo, t) {
 }
 
 for (const modo of ['memoria', 'sqlite', 'd1']) {
+  test(`sessão com usuário público reflete empresas, estado e reautenticação (${modo})`, async (t) => {
+    const s = await criar(modo, t);
+    const u = await s.usuarioCriar(novo({ email: 'ana@example.invalid', empresas: ['empresa_1', 'empresa_2'] }));
+    await s.sessaoCriar({ tokenHash: 'par', usuarioId: u.id, criadaEm: u.criadoEm, expiraEm: '2030-01-01T00:00:00.000Z' });
+    assert.deepEqual(await s.sessaoComUsuario('par'), { sessao: await s.sessaoPorHash('par'), usuario: u });
+    const atual = await s.usuarioAtualizar(u.id, { ativo: false, empresas: [] });
+    await s.sessaoReautenticar('par', u.criadoEm);
+    const par = await s.sessaoComUsuario('par');
+    assert.deepEqual(par.usuario, atual);
+    assert.equal(par.sessao.reautenticadoEm, u.criadoEm);
+    await s.sessaoRemover('par');
+    assert.equal(await s.sessaoComUsuario('par'), null);
+  });
+
   test(`usuários: criar, ler, listar e e-mail único (${modo})`, async (t) => {
     const s = await criar(modo, t);
     const u = await s.usuarioCriar(novo());

@@ -251,6 +251,10 @@ pub trait Repositorio: Send + Sync {
     fn usuario_login_marcar(&self, id: &str, quando: &str) -> impl Future<Output = ()> + Send;
     fn usuario_superadmins_ativos(&self) -> impl Future<Output = Vec<String>> + Send;
     fn sessao_criar(&self, hash: &str, s: Sessao) -> impl Future<Output = ()> + Send;
+    fn sessao_com_usuario(
+        &self,
+        hash: &str,
+    ) -> impl Future<Output = Option<(Sessao, Usuario)>> + Send;
     fn sessao_por_hash(&self, hash: &str) -> impl Future<Output = Option<Sessao>> + Send;
     fn sessao_reautenticar(&self, hash: &str, quando: &str) -> impl Future<Output = ()> + Send;
     fn sessao_remover(&self, hash: &str) -> impl Future<Output = ()> + Send;
@@ -372,6 +376,10 @@ pub trait Repositorio: Send + Sync {
     ) -> impl Future<Output = Option<TokenConsumido>> + Send;
     fn acesso_sessao_criar(&self, hash: &str, s: SessaoAcesso) -> impl Future<Output = ()> + Send;
     /// Sessão expirada já volta `None`.
+    fn acesso_sessao_com_membro(
+        &self,
+        hash: &str,
+    ) -> impl Future<Output = Option<(SessaoAcesso, Option<Membro>)>> + Send;
     fn acesso_sessao_por_hash(
         &self,
         hash: &str,

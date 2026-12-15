@@ -54,11 +54,10 @@ function tokenDeAcesso(req, m) {
 
 async function autenticarAcesso(token, ctx) {
   const { plat, store } = ctx;
-  if (!store.acessoSessaoPorHash || !token.startsWith(PREFIXO_SESSAO_ACESSO)) return null;
+  if (!store.acessoSessaoComMembro || !token.startsWith(PREFIXO_SESSAO_ACESSO)) return null;
   const hash = await plat.sha256Hex(token);
-  const s = await store.acessoSessaoPorHash(hash);
+  const { sessao: s, membro: m } = await store.acessoSessaoComMembro(hash) ?? {};
   if (!s || !(Date.parse(s.expiraEm) > ctx.agora())) return null;
-  const m = s.membroId ? await store.membroObter(s.workspaceId, s.membroId) : null;
   if (!m || !m.ativo) return null;
   return { papel: s.papel, sessaoHash: hash, reautenticadoEm: s.reautenticadoEm,
     acesso: { workspaceId: s.workspaceId, membroId: s.membroId, email: s.email },
@@ -75,11 +74,10 @@ async function autenticar(req, ctx) {
     if (tokens[papel] && plat.iguaisTempoConstante(m[1], tokens[papel])) return { papel };
   }
   // Sessão de usuário (token "s1_…"): papel, nome e empresas vêm do servidor, nunca do cliente.
-  if (m[1].startsWith('s1_') && store.sessaoPorHash) {
+  if (m[1].startsWith('s1_') && store.sessaoComUsuario) {
     const hash = await plat.sha256Hex(m[1]);
-    const s = await store.sessaoPorHash(hash);
+    const { sessao: s, usuario: u } = await store.sessaoComUsuario(hash) ?? {};
     if (s && Date.parse(s.expiraEm) > ctx.agora()) {
-      const u = await store.usuarioObter(s.usuarioId);
       if (u && u.ativo) {
         return { papel: u.papel, sessaoHash: hash, reautenticadoEm: s.reautenticadoEm,
           usuario: { id: u.id, nome: u.nome, email: u.email, empresas: u.empresas } };

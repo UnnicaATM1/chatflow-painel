@@ -29,9 +29,9 @@ Regras deste bloco, sempre seguir:
 
 ## 📍 Onde paramos
 
-TASK-015 item 2 (OPP-r7wk) implementado localmente. Mapa e disponibilidade passaram de 3 para 2 idas ao D1 local e de 30 para 1 reserva devolvida no cenário medido.
-Testes JS, Worker, D1 e Rust passaram. Diferencial de 194 requisições sem divergências. T002 valida e publica no staging.
-TASK-016 local, sem push. Cache de /app/ e reservas desde hoje no Mapa. Build Worker, npm test (386), Worker D1, cargo test (35) e diferencial (194 requisições, 0 diferenças) passaram.
+TASK-015 item 3 (OPP-s3ua) local. GET /eu passou de quatro idas para uma no D1 local, tanto para usuário quanto para membro de workspace.
+Passaram 393 testes JS, 56 Worker, 57 Worker D1 e 35 Rust. Diferenciais de API, usuários e acesso sem diferenças em 359 chamadas.
+Item 2 e TASK-016 já estão na branch de trabalho. Sem push. T002 valida e publica em staging.
 
 ## ✅ Pendências ativas
 
@@ -107,6 +107,8 @@ TASK-016 local, sem push. Cache de /app/ e reservas desde hoje no Mapa. Build Wo
 
 ## 🧠 Aprendizados importantes
 
+- A autenticação lê sessão, identidade e empresas permitidas numa instrução. O Postgres só mantém sessões de workspace.
+
 - O filtro de sobreposição usa inicio < fimJanela e fim > inicioJanela, preservando a ordem de criação.
 
 - TASK-016 reduz a resposta de /reservas após a leitura do repositório. Os links imutáveis de vendor e bundle usam os 12 primeiros dígitos do SHA-256 com LF.
@@ -172,6 +174,8 @@ TASK-016 local, sem push. Cache de /app/ e reservas desde hoje no Mapa. Build Wo
 - Em Windows, o teste de carga lê a memória com `Get-Process`; matar processos por nome (`pkill`, `Stop-Process -Name`) pode derrubar o servidor de outra sessão: mate só o PID que você subiu.
 
 ## 🚫 Armadilhas conhecidas
+
+- Uma sessão sem empresas precisa sobreviver ao JOIN. O iFrame continua exigindo membro ativo mesmo para ADM.
 
 - O filtro por janela reduz as linhas retornadas. A economia de uma ida vem de reutilizar o layout na mesma requisição.
 

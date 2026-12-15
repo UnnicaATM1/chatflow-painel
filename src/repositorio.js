@@ -117,6 +117,15 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
     return reserva;
   }
 
+  async function acessoSessaoComMembro(tokenHash) {
+    const x = sessoesAcesso.get(tokenHash);
+    if (!x || x.expiraEm <= new Date(p.agora()).toISOString()) return null;
+    const m = x.membroId ? membros.get(x.workspace)?.get(x.membroId) : null;
+    const permitidas = x.papel === 'adm' ? empresasDoWorkspace(x.workspace) : m ? empresasDoMembro(x.workspace, m) : [];
+    const sessao = { workspaceId: x.workspace, membroId: x.membroId, email: x.email, nome: m?.nome ?? x.email, papel: x.papel, empresas: permitidas,
+      criadaEm: x.criadaEm, expiraEm: x.expiraEm, reautenticadoEm: x.reautenticadoEm };
+    return { sessao, membro: m ? { id: m.id, nome: m.nome, ativo: m.ativo } : null };
+  }
   return {
     plat: p,
 
@@ -208,6 +217,11 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
     async usuarioLoginMarcar(id, quando) { const u = usuarios.get(id); if (u) u.ultimoLogin = quando; },
     async usuarioSuperadminsAtivos() { return [...usuarios.values()].filter((u) => u.papel === 'adm' && u.ativo).map((u) => u.id); },
     async sessaoCriar(s) { sessoes.set(s.tokenHash, { usuarioId: s.usuarioId, criadaEm: s.criadaEm, expiraEm: s.expiraEm, reautenticadoEm: null }); },
+    async sessaoComUsuario(hash) {
+      const s = sessoes.get(hash);
+      const u = s && usuarios.get(s.usuarioId);
+      return u ? { sessao: { ...s }, usuario: usuarioPublico(u) } : null;
+    },
     async sessaoPorHash(hash) { const s = sessoes.get(hash); return s ? { ...s } : null; },
     async sessaoReautenticar(hash, quando) { const s = sessoes.get(hash); if (s) s.reautenticadoEm = quando; },
     async sessaoRemover(hash) { sessoes.delete(hash); },
@@ -535,14 +549,8 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
     },
     // Sessão expirada já volta null. `nome`: nome de tratamento do membro (ou o e-mail, se a sessão não tem membro).
     // `empresas`: resolvidas agora (adm: todas do workspace; gestor e equipe: as listadas que ainda existem nele).
-    async acessoSessaoPorHash(tokenHash) {
-      const x = sessoesAcesso.get(tokenHash);
-      if (!x || x.expiraEm <= new Date(p.agora()).toISOString()) return null;
-      const m = x.membroId ? membros.get(x.workspace)?.get(x.membroId) : null;
-      const permitidas = x.papel === 'adm' ? empresasDoWorkspace(x.workspace) : m ? empresasDoMembro(x.workspace, m) : [];
-      return { workspaceId: x.workspace, membroId: x.membroId, email: x.email, nome: m?.nome ?? x.email, papel: x.papel, empresas: permitidas,
-        criadaEm: x.criadaEm, expiraEm: x.expiraEm, reautenticadoEm: x.reautenticadoEm };
-    },
+    acessoSessaoComMembro,
+    async acessoSessaoPorHash(hash) { return (await acessoSessaoComMembro(hash))?.sessao ?? null; },
     async acessoSessaoReautenticar(tokenHash, iso) { const x = sessoesAcesso.get(tokenHash); if (x) x.reautenticadoEm = iso; },
     async acessoSessaoRemover(tokenHash) { sessoesAcesso.delete(tokenHash); },
     async acessoSessoesRemoverDoMembro(workspace, membroId, exceto = null) {

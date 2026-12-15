@@ -439,9 +439,8 @@ async fn autenticar<R: Repositorio>(ctx: &Contexto<R>, req: &Req) -> Option<Auth
     // Sessão de usuário (token "s1_…"): papel, nome e empresas vêm do servidor.
     if token.starts_with("s1_") {
         let hash = sha256_hex(token);
-        let s = ctx.repo.sessao_por_hash(&hash).await?;
+        let (s, u) = ctx.repo.sessao_com_usuario(&hash).await?;
         if s.expira_em.as_str() > iso_ms(ctx.plat.agora_ms()).as_str() {
-            let u = ctx.repo.usuario_obter(&s.usuario_id).await?;
             if u.ativo {
                 return Some(Auth {
                     acesso: None,
@@ -476,12 +475,12 @@ async fn autenticar_acesso<R: Repositorio>(ctx: &Contexto<R>, token: &str) -> Op
         return None;
     }
     let hash = sha256_hex(token);
-    let s = ctx.repo.acesso_sessao_por_hash(&hash).await?;
+    let (s, membro) = ctx.repo.acesso_sessao_com_membro(&hash).await?;
     if s.expira_em.as_str() <= iso_ms(ctx.plat.agora_ms()).as_str() {
         return None;
     }
     let mid = s.membro_id.clone()?;
-    let m = ctx.repo.membro_obter(&s.workspace_id, &mid).await?;
+    let m = membro?;
     if !m.ativo {
         return None;
     }

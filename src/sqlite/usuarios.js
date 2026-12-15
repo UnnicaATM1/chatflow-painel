@@ -1,3 +1,4 @@
+import { sessaoComUsuarioSql } from '../acesso.js';
 import { normalizarPapel } from '../usuarios.js';
 // Usuários e sessões no SQLite (contrato E). `h` traz os ajudantes do repositório: obter, listar, gravar, transacionar e a plataforma.
 const COLUNAS = 'id, nome, email, papel, ativo, criado_em AS criadoEm, ultimo_login AS ultimoLogin';
@@ -45,6 +46,7 @@ export function operacoesUsuariosSqlite({ obter, listar, gravar, transacionar, p
     async usuarioLoginMarcar(id, quando) { gravar('UPDATE usuarios SET ultimo_login = ? WHERE id = ?', quando, id); },
     async usuarioSuperadminsAtivos() { return listar("SELECT id FROM usuarios WHERE papel = 'adm' AND ativo = 1 ORDER BY rowid").map((l) => l.id); },
     async sessaoCriar(s) { gravar('INSERT INTO sessoes (token_hash, usuario_id, criada_em, expira_em) VALUES (?, ?, ?, ?)', s.tokenHash, s.usuarioId, s.criadaEm, s.expiraEm); },
+    sessaoComUsuario: (hash) => sessaoComUsuarioSql(listar, hash),
     async sessaoPorHash(hash) {
       const l = obter('SELECT usuario_id AS usuarioId, criada_em AS criadaEm, expira_em AS expiraEm, reautenticado_em AS reautenticadoEm FROM sessoes WHERE token_hash = ?', hash);
       return l ? { ...l } : null;

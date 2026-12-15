@@ -131,7 +131,21 @@ export function criarRepositorioPostgres({ executor: ex, plat, sink, bucket = cr
       `SELECT ${COLUNAS_RESERVA} FROM reservas WHERE empresa_id = ? AND codigo = ?`, empresa, id));
     const empresasDoMembro = async (workspace, id) => (await listar(`SELECT me.empresa_id AS id FROM membro_empresas me
       JOIN empresas e ON e.id = me.empresa_id WHERE me.workspace_id = ? AND me.membro_id = ? ORDER BY e.ordem`, workspace, id)).map((l) => l.id);
-    const empresasDoWorkspace = async (workspace) => (await listar('SELECT id FROM empresas WHERE workspace_id = ? ORDER BY ordem', workspace)).map((l) => l.id);
+    async function acessoSessaoComMembro(tokenHash) {
+      const linhas = await listar(`SELECT s.workspace_id, s.membro_id, s.email, s.camada, s.criada_em, s.expira_em,
+        s.reautenticado_em, m.id AS membro, m.nome, m.ativo, e.id AS empresa
+        FROM sessoes s LEFT JOIN membros m ON m.workspace_id = s.workspace_id AND m.id = s.membro_id
+        LEFT JOIN empresas e ON e.workspace_id = s.workspace_id AND (s.camada = ? OR EXISTS (
+          SELECT 1 FROM membro_empresas me WHERE me.workspace_id = s.workspace_id AND me.membro_id = m.id AND me.empresa_id = e.id))
+        WHERE s.token_hash = ? AND s.expira_em > ?::timestamptz ORDER BY e.ordem`,
+        camadaDoPapel('adm'), tokenHash, new Date(p.agora()).toISOString());
+      const l = linhas[0];
+      if (!l) return null;
+      const empresas = linhas.filter((r) => r.empresa != null).map((r) => r.empresa);
+      const sessao = { workspaceId: l.workspace_id, membroId: l.membro_id, email: l.email, nome: l.nome ?? l.email,
+        papel: papelDaCamada(l.camada), empresas, criadaEm: iso(l.criada_em), expiraEm: iso(l.expira_em), reautenticadoEm: iso(l.reautenticado_em) };
+      return { sessao, membro: l.membro == null ? null : { id: l.membro, nome: l.nome, ativo: Boolean(l.ativo) } };
+    }
     const paraMembro = (l, empresas) => l && membroCompleto({ ...l, papel: papelDaCamada(l.camada), ultimoLogin: iso(l.ultimoLogin), empresas });
     const lerMembro = async (workspace, id) => {
       const l = await obter(`SELECT ${COLUNAS_MEMBRO} FROM membros WHERE workspace_id = ? AND id = ?`, workspace, id);
@@ -679,16 +693,8 @@ export function criarRepositorioPostgres({ executor: ex, plat, sink, bucket = cr
       },
       // Sessão expirada já volta null. `nome`: nome de tratamento do membro, ou o e-mail se a sessão não tem membro.
       // `empresas`: resolvidas agora (adm: todas do workspace; gestor e equipe: as listadas que ainda existem nele).
-      async acessoSessaoPorHash(tokenHash) {
-        const l = await obter(`SELECT s.workspace_id, s.membro_id, s.email, COALESCE(m.nome, s.email) AS nome, s.camada, s.criada_em, s.expira_em,
-          s.reautenticado_em FROM sessoes s LEFT JOIN membros m ON m.workspace_id = s.workspace_id AND m.id = s.membro_id
-          WHERE s.token_hash = ? AND s.expira_em > ?::timestamptz`, tokenHash, new Date(p.agora()).toISOString());
-        if (!l) return null;
-        const papel = papelDaCamada(l.camada);
-        const permitidas = papel === 'adm' ? await empresasDoWorkspace(l.workspace_id) : l.membro_id ? await empresasDoMembro(l.workspace_id, l.membro_id) : [];
-        return { workspaceId: l.workspace_id, membroId: l.membro_id, email: l.email, nome: l.nome, papel, empresas: permitidas, criadaEm: iso(l.criada_em),
-          expiraEm: iso(l.expira_em), reautenticadoEm: iso(l.reautenticado_em) };
-      },
+      acessoSessaoComMembro,
+      async acessoSessaoPorHash(hash) { return (await acessoSessaoComMembro(hash))?.sessao ?? null; },
       async acessoSessaoReautenticar(tokenHash, quando) { await gravar('UPDATE sessoes SET reautenticado_em = ?::timestamptz WHERE token_hash = ?', quando, tokenHash); },
       async acessoSessaoRemover(tokenHash) { await gravar('DELETE FROM sessoes WHERE token_hash = ?', tokenHash); },
       async acessoSessoesRemoverDoMembro(workspace, membroId, exceto = null) {
@@ -717,6 +723,7 @@ export function criarRepositorioPostgres({ executor: ex, plat, sink, bucket = cr
       async usuarioLoginMarcar() { throw NAO_SUPORTADO(); },
       async usuarioSuperadminsAtivos() { return []; },
       async sessaoCriar() { throw NAO_SUPORTADO(); },
+      async sessaoComUsuario() { return null; },
       async sessaoPorHash() { return null; },
       async sessaoReautenticar() { throw NAO_SUPORTADO(); },
       async sessaoRemover() { /* sem sessões neste modo */ },
@@ -729,7 +736,7 @@ export function criarRepositorioPostgres({ executor: ex, plat, sink, bucket = cr
   const LEITURAS = new Set(['empresaObter', 'empresaListar', 'empresaProximoId', 'empresaNomeEmUso', 'empresaPorChaveHash',
     'reservaListar', 'reservaObter', 'reservaConfirmadas', 'reservaConfirmadasNaJanela', 'idempotenciaTamanho', 'conhecimentoListar',
     'conhecimentoObter', 'historicoListar', 'historicoObter', 'historicoDesfeito', 'historicoExcluidas', 'tentativasAdminObter',
-    'membroListar', 'membroPorEmail', 'membroObter', 'admEmailExiste', 'acessoSessaoPorHash', 'tentativasLoginObter', 'workspaceIdPorNicochat', 'empresaNicochatObter',
+    'membroListar', 'membroPorEmail', 'membroObter', 'admEmailExiste', 'acessoSessaoPorHash', 'acessoSessaoComMembro', 'sessaoComUsuario', 'tentativasLoginObter', 'workspaceIdPorNicochat', 'empresaNicochatObter',
     'workspaceObter', 'workspaceListar', 'empresaListarDoWorkspace']);
   const repositorio = { plat: p };
   for (const nome of Object.keys(fachada({ query: async () => ({ rows: [], rowCount: 0 }) }, { eventos: [], enviados: [], descartar: [] }))) {

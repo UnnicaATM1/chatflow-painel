@@ -1325,35 +1325,30 @@ impl Repositorio for Memoria {
     }
 
     async fn acesso_sessao_por_hash(&self, hash: &str) -> Option<SessaoAcesso> {
+        self.acesso_sessao_com_membro(hash).await.map(|(s, _)| s)
+    }
+
+    async fn acesso_sessao_com_membro(&self, hash: &str) -> Option<(SessaoAcesso, Option<Membro>)> {
         let agora = iso_ms(self.plat.agora_ms());
         let est = self.est();
         let mut s = est.sessoes_acesso.get(hash).cloned()?;
         if s.expira_em <= agora {
             return None;
         }
-        // empresas permitidas, resolvidas agora: adm = todas do workspace; os demais = as listadas que ainda existem nele
-        let do_ws: Vec<String> = est
+        let membro = s.membro_id.as_deref().and_then(|id| {
+            est.membros
+                .get(&s.workspace_id)?
+                .iter()
+                .find(|m| m.id == id)
+        });
+        s.empresas = est
             .empresas
             .iter()
             .filter(|e| e.workspace_id.as_deref() == Some(s.workspace_id.as_str()))
+            .filter(|e| s.papel == "adm" || membro.is_some_and(|m| m.empresas.contains(&e.id)))
             .map(|e| e.id.clone())
             .collect();
-        s.empresas = if s.papel == "adm" {
-            do_ws
-        } else {
-            let listadas = s
-                .membro_id
-                .as_deref()
-                .and_then(|id| {
-                    est.membros
-                        .get(&s.workspace_id)
-                        .and_then(|l| l.iter().find(|m| m.id == id))
-                })
-                .map(|m| m.empresas.clone())
-                .unwrap_or_default();
-            do_ws.into_iter().filter(|e| listadas.contains(e)).collect()
-        };
-        Some(s)
+        Some((s, membro.cloned()))
     }
 
     async fn acesso_sessao_reautenticar(&self, hash: &str, quando: &str) {
@@ -1480,6 +1475,13 @@ impl Repositorio for Memoria {
 
     async fn sessao_criar(&self, hash: &str, s: Sessao) {
         self.est().sessoes.insert(hash.to_string(), s);
+    }
+
+    async fn sessao_com_usuario(&self, hash: &str) -> Option<(Sessao, Usuario)> {
+        let est = self.est();
+        let s = est.sessoes.get(hash)?;
+        let u = est.usuarios.iter().find(|u| u.id == s.usuario_id)?;
+        Some((s.clone(), u.clone()))
     }
 
     async fn sessao_por_hash(&self, hash: &str) -> Option<Sessao> {

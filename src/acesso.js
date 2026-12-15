@@ -26,6 +26,21 @@ export const membroCompleto = (m) => m && { ...membroPublico(m), senhaHash: m.se
 export const idDeWorkspace = (id) => (id === null || id === undefined || id === '' ? null : String(id));
 export const listaDeIds = (ids) => [...new Set((ids ?? []).map(String))];
 
+// Contrato E em SQLite e D1. Só os dados públicos, sem ler a credencial.
+export async function sessaoComUsuarioSql(listar, hash) {
+  const linhas = await listar(`SELECT s.usuario_id AS usuarioId, s.criada_em AS criadaEm, s.expira_em AS expiraEm,
+    s.reautenticado_em AS reautenticadoEm, u.nome, u.email, u.papel, u.ativo, u.criado_em AS criadoEm,
+    u.ultimo_login AS ultimoLogin, ue.empresa_id AS empresa
+    FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
+    LEFT JOIN usuario_empresas ue ON ue.usuario_id = u.id
+    WHERE s.token_hash = ? ORDER BY ue.empresa_id`, hash);
+  if (!linhas.length) return null;
+  const { usuarioId, criadaEm, expiraEm, reautenticadoEm, nome, email, papel, ativo, criadoEm, ultimoLogin } = linhas[0];
+  return { sessao: { usuarioId, criadaEm, expiraEm, reautenticadoEm },
+    usuario: { id: usuarioId, nome, email, papel: normalizarPapel(papel), ativo: Boolean(ativo), criadoEm, ultimoLogin,
+      empresas: linhas.filter((l) => l.empresa != null).map((l) => l.empresa) } };
+}
+
 // SQLite e D1: `obter(sql, ...p)` -> linha | null, `listar(sql, ...p)` -> linhas, `gravar(sql, ...p)` -> nº de linhas
 // alteradas. Podem ser síncronas (SQLite) ou assíncronas (D1).
 export function operacoesAcessoSql({ obter, listar, gravar, p }) {
@@ -34,7 +49,20 @@ export function operacoesAcessoSql({ obter, listar, gravar, p }) {
 
   const empresasDoMembro = async (workspace, id) => (await listar(`SELECT me.empresa_id AS id FROM membro_empresas me
     JOIN empresas e ON e.id = me.empresa_id WHERE me.workspace_id = ? AND me.membro_id = ? ORDER BY e.rowid`, workspace, id)).map((l) => l.id);
-  const empresasDoWorkspace = async (workspace) => (await listar('SELECT id FROM empresas WHERE workspace_id = ? ORDER BY rowid', workspace)).map((l) => l.id);
+  async function acessoSessaoComMembro(tokenHash) {
+    const linhas = await listar(`SELECT s.workspace_id, s.membro_id, s.email, s.papel, s.criada_em, s.expira_em,
+      s.reautenticado_em, m.id AS membro, m.nome, m.ativo, e.id AS empresa
+      FROM sessoes_acesso s LEFT JOIN membros m ON m.workspace_id = s.workspace_id AND m.id = s.membro_id
+      LEFT JOIN empresas e ON e.workspace_id = s.workspace_id AND (s.papel = 'adm' OR EXISTS (
+        SELECT 1 FROM membro_empresas me WHERE me.workspace_id = s.workspace_id AND me.membro_id = m.id AND me.empresa_id = e.id))
+      WHERE s.token_hash = ? AND s.expira_em > ? ORDER BY e.rowid`, tokenHash, agoraIso());
+    const l = linhas[0];
+    if (!l) return null;
+    const empresas = linhas.filter((r) => r.empresa != null).map((r) => r.empresa);
+    const sessao = { workspaceId: l.workspace_id, membroId: l.membro_id, email: l.email, nome: l.nome ?? l.email,
+      papel: l.papel, empresas, criadaEm: l.criada_em, expiraEm: l.expira_em, reautenticadoEm: l.reautenticado_em };
+    return { sessao, membro: l.membro == null ? null : { id: l.membro, nome: l.nome, ativo: Boolean(l.ativo) } };
+  }
   const lerMembro = async (workspace, id) => {
     const l = await obter(`SELECT ${COLUNAS} FROM membros WHERE workspace_id = ? AND id = ?`, workspace, id);
     return l && membroCompleto({ ...l, empresas: await empresasDoMembro(workspace, id) });
@@ -193,16 +221,8 @@ export function operacoesAcessoSql({ obter, listar, gravar, p }) {
     },
     // Sessão expirada já volta null. `nome`: nome de tratamento do membro, ou o e-mail se a sessão não tem membro.
     // `empresas`: resolvidas agora (adm: todas do workspace; gestor e equipe: as listadas que ainda existem nele).
-    async acessoSessaoPorHash(tokenHash) {
-      const l = await obter(`SELECT s.workspace_id AS workspaceId, s.membro_id AS membroId, s.email AS email, COALESCE(m.nome, s.email) AS nome,
-        s.papel AS papel, s.criada_em AS criadaEm, s.expira_em AS expiraEm, s.reautenticado_em AS reautenticadoEm
-        FROM sessoes_acesso s LEFT JOIN membros m ON m.workspace_id = s.workspace_id AND m.id = s.membro_id
-        WHERE s.token_hash = ? AND s.expira_em > ?`, tokenHash, agoraIso());
-      if (!l) return null;
-      const empresas = l.papel === 'adm' ? await empresasDoWorkspace(l.workspaceId) : l.membroId ? await empresasDoMembro(l.workspaceId, l.membroId) : [];
-      return { workspaceId: l.workspaceId, membroId: l.membroId, email: l.email, nome: l.nome, papel: l.papel, empresas, criadaEm: l.criadaEm,
-        expiraEm: l.expiraEm, reautenticadoEm: l.reautenticadoEm };
-    },
+    acessoSessaoComMembro,
+    async acessoSessaoPorHash(hash) { return (await acessoSessaoComMembro(hash))?.sessao ?? null; },
     async acessoSessaoReautenticar(tokenHash, iso) { await gravar('UPDATE sessoes_acesso SET reautenticado_em = ? WHERE token_hash = ?', iso, tokenHash); },
     async acessoSessaoRemover(tokenHash) { await gravar('DELETE FROM sessoes_acesso WHERE token_hash = ?', tokenHash); },
     async acessoSessoesRemoverDoMembro(workspace, membroId, exceto = null) {
