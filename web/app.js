@@ -434,9 +434,16 @@
             h('div', { className: 'mesas' }, a.mesas.map(function (m) {
               var pressionada = novo ? mesaNova === m.id : sel === m.id;
               var bloqueada = novo && (m.situacao !== 'livre' || m.capacidade < Number(nf.pessoas));
-              return h('button', { key: m.id, type: 'button', className: 'mesa', 'data-situacao': m.situacao, 'data-destaque': String(destaque === m.id && !novo), disabled: bloqueada, 'aria-pressed': String(pressionada),
+              var rotulo = m.id + ', ' + m.capacidade + (m.capacidade === 1 ? ' lugar' : ' lugares') + ', ' + m.situacao + (m.descricao ? ', ' + m.descricao : '');
+              return h('button', { key: m.id, type: 'button', className: 'mesa', title: rotulo, 'aria-label': rotulo,
+                'data-situacao': m.situacao, 'data-destaque': String(destaque === m.id && !novo), disabled: bloqueada, 'aria-pressed': String(pressionada),
                 onClick: function () { if (novo) { setMesaNova(m.id); setMsgNova(''); } else setSel(m.id); } },
-                h('b', null, m.id), m.capacidade + ' lugares · ' + (m.situacao === 'reservada' ? 'reservada' : 'livre'));
+                h('b', null, m.id),
+                h('span', { className: 'mesa-capacidade' },
+                  h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true, focusable: 'false' },
+                    h('circle', { cx: 8, cy: 4, r: 3 }),
+                    h('path', { d: 'M2 15v-2a6 5 0 0 1 12 0v2Z' })),
+                  m.capacidade));
             })));
         })),
       h('aside', { className: 'painel k1-stack' },
@@ -1750,7 +1757,7 @@
     return comTarja(h('div', null,
       h(TopoComTema, { logoSrc: 'logo-chatflow.png', brandSub: 'Painel', unit: nome, modules: modAtual.reservas ? ['Atendimento', 'Estrutura de Negócio'] : ['Atendimento'], active: modAtual.reservas && ['Workspace', 'Mapa de mesas', 'Configuração'].indexOf(abaAtual) >= 0 ? 'Estrutura de Negócio' : 'Atendimento', user: (eu && eu.nome) || lerOperador() || 'Equipe', initials: ((eu && eu.nome) || lerOperador() || 'EQ').slice(0, 2).toUpperCase() }),
       h(K.Tabs, { items: abas, value: abaAtual, onChange: setAba }),
-      h('main', { className: 'pagina' },
+      h('main', { className: tela === Mapa ? 'pagina pagina-mapa' : 'pagina' },
         h('div', { className: 'k1-row' }, h('h1', null, abaAtual + ' · ' + nome),
           h('div', { style: { maxWidth: '100%', overflowX: 'auto' } }, h(K.Segmented, { items: empresas.map(function (l) { return l.nome; }), value: nome, onChange: function (n) { var l = empresas.filter(function (x) { return x.nome === n; })[0]; if (l) setEmpresa(l.id); } })),
           (ehAdm || !sessaoUsuario) && h(NovaEmpresa, { escolherWorkspace: ehAdm && !PARAMS_ACESSO, token: token, aoCriar: function (id) { api(token, 'GET', '/empresas').then(function (l) { setEmpresas(l); setEmpresa(id); setAba('Configuração'); }); } }),
