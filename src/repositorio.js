@@ -298,7 +298,10 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
       return [...reservas.values()].filter((r) => r.empresaId === empresaId && (!data || r.data === data));
     },
     async reservaObter(empresaId, id) { return obterReserva(empresaId, id); },
-    // Reservas confirmadas da empresa (menos `ignorarId`): base para calcular mesas livres e o mapa.
+    async reservaConfirmadasNaJanela(empresaId, inicio, fim, ignorarId) {
+      return [...reservas.values()].filter((r) => r.empresaId === empresaId && r.status === 'confirmada'
+        && r.id !== ignorarId && r.inicio < fim && r.fim > inicio);
+    },
     async reservaConfirmadas(empresaId, ignorarId) {
       return [...reservas.values()].filter((r) => r.empresaId === empresaId && r.status === 'confirmada' && r.id !== ignorarId);
     },

@@ -153,6 +153,13 @@ pub trait Repositorio: Send + Sync {
         empresa_id: &str,
         ignorar_id: Option<&str>,
     ) -> impl Future<Output = Vec<Reserva>> + Send;
+    fn reserva_confirmadas_na_janela(
+        &self,
+        empresa_id: &str,
+        inicio: i64,
+        fim: i64,
+        ignorar_id: Option<&str>,
+    ) -> impl Future<Output = Vec<Reserva>> + Send;
     /// ATÔMICA: reserva a primeira candidata `(mesa, ambiente)` sem sobreposição e guarda a resposta da chave.
     fn reserva_criar(
         &self,

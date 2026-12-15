@@ -1,5 +1,5 @@
 # 🔄 Handoff de Turno — ChatFlow Painel
-> Última atualização: 2026-12-14 — por: Claude Code
+> Última atualização: 2026-12-15 — por: Codex
 
 ## 📊 Status
 
@@ -29,15 +29,8 @@ Regras deste bloco, sempre seguir:
 
 ## 📍 Onde paramos
 
-2026-12-14: `main` e `staging` em `a96f5f0` (mais o commit do tema escuro, ver abaixo). Feito nesta sessão: reservas pelo agente (cancelar, alterar, trocar mesa; funções NicoChat em português `listar_minhas_reservas`, `consultar_mesas_para_alterar`, `cancelar_reserva`, `alterar_reserva`), testes de contrato (TASK-013), Mapa com próximas reservas sob demanda e "+ Nova reserva" escolhendo a mesa (feature 006), tema claro/escuro e logo a 24 px (007). Fase D do Reversa: features 005 a 007 registradas em `_reversa_forward/`, adendos, specs novas em `_reversa_sdd/sdd/` e `prd.md` atualizado. A reserva real F325E7X7 (R54, 13/12 20:15) foi cancelada por um teste e precisa ser reativada na aba Reservas.
-
-Cloudflare: produção = branch `main` (app `chatflow-painel`, https://painel.unnicachatflow.com/app/); teste = branch `staging` (app `chatflow-painel-staging`, https://staging.unnicachatflow.com/app/). Push em cada branch publica sozinho e aplica migrações D1; o domínio fica em outra conta, ligado pelo Worker `chatflow-ponte`. Versão 0.2.0; a rota de versão exige login.
-
-Modelo (2026-12-07): um `workspace_id` do NicoChat (teste 119255) vale para várias empresas, cada uma com chave e canal próprios; o app começa em branco. Acesso por camadas ADM, Gestor e Equipe, entrada pelo iFrame (`/app/?workspace_id=&user_email=`), convite com código visível uma vez. Contrato em `docs/contrato-acesso.md`. Migração `0008_workspaces` já está no D1 do staging; no banco real só depois do teste no iFrame (TASK-014, em revisão).
-
-Cardápio B2 (003) e tabela completa (004) estão em `main`; o envio real ao Backblaze ainda não foi testado (TASK-012 bloqueada nas chaves `CHATFLOW_B2_*`; roteiro em `docs/roteiro-teste-b2-staging.md`). NicoChat: canal waapi `f321777`, agente Nico ONE; montagem em `nicochat/fluxos/ONE/README.md`.
-
-TASK-011 (espelho de produção para teste): revisão de segurança aponta 2 problemas altos (conta Cloudflare sem validação no executor real; telefone em texto livre pode escapar da anonimização), em correção pelo T06.
+TASK-015 item 2 (OPP-r7wk) implementado localmente. Mapa e disponibilidade passaram de 3 para 2 idas ao D1 local e de 30 para 1 reserva devolvida no cenário medido.
+Testes JS, Worker, D1 e Rust passaram. Diferencial de 194 requisições sem divergências. T002 valida e publica no staging.
 
 ## ✅ Pendências ativas
 
@@ -112,6 +105,8 @@ TASK-011 (espelho de produção para teste): revisão de segurança aponta 2 pro
 
 ## 🧠 Aprendizados importantes
 
+- O filtro de sobreposição usa inicio < fimJanela e fim > inicioJanela, preservando a ordem de criação.
+
 - Espelho D1: o dump SQL inclui o esquema. Para recuperar no mesmo banco de staging, use Time Travel; para importar o arquivo, use um D1 vazio de recuperação.
 
 - Permissões: toda decisão de camada vive em `src/permissoes.js` e `rust/one-core/src/permissoes.rs` (mudou um, mude o outro e rode o diferencial) (`podeFazer(papel, 'ação')`); não escreva `papel === 'equipe'` nem listas de papéis no núcleo. Módulos novos de rotas ficam em `src/` (não em subpasta) para o teste "núcleo sem Node" varrer o arquivo.
@@ -174,6 +169,8 @@ TASK-011 (espelho de produção para teste): revisão de segurança aponta 2 pro
 - Em Windows, o teste de carga lê a memória com `Get-Process`; matar processos por nome (`pkill`, `Stop-Process -Name`) pode derrubar o servidor de outra sessão: mate só o PID que você subiu.
 
 ## 🚫 Armadilhas conhecidas
+
+- O filtro por janela reduz as linhas retornadas. A economia de uma ida vem de reutilizar o layout na mesma requisição.
 
 - No painel, não use `flex-basis` em filho direto de `.k1-stack` (é coluna: a largura vira altura e abre um vão); aplique só dentro de `.k1-row`. Os testes não pegam esse tipo de defeito, é preciso olhar a tela.
 - NicoChat: nos campos do Agente de IA editados pelo MCP, referencie variáveis pelo ID (`{{f124625v19416131 :: $.nome}}`); com o nome, o texto não foi substituído no teste. Para ler campo interno use variável JSON (`array`, até 20.000); com `one_ctx` (Long JSON) o contexto não chegou ao agente

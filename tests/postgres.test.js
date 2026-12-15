@@ -26,6 +26,18 @@ async function dois(t) {
   return { ...pg, store };
 }
 
+test('Postgres: janela semiaberta de confirmadas respeita ignorarId e empresa', async (t) => {
+  const { store } = await dois(t);
+  const { reserva: r } = await store.reservaCriar(pedido('ws_a', 'janela'));
+  const janela = (i, ignorar) => store.reservaConfirmadasNaJanela('ws_a', i, i + 90, ignorar);
+  assert.deepEqual(await janela(910), []);
+  assert.deepEqual(await janela(1090), []);
+  assert.deepEqual(await janela(911), [r]);
+  assert.deepEqual(await janela(1089), [r]);
+  assert.deepEqual(await janela(1000, r.id), []);
+  assert.deepEqual(await store.reservaConfirmadasNaJanela('ws_b', 1000, 1090), []);
+});
+
 test('isolamento: a empresa B não lê nem altera reservas, mesas, histórico, conhecimento e membros da A (workspace A)', async (t) => {
   const { store } = await dois(t);
   const a = await store.reservaCriar(pedido('ws_a', 'k1'));

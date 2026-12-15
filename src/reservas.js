@@ -34,11 +34,12 @@ export function livres(l, confirmadas, data, horario, pessoas, ambiente) {
 }
 
 // Mesas ainda livres no horário, agrupadas pelos ambientes do layout da empresa.
-export async function disponibilidade(store, empresaId, data, horario, pessoas, ignorarId) {
-  const l = await empresa(store, empresaId);
+export async function disponibilidade(store, empresaId, data, horario, pessoas, ignorarId, empresaLida) {
+  const l = empresaLida ?? await empresa(store, empresaId);
   if (!Number.isInteger(pessoas) || pessoas < 1) throw new Error('pessoas inválido');
   const porAmbiente = new Map(l.ambientes.map((a) => [a.nome, []]));
-  const confirmadas = await store.reservaConfirmadas(empresaId, ignorarId);
+  const i = inicio(data, horario);
+  const confirmadas = await store.reservaConfirmadasNaJanela(empresaId, i, i + DURACAO_MIN, ignorarId);
   for (const x of livres(l, confirmadas, data, horario, pessoas)) {
     porAmbiente.get(x.ambiente).push({ id: x.mesa.id, capacidade: x.mesa.capacidade, ...(x.mesa.descricao ? { descricao: x.mesa.descricao } : {}) });
   }

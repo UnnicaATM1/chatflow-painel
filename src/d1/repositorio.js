@@ -270,6 +270,10 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
         return (await listar(`SELECT ${COLUNAS_RESERVA} FROM reservas WHERE empresa_id = ?
           AND status = 'confirmada' AND codigo IS NOT ? ORDER BY rowid`, empresa, ignorarId)).map(lerReserva);
       },
+      async reservaConfirmadasNaJanela(empresa, inicio, fim, ignorarId = null) {
+        return (await listar(`SELECT ${COLUNAS_RESERVA} FROM reservas WHERE empresa_id = ?
+          AND status = 'confirmada' AND inicio < ? AND fim > ? AND codigo IS NOT ? ORDER BY rowid`, empresa, fim, inicio, ignorarId)).map(lerReserva);
+      },
       async idempotenciaTamanho(empresa) {
         return (await obter('SELECT COUNT(*) AS n FROM idempotencia WHERE empresa_id = ?', empresa)).n;
       },

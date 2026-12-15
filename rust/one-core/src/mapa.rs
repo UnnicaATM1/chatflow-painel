@@ -15,7 +15,9 @@ pub async fn mapa<R: Repositorio>(
 ) -> Res<Json> {
     let l = empresa(repo, empresa_id).await?;
     let i = minutos_absolutos(data, horario)?;
-    let confirmadas = repo.reserva_confirmadas(empresa_id, None).await;
+    let confirmadas = repo
+        .reserva_confirmadas_na_janela(empresa_id, i, i + DURACAO_MIN, None)
+        .await;
     let ambientes: Vec<Json> = l
         .ambientes
         .iter()

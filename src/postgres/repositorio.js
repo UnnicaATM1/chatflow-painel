@@ -445,6 +445,10 @@ export function criarRepositorioPostgres({ executor: ex, plat, sink, bucket = cr
         return (await listar(`SELECT ${COLUNAS_RESERVA} FROM reservas WHERE empresa_id = ?
           AND status = 'confirmada' AND codigo IS DISTINCT FROM ?::text ORDER BY ordem`, empresa, ignorarId)).map(lerReserva);
       },
+      async reservaConfirmadasNaJanela(empresa, inicio, fim, ignorarId = null) {
+        return (await listar(`SELECT ${COLUNAS_RESERVA} FROM reservas WHERE empresa_id = ?
+          AND status = 'confirmada' AND inicio < ? AND fim > ? AND codigo IS DISTINCT FROM ?::text ORDER BY ordem`, empresa, fim, inicio, ignorarId)).map(lerReserva);
+      },
       async reservaCriar({ empresaId, chave, candidatas, reserva }) {
         const antiga = chave ? await idemObter(empresaId, chave) : null;
         if (antiga) return { criada: false, resposta: antiga };
@@ -723,7 +727,7 @@ export function criarRepositorioPostgres({ executor: ex, plat, sink, bucket = cr
   }
 
   const LEITURAS = new Set(['empresaObter', 'empresaListar', 'empresaProximoId', 'empresaNomeEmUso', 'empresaPorChaveHash',
-    'reservaListar', 'reservaObter', 'reservaConfirmadas', 'idempotenciaTamanho', 'conhecimentoListar',
+    'reservaListar', 'reservaObter', 'reservaConfirmadas', 'reservaConfirmadasNaJanela', 'idempotenciaTamanho', 'conhecimentoListar',
     'conhecimentoObter', 'historicoListar', 'historicoObter', 'historicoDesfeito', 'historicoExcluidas', 'tentativasAdminObter',
     'membroListar', 'membroPorEmail', 'membroObter', 'admEmailExiste', 'acessoSessaoPorHash', 'tentativasLoginObter', 'workspaceIdPorNicochat', 'empresaNicochatObter',
     'workspaceObter', 'workspaceListar', 'empresaListarDoWorkspace']);

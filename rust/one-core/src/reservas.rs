@@ -61,7 +61,10 @@ pub async fn disponibilidade<R: Repositorio>(
     let Some(pessoas) = pessoas.filter(|p| *p >= 1) else {
         return erro(400, "pessoas inválido");
     };
-    let confirmadas = repo.reserva_confirmadas(empresa_id, ignorar_id).await;
+    let i = minutos_absolutos(data, horario)?;
+    let confirmadas = repo
+        .reserva_confirmadas_na_janela(empresa_id, i, i + DURACAO_MIN, ignorar_id)
+        .await;
     let livres = livres(&l, &confirmadas, data, horario, pessoas, None)?;
     let ambientes: Vec<Json> = l
         .ambientes

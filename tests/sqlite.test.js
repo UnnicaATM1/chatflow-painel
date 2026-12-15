@@ -30,6 +30,19 @@ const pedido = (chave) => ({
 });
 
 for (const modo of ['memoria', 'sqlite', 'd1']) {
+  test(`${modo}: janela semiaberta de confirmadas respeita ignorarId`, async (t) => {
+    const base = modo === 'sqlite' ? arquivoDeTeste(t) : modo === 'd1' ? await abrirD1(t) : null;
+    const store = base?.abrir() || criarRepositorioMemoria({ plat: plataformaWeb() });
+    await store.empresaCriar(empresa);
+    const { reserva: r } = await store.reservaCriar(pedido('janela'));
+    const janela = (i, ignorar) => store.reservaConfirmadasNaJanela(empresa.id, i, i + 90, ignorar);
+    assert.deepEqual(await janela(910), []);
+    assert.deepEqual(await janela(1090), []);
+    assert.deepEqual(await janela(911), [r]);
+    assert.deepEqual(await janela(1089), [r]);
+    assert.deepEqual(await janela(1000, r.id), []);
+  });
+
   test(`${modo}: colisões são sorteadas novamente e códigos emitidos ficam reservados por empresa`, async (t) => {
     const sorteios = [0, 0, 0, 1, 0, 2];
     const plat = {

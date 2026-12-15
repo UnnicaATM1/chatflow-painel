@@ -1,10 +1,17 @@
 'use strict';
 // Conta as idas ao D1 (first/all/run/raw e batch) por operação. Uso: node medir-d1.cjs <raiz-do-projeto>
+// OPP-r7wk, Miniflare, 30 confirmadas (29 anteriores), por GET:
+//                           690ef91             depois
+// mapa e disponibilidade    3 idas / 30 linhas  2 idas / 1 linha
+// reservas (controle)       3 idas / 30 linhas  3 idas / 30 linhas
+// Linhas devolvidas pela consulta de reservas, não linhas percorridas pelo banco.
 const raiz = process.argv[2];
 const { abrirD1 } = require(raiz + '/tests/auxiliar/d1.cjs');
 const { criarStoreD1 } = require(raiz + '/src/d1/repositorio');
 const { criarContexto, tratar } = require(raiz + '/src/nucleo');
 
+const { minutosAbsolutos } = require(raiz + '/src/tempo');
+let linhas = 0;
 let idas = 0; const porTipo = {};
 function contar(tipo) { idas++; porTipo[tipo] = (porTipo[tipo] || 0) + 1; }
 function envolverDB(DB) {
@@ -14,7 +21,12 @@ function envolverDB(DB) {
         const st = alvo.prepare(sql);
         const envolver = (s) => new Proxy(s, { get(a, q) {
           if (q === 'bind') return (...args) => envolver(a.bind(...args));
-          if (['first', 'all', 'run', 'raw'].includes(q)) return (...x) => { contar(q); return a[q](...x); };
+          if (['first', 'all', 'run', 'raw'].includes(q)) return async (...x) => {
+            contar(q);
+            const resultado = await a[q](...x);
+            if (q === 'all' && /FROM reservas WHERE empresa_id/i.test(sql)) linhas += resultado.results.length;
+            return resultado;
+          };
           const v = a[q]; return typeof v === 'function' ? v.bind(a) : v;
         } });
         return envolver(st);
@@ -30,16 +42,25 @@ function envolverDB(DB) {
   const E = 'empresa_1';
   const semeador = d1.abrir();
   await semeador.empresaCriar({ id: E, nome: 'Cantina', agente: {}, ambientes: [{ nome: 'Salão', mesas: ['S1', 'S2', 'S3', 'S4'].map((id) => ({ id, capacidade: 4, reservavel: true })) }] });
-  for (let i = 0; i < 30; i++) await semeador.reservaCriar({ empresaId: E, chave: 'k' + i, candidatas: [], reserva: undefined }).catch(() => {});
+  // 29 dias anteriores e uma reserva que cruza a janela das 20h.
+  for (let i = 0; i < 30; i++) {
+    const data = new Date(Date.UTC(2030, 0, 1 - i)).toISOString().slice(0, 10);
+    const horario = '19:30';
+    const inicio = minutosAbsolutos(data, horario);
+    const r = await semeador.reservaCriar({ empresaId: E, chave: 'k' + i,
+      candidatas: [{ mesaId: 'S1', ambiente: 'Salão' }],
+      reserva: { data, horario, pessoas: 2, inicio, fim: inicio + 90 } });
+    if (!r.criada) throw new Error('Falha ao criar reserva ' + i);
+  }
   const DB = envolverDB(d1.DB);
   const store = criarStoreD1({ DB, BUCKET: d1.BUCKET });
   const ctx = criarContexto({ store, tokens: { cliente: 'teste' } });
   const chamar = (m, u) => tratar({ metodo: m, url: u, headers: { authorization: 'Bearer teste' }, corpo: null }, ctx);
   async function medir(nome, fn, reps = 15) {
-    idas = 0; for (const k in porTipo) delete porTipo[k];
-    await fn(); const n = idas; const det = { ...porTipo };
+    linhas = 0; idas = 0; for (const k in porTipo) delete porTipo[k];
+    await fn(); const n = idas, reservasRetornadas = linhas; const det = { ...porTipo };
     const t0 = process.hrtime.bigint(); for (let i = 0; i < reps; i++) await fn(); const ms = Number(process.hrtime.bigint() - t0) / 1e6 / reps;
-    console.log(JSON.stringify({ operacao: nome, idas: n, detalhe: det, ms_medio_local: Number(ms.toFixed(2)) }));
+    console.log(JSON.stringify({ operacao: nome, idas: n, reservasRetornadas, detalhe: det, ms_medio_local: Number(ms.toFixed(2)) }));
   }
   await medir('empresaObter(sem conhecimento)', () => store.empresaObter(E, { incluirConhecimento: false }));
   await medir('empresaListar(sem conhecimento)', () => store.empresaListar({ incluirConhecimento: false }));

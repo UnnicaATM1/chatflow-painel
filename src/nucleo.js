@@ -684,7 +684,10 @@ export async function tratar(req, ctx) {
     if (partes[0] !== 'empresas' || partes.length !== 3) return resp(404, { erro: 'rota inexistente' });
     const empresaId = idDe(1);
     const recurso = partes[2];
-    if (RECURSOS_RESERVAS.includes(recurso) && !(await moduloLigado(store, empresaId, 'reservas'))) {
+    // Mapa e disponibilidade reutilizam o layout da verificação do módulo nesta requisição.
+    const empresaReservas = RECURSOS_RESERVAS.includes(recurso)
+      ? await store.empresaObter(empresaId, { incluirConhecimento: false }) : null;
+    if (empresaReservas?.modulos.reservas === false) {
       return resp(404, { erro: 'recurso "reservas" não habilitado para esta empresa' });
     }
 
@@ -750,7 +753,7 @@ export async function tratar(req, ctx) {
       }
       const ign = url.searchParams.get('ignorar');
       if (ign !== null && !codigoReservaValido(ign)) return resp(400, { erro: 'código de reserva inválido em ignorar' });
-      return resp(200, await disponibilidade(store, empresaId, data, horario, pessoas, ign ?? undefined));
+      return resp(200, await disponibilidade(store, empresaId, data, horario, pessoas, ign ?? undefined, empresaReservas));
     }
     if (recurso === 'reservas' && req.metodo === 'GET') {
       if (!staff) return semPermissao();
@@ -832,7 +835,7 @@ export async function tratar(req, ctx) {
       if (!staff) return semPermissao();
       const data = url.searchParams.get('data'), horario = url.searchParams.get('horario');
       if (!data || !horario) return resp(400, { erro: 'data e horario obrigatórios' });
-      return resp(200, await mapa(store, empresaId, data, horario));
+      return resp(200, await mapa(store, empresaId, data, horario, empresaReservas));
     }
     return resp(404, { erro: 'rota inexistente' });
   } catch (e) {

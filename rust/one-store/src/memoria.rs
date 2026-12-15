@@ -596,6 +596,26 @@ impl Repositorio for Memoria {
             .cloned()
             .collect()
     }
+    async fn reserva_confirmadas_na_janela(
+        &self,
+        empresa_id: &str,
+        inicio: i64,
+        fim: i64,
+        ignorar_id: Option<&str>,
+    ) -> Vec<Reserva> {
+        self.est()
+            .reservas
+            .iter()
+            .filter(|r| {
+                r.empresa_id == empresa_id
+                    && r.status == "confirmada"
+                    && r.inicio < fim
+                    && r.fim > inicio
+                    && ignorar_id != Some(r.id.as_str())
+            })
+            .cloned()
+            .collect()
+    }
 
     async fn reserva_criar(
         &self,
@@ -1695,6 +1715,19 @@ mod testes {
             CriarReserva::Criada { reserva, .. } => reserva,
             _ => panic!("devia criar"),
         }
+    }
+
+    #[test]
+    fn janela_semiaberta_ignora_codigo() {
+        let (m, _) = repo(60_000, 100);
+        let r = criar(&m, "e1", 1000);
+        let janela =
+            |i, ignorar| bloquear(m.reserva_confirmadas_na_janela("e1", i, i + 90, ignorar));
+        assert!(janela(910, None).is_empty());
+        assert!(janela(1090, None).is_empty());
+        assert_eq!(janela(911, None)[0].id, r.id);
+        assert_eq!(janela(1089, None)[0].id, r.id);
+        assert!(janela(1000, Some(&r.id)).is_empty());
     }
 
     #[test]

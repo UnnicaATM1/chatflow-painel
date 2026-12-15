@@ -2,10 +2,10 @@ import { empresa } from './agentes.js';
 import { DURACAO_MIN } from './reservas.js';
 import { minutosAbsolutos } from './tempo.js';
 
-export async function mapa(store, empresaId, data, horario) {
-  const l = await empresa(store, empresaId);
+export async function mapa(store, empresaId, data, horario, empresaLida) {
+  const l = empresaLida ?? await empresa(store, empresaId);
   const i = minutosAbsolutos(data, horario);
-  const confirmadas = await store.reservaConfirmadas(empresaId);
+  const confirmadas = await store.reservaConfirmadasNaJanela(empresaId, i, i + DURACAO_MIN);
   return l.ambientes.map((a) => ({
     ambiente: a.nome,
     mesas: a.mesas.map((m) => {

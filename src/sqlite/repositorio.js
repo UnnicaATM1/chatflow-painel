@@ -420,6 +420,10 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
       return listar(`SELECT ${COLUNAS_RESERVA} FROM reservas WHERE empresa_id = ?
         AND status = 'confirmada' AND codigo IS NOT ? ORDER BY rowid`, empresaId, ignorarId).map(lerReserva);
     },
+    async reservaConfirmadasNaJanela(empresaId, inicio, fim, ignorarId = null) {
+      return listar(`SELECT ${COLUNAS_RESERVA} FROM reservas WHERE empresa_id = ?
+        AND status = 'confirmada' AND inicio < ? AND fim > ? AND codigo IS NOT ? ORDER BY rowid`, empresaId, fim, inicio, ignorarId).map(lerReserva);
+    },
     async reservaCriar({ empresaId, chave, candidatas, reserva }) {
       return transacionar(async () => {
         const antiga = chave ? idemObter(empresaId, chave) : null;
