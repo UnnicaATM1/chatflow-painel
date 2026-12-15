@@ -782,10 +782,47 @@
       el.style.height = 'auto';
       el.style.height = el.scrollHeight + 2 + 'px';
     }, [p.value]);
-    return h('textarea', { ref: ref, value: p.value, 'aria-label': p.rotulo, rows: 3, onChange: function (e) { p.onChange(e.target.value); }, style: { resize: 'none', overflow: 'hidden' } });
+    return h('textarea', { ref: function (el) { ref.current = el; if (p.inputRef) p.inputRef(el); }, value: p.value, 'aria-label': p.rotulo, rows: 3, onChange: function (e) { p.onChange(e.target.value); }, style: { resize: 'none', overflow: 'hidden' } });
   }
 
+  // Busca dentro dos textos do agente: ignora maiúsculas e acentos e devolve onde cada ocorrência começa e termina no texto original.
+  function normalizarBusca(t) {
+    var texto = '', mapa = [], i = 0;
+    for (var ch of String(t || '')) {
+      var n = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      for (var k = 0; k < n.length; k++) { texto += n[k]; mapa.push(i); }
+      i += ch.length;
+    }
+    return { texto: texto, mapa: mapa, total: i };
+  }
+  function acharTodos(texto, termo) {
+    var achados = [], nb = normalizarBusca(String(termo || '').trim()).texto;
+    if (nb.length < 2) return achados;
+    var nt = normalizarBusca(texto), pos = 0;
+    while ((pos = nt.texto.indexOf(nb, pos)) >= 0) {
+      var ultimo = pos + nb.length - 1;
+      achados.push({ ini: nt.mapa[pos], fim: ultimo + 1 < nt.mapa.length ? nt.mapa[ultimo + 1] : nt.total });
+      pos += nb.length;
+    }
+    return achados;
+  }
+  // Altura do texto até o ponto da busca, para rolar a página até a linha certa (a caixa cresce sozinha, não tem rolagem própria).
+  function alturaAteOPonto(el, ate) {
+    var cs = window.getComputedStyle(el), d = document.createElement('div');
+    ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth', 'boxSizing', 'width'].forEach(function (k) { d.style[k] = cs[k]; });
+    d.style.position = 'absolute'; d.style.visibility = 'hidden'; d.style.whiteSpace = 'pre-wrap'; d.style.overflowWrap = 'break-word';
+    d.textContent = el.value.slice(0, ate) || ' ';
+    document.body.appendChild(d);
+    var altura = d.offsetHeight;
+    document.body.removeChild(d);
+    return altura;
+  }
+  var LIMITE_RESULTADOS = 50;
+
   function Agentes(p) {
+    var sbq = useState(''), busca = sbq[0], setBusca = sbq[1];
+    var sat = useState(0), atual = sat[0], setAtual = sat[1];
+    var refs = R.useRef({});
     var ss = useState(null), salvo = ss[0], setSalvo = ss[1];
     var sr = useState({}), rasc = sr[0], setRasc = sr[1];
     var sm = useState({ tipo: '', texto: '' }), msg = sm[0], setMsg = sm[1];
@@ -799,6 +836,25 @@
     var alterados = salvo ? CAMPOS.filter(function (c) { return rasc[c.id] !== salvo[c.id]; }) : [];
     var estourou = CAMPOS.filter(function (c) { return contar(rasc[c.id]) > c.limite; });
     var pode = alterados.length > 0 && estourou.length === 0 && !gravando;
+
+    var resultados = [];
+    if (salvo) CAMPOS.forEach(function (c) { acharTodos(rasc[c.id], busca).forEach(function (a) { resultados.push({ campo: c.id, rotulo: c.rotulo, ini: a.ini, fim: a.fim }); }); });
+    function irPara(i) {
+      var m = resultados[i]; if (!m) return;
+      setAtual(i);
+      var el = refs.current[m.campo]; if (!el) return;
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(m.ini, m.fim);
+      var y = el.tagName === 'TEXTAREA' ? alturaAteOPonto(el, m.ini) : 0;
+      window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.pageYOffset + y - window.innerHeight / 3), behavior: 'smooth' });
+    }
+    function trecho(m) {
+      var t = rasc[m.campo] || '', a = Math.max(0, m.ini - 40), f = Math.min(t.length, m.fim + 60);
+      return h('span', null, (a > 0 ? '…' : '') + t.slice(a, m.ini).replace(/\s+/g, ' '), h('mark', { style: { background: 'var(--brand-500)', color: 'var(--on-brand)', padding: '0 2px', borderRadius: 2 } }, t.slice(m.ini, m.fim)), t.slice(m.fim, f).replace(/\s+/g, ' ') + (f < t.length ? '…' : ''));
+    }
+    var porCampo = {};
+    resultados.forEach(function (m) { porCampo[m.campo] = (porCampo[m.campo] || 0) + 1; });
+    var termoOk = busca.trim().length >= 2;
 
     function salvarTudo() {
       var campos = {};
@@ -816,17 +872,34 @@
 
     return h('section', { className: 'painel k1-stack' },
       h('h2', null, 'Atendimento · Agentes'),
+      salvo && h('div', { className: 'k1-stack', style: { position: 'sticky', top: 0, zIndex: 2, background: 'var(--surface-card)', padding: '8px 0' } },
+        h('div', { className: 'k1-row', role: 'search' },
+          h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', 'aria-hidden': 'true', style: { color: 'var(--ink-muted)', flex: '0 0 auto' } }, h('circle', { cx: 11, cy: 11, r: 7 }), h('line', { x1: 21, y1: 21, x2: 16.65, y2: 16.65 })),
+          h('input', { type: 'search', value: busca, placeholder: 'Buscar no texto do agente (nome, descrição, habilidades, produtos…)', 'aria-label': 'Buscar no texto do agente', style: { flex: '1 1 320px', minWidth: 0 },
+            onChange: function (e) { setBusca(e.target.value); setAtual(0); },
+            onKeyDown: function (e) { if (e.key === 'Enter' && resultados.length) { e.preventDefault(); irPara(e.shiftKey ? (atual - 1 + resultados.length) % resultados.length : atual); } if (e.key === 'Escape') { setBusca(''); setAtual(0); } } }),
+          termoOk && h('span', { className: 'rotulo', role: 'status', 'aria-live': 'polite' }, resultados.length ? (resultados.length === 1 ? '1 resultado' : resultados.length + ' resultados') : 'Nenhum resultado'),
+          termoOk && resultados.length > 1 && h(K.Button, { variant: 'secondary', 'aria-label': 'Resultado anterior', onClick: function () { irPara((atual - 1 + resultados.length) % resultados.length); } }, '↑'),
+          termoOk && resultados.length > 1 && h(K.Button, { variant: 'secondary', 'aria-label': 'Próximo resultado', onClick: function () { irPara((atual + 1) % resultados.length); } }, '↓'),
+          busca && h(K.Button, { variant: 'ghost', onClick: function () { setBusca(''); setAtual(0); } }, 'Limpar'))),
+      salvo && termoOk && resultados.length > 0 && h('div', { className: 'k1-stack', style: { gap: 4, maxHeight: 240, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8, padding: 8 } },
+        resultados.slice(0, LIMITE_RESULTADOS).map(function (m, i) {
+          return h('button', { key: i, type: 'button', 'aria-current': String(i === atual), onClick: function () { irPara(i); },
+            style: { textAlign: 'left', background: i === atual ? 'var(--surface-sunken)' : 'transparent', border: 'none', borderRadius: 6, padding: '6px 8px', cursor: 'pointer', font: '400 13px/18px var(--font-sans)', color: 'var(--ink)', overflowWrap: 'anywhere' } },
+            h('span', { className: 'rotulo', style: { display: 'block' } }, m.rotulo), trecho(m));
+        }),
+        resultados.length > LIMITE_RESULTADOS && h('div', { className: 'rotulo' }, 'Mostrando os ' + LIMITE_RESULTADOS + ' primeiros de ' + resultados.length + '. Escreva mais letras para afinar a busca.')),
       !salvo && !msg.texto && h(K.EmptyState, null, 'Carregando…'),
       salvo && CAMPOS.map(function (c) {
         var n = contar(rasc[c.id]), acima = n > c.limite, mudou = rasc[c.id] !== salvo[c.id];
         return h('div', { key: c.id, className: 'campo' },
           h('div', { className: 'k1-row', style: { justifyContent: 'space-between' } },
-            h('span', { className: 'rotulo' }, c.rotulo + (mudou ? ' · alterado' : '')),
+            h('span', { className: 'rotulo' }, c.rotulo + (mudou ? ' · alterado' : '') + (termoOk && porCampo[c.id] ? ' · ' + porCampo[c.id] + (porCampo[c.id] === 1 ? ' achado' : ' achados') : '')),
             h('span', { className: 'mono', style: { fontSize: 12, color: acima ? 'var(--danger)' : 'var(--ink-muted)' }, 'aria-live': 'polite' }, n.toLocaleString('pt-BR') + ' / ' + c.limite.toLocaleString('pt-BR'))),
           h('span', { style: { fontSize: 12, color: 'var(--ink-muted)' } }, c.dica),
           c.curto
-            ? h('input', { type: 'text', value: rasc[c.id] || '', 'aria-label': c.rotulo, onChange: function (e) { var r = Object.assign({}, rasc); r[c.id] = e.target.value; setRasc(r); setMsg({ tipo: '', texto: '' }); } })
-            : h(CaixaTexto, { value: rasc[c.id] || '', rotulo: c.rotulo, onChange: function (v) { var r = Object.assign({}, rasc); r[c.id] = v; setRasc(r); setMsg({ tipo: '', texto: '' }); } }),
+            ? h('input', { ref: function (el) { refs.current[c.id] = el; }, type: 'text', value: rasc[c.id] || '', 'aria-label': c.rotulo, onChange: function (e) { var r = Object.assign({}, rasc); r[c.id] = e.target.value; setRasc(r); setMsg({ tipo: '', texto: '' }); } })
+            : h(CaixaTexto, { inputRef: function (el) { refs.current[c.id] = el; }, value: rasc[c.id] || '', rotulo: c.rotulo, onChange: function (v) { var r = Object.assign({}, rasc); r[c.id] = v; setRasc(r); setMsg({ tipo: '', texto: '' }); } }),
           acima && h('div', { className: 'erro', role: 'alert' }, 'Passou ' + (n - c.limite).toLocaleString('pt-BR') + ' caractere(s) do limite.'));
       }),
       salvo && h('div', { className: 'k1-row', style: { position: 'sticky', bottom: 0, background: 'var(--surface-card)', padding: '12px 0', borderTop: '1px solid var(--border)' } },
