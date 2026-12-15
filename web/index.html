@@ -26,9 +26,23 @@
   .mesa { min-width: 96px; text-align: left; background: var(--surface-card); border: 1px solid var(--border-strong); border-left: 3px solid var(--status-realizado); border-radius: var(--radius-lg); padding: 10px 12px; cursor: pointer; font: 500 12px/16px var(--font-sans); color: var(--ink); }
   .mesa b { display: block; font: 700 16px/20px var(--font-mono); }
   .pagina-mapa { max-width: 1600px; }
-  .pagina-mapa .mesas { gap: 6px; }
-  .pagina-mapa .mesa { min-width: 64px; padding: 5px 8px; text-align: center; }
-  .mesa-capacidade { display: flex; align-items: center; justify-content: center; gap: 3px; font-weight: 600; }
+  .zoom-mesas { display: inline-flex; align-items: center; gap: 4px; }
+  .zoom-mesas output { min-width: 4ch; font: 600 13px/18px var(--font-mono); text-align: center; }
+  .zoom-mesas button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; cursor: pointer; border: 1px solid var(--border-strong); border-radius: var(--radius-md); color: var(--ink); background: var(--surface-card); }
+  .zoom-mesas button:enabled:hover { background: var(--surface-sunken); }
+  .zoom-mesas button:focus-visible { outline: 2px solid var(--brand-500); outline-offset: 2px; }
+  .zoom-mesas button:disabled { cursor: not-allowed; opacity: .45; }
+  .pagina-mapa .mesas { gap: calc(6px * var(--escala-mesa)); }
+  .pagina-mapa .mesa {
+    min-width: calc(64px * var(--escala-mesa));
+    padding: calc(5px * var(--escala-mesa)) calc(8px * var(--escala-mesa));
+    text-align: center;
+    font-size: calc(12px * var(--escala-mesa));
+    line-height: calc(16px * var(--escala-mesa));
+  }
+  .pagina-mapa .mesa b { font-size: calc(16px * var(--escala-mesa)); line-height: calc(20px * var(--escala-mesa)); }
+  .mesa-capacidade { display: flex; align-items: center; justify-content: center; gap: calc(3px * var(--escala-mesa)); font-weight: 600; }
+  .mesa-capacidade svg { width: calc(14px * var(--escala-mesa)); height: calc(14px * var(--escala-mesa)); }
   .mesa-local { display: block; max-width: 220px; margin-top: 4px; overflow-wrap: anywhere; color: var(--ink-muted); }
   .reserva-obs { display: block; max-width: 280px; margin-top: 4px; overflow-wrap: anywhere; color: var(--ink-muted); font-size: 12px; }
   .mesa-campo-descricao { min-width: 0; }

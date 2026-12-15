@@ -356,7 +356,34 @@
       msg && h('div', { className: 'erro', role: 'alert' }, msg));
   }
 
+  function ZoomMesas(p) {
+    function botao(rotulo, valor, icone) {
+      return h('button', { type: 'button', title: rotulo, 'aria-label': rotulo,
+        disabled: valor < 50 || valor > 200 || valor === p.zoom, onClick: function () { p.alterar(valor); } },
+        h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+          strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: 'false' },
+          h('path', { d: icone })));
+    }
+    var lupa = 'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6M7 10h6';
+    return h('div', { className: 'zoom-mesas', role: 'group', 'aria-label': 'Tamanho das mesas' },
+      botao('Diminuir mesas', p.zoom - 10, lupa),
+      h('output', { 'aria-live': 'polite', 'aria-atomic': true }, p.zoom + '%'),
+      botao('Aumentar mesas', p.zoom + 10, lupa + 'M10 7v6'),
+      botao('Restaurar tamanho', 100, 'M3 4v6h6M3 10a9 9 0 1 1 1 7'));
+  }
+
   function Mapa(p) {
+    var chaveZoom = 'chatflow-zoom-mesas-' + p.empresa;
+    var sz = useState(function () {
+      try {
+        var valor = Number(localStorage.getItem(chaveZoom));
+        return valor >= 50 && valor <= 200 && valor % 10 === 0 ? valor : 100;
+      } catch (e) { return 100; }
+    }), zoom = sz[0], setZoom = sz[1];
+    function alterarZoom(valor) {
+      setZoom(valor);
+      try { localStorage.setItem(chaveZoom, String(valor)); } catch (e) { /* O iframe pode bloquear o armazenamento. */ }
+    }
     var sd = useState(hoje()), data = sd[0], setData = sd[1];
     var sh = useState('20:00'), hora = sh[0], setHora = sh[1];
     var sm = useState(null), mapa = sm[0], setMapa = sm[1];
@@ -416,6 +443,7 @@
     return h('div', { className: 'grade' },
       h('section', { className: 'painel k1-stack' },
         h('div', { className: 'k1-row' }, h('h2', null, 'Mapa de mesas'),
+          h(ZoomMesas, { zoom: zoom, alterar: alterarZoom }),
           h('input', { type: 'date', value: data, 'aria-label': 'Data', onChange: function (e) { setData(e.target.value); } }),
           h('input', { type: 'time', value: hora, 'aria-label': 'Horário', onChange: function (e) { setHora(e.target.value); } })),
         h('div', { className: 'k1-row' },
@@ -431,7 +459,7 @@
         mapa && mapa.length === 0 && h(K.EmptyState, null, 'Cadastre um salão na aba Configuração antes de reservar mesa.'),
         mapa && mapa.map(function (a) {
           return h('div', { key: a.ambiente }, h('div', { className: 'rotulo', style: { marginBottom: 8 } }, a.ambiente),
-            h('div', { className: 'mesas' }, a.mesas.map(function (m) {
+            h('div', { className: 'mesas', style: { '--escala-mesa': zoom / 100 } }, a.mesas.map(function (m) {
               var pressionada = novo ? mesaNova === m.id : sel === m.id;
               var bloqueada = novo && (m.situacao !== 'livre' || m.capacidade < Number(nf.pessoas));
               var rotulo = m.id + ', ' + m.capacidade + (m.capacidade === 1 ? ' lugar' : ' lugares') + ', ' + m.situacao + (m.descricao ? ', ' + m.descricao : '');
