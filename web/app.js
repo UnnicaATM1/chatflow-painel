@@ -61,9 +61,39 @@
       if (!iso || isNaN(d.getTime())) return 'sem registro';
       return data(dataLocal(d)) + ', ' + hora(dois(d.getHours()) + ':' + dois(d.getMinutes()) + ':' + dois(d.getSeconds()));
     }
-    return { data: data, hora: hora, instante: instante };
+    // criadaEm da reserva já traz o horário do negócio com seu deslocamento.
+    function marcacao(iso) {
+      if (!iso) return 'sem registro';
+      return 'marcada em ' + data(iso.slice(0, 10)) + ', ' + hora(iso.slice(11, 16));
+    }
+    return { data: data, hora: hora, instante: instante, marcacao: marcacao };
   }
-  var Formato = R.createContext(criarFormatador({ data: 'dd/mm/aaaa', hora: '24h' }));
+  var PADRAO = { data: 'dd/mm/aaaa', hora: '24h' };
+  var Formato = R.createContext(criarFormatador(PADRAO));
+
+  // Mantém as preferências ao trocar de aba e reinicia ao mudar de empresa.
+  function FormatosEmpresa(p) {
+    var sf = useState(null), formatos = sf[0], setFormatos = sf[1];
+    var se = useState(''), erro = se[0], setErro = se[1];
+    var sr = useState(0), tentativa = sr[0], tentar = sr[1];
+    var ss = useState(false), salvando = ss[0], setSalvando = ss[1];
+    var rota = '/empresas/' + encodeURIComponent(p.empresa) + '/formatos';
+    useEffect(function () {
+      var ativo = true;
+      setErro('');
+      api(p.token, 'GET', rota).then(function (r) {
+        if (ativo) setFormatos({ data: r && r.data || PADRAO.data, hora: r && r.hora || PADRAO.hora });
+      }).catch(function (e) { if (ativo) setErro(e.message || 'Não foi possível carregar os formatos.'); });
+      return function () { ativo = false; };
+    }, [p.token, rota, tentativa]);
+    function salvar(valores) {
+      setSalvando(true);
+      return api(p.token, 'PUT', rota, valores).then(setFormatos).finally(function () { setSalvando(false); });
+    }
+    var fmt = criarFormatador(formatos || PADRAO);
+    fmt.config = { formatos: formatos, erro: erro, repetir: function () { tentar(tentativa + 1); }, salvar: salvar, salvando: salvando };
+    return h(Formato.Provider, { value: fmt }, p.children);
+  }
 
   function lerToken() { try { return sessionStorage.getItem('k1token') || ''; } catch (e) { return ''; } }
   function lerOperador() { try { return sessionStorage.getItem('k1operador') || ''; } catch (e) { return ''; } }
@@ -311,7 +341,8 @@
           ativa && h(K.Button, { variant: 'secondary', 'aria-label': 'Adicionar uma pessoa', onClick: function () { enviar('PATCH', { pessoas: r.pessoas + 1 }); } }, '+'))),
         h('td', null, r.ambiente), h('td', { className: 'mono' }, r.mesaId),
         h('td', null, r.nomeCliente ? h('span', null, r.nomeCliente, r.contato && h('span', { className: 'rotulo', style: { display: 'block' } }, r.contato)) : h('span', { style: { color: 'var(--ink-muted)' } }, '—'),
-          r.observacao && h('span', { className: 'reserva-obs' }, 'Obs.: ' + r.observacao)),
+          r.observacao && h('span', { className: 'reserva-obs' }, 'Obs.: ' + r.observacao),
+          h('span', { className: 'reserva-obs' }, fmt.marcacao(r.criadaEm))),
         h('td', null, h('span', { className: 'k1-pill k1-pill-' + (ativa ? 'concluida' : 'pendente') }, ativa ? 'Confirmada' : 'Cancelada')),
         h('td', null, h('span', { className: 'k1-row', style: { gap: 4 } },
           ativa && h(K.Button, { variant: 'secondary', onClick: function () { setAberto(!aberto); if (!aberto) consultar({}); } }, 'Editar'),
@@ -549,6 +580,7 @@
               h('div', null, 'Data: ', h('b', { className: 'mono' }, fmt.data(data))),
               h('div', null, 'Horário: ', h('b', { className: 'mono' }, fmt.hora(mesa.reserva.horario))), h('div', null, 'Pessoas: ', h('b', { className: 'mono' }, mesa.reserva.pessoas)),
               h('div', null, 'Situação: ', h('b', null, mesa.reserva.status)),
+              h('div', { className: 'reserva-obs' }, fmt.marcacao(mesa.reserva.criadaEm)),
               mesa.reserva.nomeCliente && h('div', null, 'Cliente: ', h('b', null, mesa.reserva.nomeCliente)),
               mesa.reserva.contato && h('div', null, 'Contato: ', h('b', { className: 'mono' }, mesa.reserva.contato)),
               mesa.reserva.observacao && h('div', { style: { overflowWrap: 'anywhere' } }, 'Observação: ', h('b', null, mesa.reserva.observacao)),
@@ -846,6 +878,39 @@
       msg && h('div', { className: /^Cadastrado/.test(msg) ? 'rotulo' : 'erro', role: 'status' }, msg));
   }
 
+  function ConfigurarFormatos() {
+    var cfg = R.useContext(Formato).config;
+    var sr = useState(null), rascunho = sr[0], setRascunho = sr[1];
+    var sm = useState(''), msg = sm[0], setMsg = sm[1];
+    var se = useState(''), erro = se[0], setErro = se[1];
+    var atual = rascunho || cfg.formatos;
+    function campo(nome, titulo, opcoes) {
+      return h('label', { className: 'k1-row' }, titulo,
+        h('select', { value: atual[nome], disabled: cfg.salvando, onChange: function (e) {
+          setRascunho(Object.assign({}, atual, { [nome]: e.target.value }));
+          setMsg(''); setErro('');
+        } }, opcoes.map(function (op) { return h('option', { key: op, value: op }, op); })));
+    }
+    function salvar() {
+      setErro(''); setMsg('');
+      cfg.salvar(atual).then(function () { setRascunho(null); setMsg('Formatos salvos.'); })
+        .catch(function (e) { setErro(e.message || 'Não foi possível salvar os formatos.'); });
+    }
+    var exemplo = criarFormatador(atual || PADRAO);
+    return h('section', { className: 'k1-stack', 'aria-label': 'Formato de data e hora' },
+      h('h2', null, 'Formato de data e hora'),
+      cfg.erro ? h('div', { className: 'k1-row' }, h('span', { role: 'alert', className: 'erro' }, cfg.erro),
+        h(K.Button, { variant: 'secondary', onClick: cfg.repetir }, 'Tentar novamente'))
+        : !atual ? h('span', { role: 'status' }, 'Carregando…')
+        : h('div', { className: 'k1-row' },
+          campo('data', 'Data', ['dd/mm/aaaa', 'mm/dd/aaaa', 'aaaa-mm-dd']),
+          campo('hora', 'Hora', ['24h', '12h']),
+          h('output', { 'aria-live': 'polite' }, exemplo.data('2026-12-17', true) + ', ' + exemplo.hora('14:30')),
+          h(K.Button, { disabled: cfg.salvando || (atual.data === cfg.formatos.data && atual.hora === cfg.formatos.hora), onClick: salvar }, cfg.salvando ? 'Salvando…' : 'Salvar formatos')),
+      msg && h('span', { role: 'status' }, msg),
+      erro && h('span', { role: 'alert', className: 'erro' }, erro));
+  }
+
   function Configuracao(p) {
     var s = useState(null), est = s[0], setEst = s[1];
     var se = useState(''), erro = se[0], setErro = se[1];
@@ -857,6 +922,7 @@
     var workspaceId = ((p.empresas || []).filter(function (e) { return e.id === p.empresa; })[0] || {}).workspaceId || null;
     return h('section', { className: 'painel k1-stack' },
       h('h2', null, 'Configuração · ' + (est && !reservasOn ? 'Empresa' : 'Empresa → Ambiente → Mesa')),
+      h(ConfigurarFormatos),
       est && h(NomeEmpresa, { key: est.nome, nome: est.nome, token: p.token, empresa: p.empresa, aoRenomear: p.aoRenomear }),
       est && p.podeMembros && workspaceId && h(MembrosEmpresa, { key: workspaceId, token: p.token, empresa: p.empresa, empresas: p.empresas, workspaceId: workspaceId, ehAdm: p.ehAdm }),
       est && h(RecursosEmpresa, { modulos: est.modulos || SEM_MODULOS, token: p.token, empresa: p.empresa, aoMudar: function () { carregar(); p.aoRenomear(); } }),
@@ -1029,6 +1095,7 @@
       if (e.entidade === 'reserva' && v) {
         if (k === 'data') return fmt.data(v);
         if (k === 'horario') return fmt.hora(v);
+        if (k === 'criadaEm') return fmt.marcacao(v);
       }
       var s = JSON.stringify(v);
       return s && s.length > 80 ? s.slice(0, 77) + '…"' : s;
@@ -1066,7 +1133,7 @@
             h('td', { className: 'mono' }, fmt.instante(e.quando)),
             h('td', null, (e.operador ? e.operador + ' · ' : '') + (PAPEL[e.papel] || e.papel) + (e.usuarioEmail ? ' · ' + e.usuarioEmail : '')),
             h('td', null, objeto(e) + ' · ' + (ROTULO[e.acao] || e.acao) + (e.refSeq ? ' (#' + e.refSeq + ')' : '')),
-            h('td', { className: 'mono', style: { fontSize: 12 } }, e.acao === 'excluida' && e.entidade === 'conhecimento' ? 'removido: ' + e.antes.titulo : e.acao === 'criada' && e.entidade === 'reserva' ? 'pessoas ' + e.depois.pessoas + ', ' + fmt.data(e.depois.data) + ' ' + fmt.hora(e.depois.horario) + ', ' + e.depois.mesaId : mudancas(e, fmt)),
+            h('td', { className: 'mono', style: { fontSize: 12 } }, e.acao === 'excluida' && e.entidade === 'conhecimento' ? 'removido: ' + e.antes.titulo : e.acao === 'criada' && e.entidade === 'reserva' ? 'pessoas ' + e.depois.pessoas + ', ' + fmt.data(e.depois.data) + ' ' + fmt.hora(e.depois.horario) + ', ' + e.depois.mesaId + ', ' + fmt.marcacao(e.depois.criadaEm) : mudancas(e, fmt)),
             h('td', null, e.entidade === 'reserva' && !desfeitos[e.seq] && h(K.Button, { variant: 'secondary', onClick: function () { desfazer(e.seq); } }, 'Desfazer')));
         }))),
       excluidas.length > 0 && h('div', { className: 'k1-stack', style: { borderTop: '1px solid var(--border)', paddingTop: 16 } },
@@ -1854,7 +1921,8 @@
           amb.ambiente !== 'teste' && ehAdm && amb.urlTeste && h('span', { className: 'rotulo', 'data-comparacao': 'versao' }, compararVersoes(ver, versaoOutro, 'teste')),
           sessaoUsuario && h(MinhaConta, { token: token }),
           h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')),
-        h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa }))));
+        h(FormatosEmpresa, { key: empresa, empresa: empresa, token: token },
+          h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })))));
   }
 
   ReactDOM.createRoot(document.getElementById('root')).render(h(App));

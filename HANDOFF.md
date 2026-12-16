@@ -6,7 +6,7 @@
 <!-- STATUS_START -->
 design-system: 65%
 telas-referencia: 100%
-frontend: 87%
+frontend: 88%
 backend: 96%
 planejamento-tela-01: 100%
 api-rust: 97%
@@ -14,7 +14,7 @@ worker-sites: 97%
 usuarios-camadas: 92%
 cardapio-link: 85%
 reversa-docs: 90%
-geral: 84%
+geral: 85%
 <!-- STATUS_END -->
 
 Regras deste bloco, sempre seguir:
@@ -29,12 +29,12 @@ Regras deste bloco, sempre seguir:
 
 ## 📍 Onde paramos
 
-TASK-015 item 3 (OPP-s3ua) local. GET /eu passou de quatro idas para uma no D1 local, tanto para usuário quanto para membro de workspace.
-Passaram 393 testes JS, 56 Worker, 57 Worker D1 e 35 Rust. Diferenciais de API, usuários e acesso sem diferenças em 359 chamadas.
-Item 2 e TASK-016 já estão na branch de trabalho. Sem push. T002 valida e publica em staging.
+TASK-021 local em chatflow-task013. Contexto e navegação no Mapa em b1b5664 sobre d39a16e e b428135. Configuração, lista, histórico e detalhe da mesa usam os formatos da empresa.
+Chrome com dados simulados validou a troca de empresa, o dia da semana, a virada de ano, o ano bissexto e o horário da marcação. Diferencial JS e Rust sem diferenças em 200 requisições. Publicação a cargo do T00.
 
 ## ✅ Pendências ativas
 
+- [ ] Validar no iFrame de teste o formato salvo por empresa e a marcação em uma reserva antiga e outra nova.
 - [ ] Validar no navegador o Mapa em datas passadas e futuras, as ações da mesa e a revalidação do painel após recarregar.
 - [ ] Reativar a reserva F325E7X7 (R54, 13/12 20:15) na aba Reservas e conferir no Histórico as mudanças de teste (F325E7X7, D27GG6YD).
 - [ ] Testar no WhatsApp real do João cancelar e alterar reserva (o sandbox usa telefone falso).
@@ -107,6 +107,8 @@ Item 2 e TASK-016 já estão na branch de trabalho. Sem push. T002 valida e publ
 
 ## 🧠 Aprendizados importantes
 
+- O campo criadaEm de reservas já inclui o deslocamento do negócio. Exibir sua hora original e manter os valores de API em ISO.
+
 - A autenticação lê sessão, identidade e empresas permitidas numa instrução. O Postgres só mantém sessões de workspace.
 
 - O filtro de sobreposição usa inicio < fimJanela e fim > inicioJanela, preservando a ordem de criação.
@@ -175,6 +177,8 @@ Item 2 e TASK-016 já estão na branch de trabalho. Sem push. T002 valida e publ
 
 ## 🚫 Armadilhas conhecidas
 
+- A consulta de contexto inclui o minuto atual. O diferencial executa cada par junto para reduzir divergências na virada do minuto.
+
 - Uma sessão sem empresas precisa sobreviver ao JOIN. O iFrame continua exigindo membro ativo mesmo para ADM.
 
 - O filtro por janela reduz as linhas retornadas. A economia de uma ida vem de reutilizar o layout na mesma requisição.
@@ -199,6 +203,10 @@ Item 2 e TASK-016 já estão na branch de trabalho. Sem push. T002 valida e publ
 - Plano tela 01: `docs/plano-01-atendimento-conversas.md` (versão completa com PDF e dados necessários; `docs/plano-tela-01.md` é a primeira versão)
 
 ## 📚 Histórico recente
+
+TASK-015 item 3 (OPP-s3ua) local. GET /eu passou de quatro idas para uma no D1 local, tanto para usuário quanto para membro de workspace.
+Passaram 393 testes JS, 56 Worker, 57 Worker D1 e 35 Rust. Diferenciais de API, usuários e acesso sem diferenças em 359 chamadas.
+Item 2 e TASK-016 já estão na branch de trabalho. Sem push. T002 valida e publica em staging.
 
 ### Contexto anterior à TASK-016
 
