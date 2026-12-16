@@ -149,6 +149,12 @@ const roteiro = [
   ['GET', '/empresas/empresa_1/historico?limite=abc', { t: T.cl }], ['PUT', '/empresas/empresa_1/agente', { t: T.cl, b: {} }], ['GET', '/nada', { t: T.cl }],
   ['GET', '/app', { t: null, manual: true, ver: ['location'] }], ['GET', '/app/', { t: null, so: ['status', 'content-type'] }], ['GET', '/app/config.js', { t: null, so: ['status', 'content-type'] }], ['GET', '/app/x.js', { t: null }],
   ['OPTIONS', '/empresas', { t: null }],
+  ['GET', '/empresas/empresa_1/formatos', { t: T.chat }],
+  ['PUT', '/empresas/empresa_1/formatos', { t: T.chat, b: { data: 'aaaa-mm-dd', hora: '24h' } }],
+  ['PUT', '/empresas/empresa_1/formatos', { t: T.cl, b: { data: 'dd/mm/aaaa', hora: '25h' } }],
+  ['PUT', '/empresas/empresa_1/formatos', { t: T.cl, b: { hora: '12h', data: 'mm/dd/aaaa' } }],
+  ['GET', '/empresas/empresa_1/formatos', { t: T.cl }],
+  ['GET', '/empresas/empresa_1/historico?entidade=empresa', { t: T.cl }],
 ];
 
 // reservaId (TASK-012) é um código aleatório de 8 caracteres: o valor difere entre os servidores, só o formato e o papel contam.

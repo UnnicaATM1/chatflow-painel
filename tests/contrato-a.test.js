@@ -3,6 +3,7 @@
 // Contrato A (docs/plano-setores-gestao-ambientes-mesas.md): mesmas assinaturas e mesmo comportamento
 // no repositório em memória e no SQLite.
 const test = require('node:test');
+const { criarContexto, tratar } = require('../src/nucleo');
 const assert = require('node:assert/strict');
 const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -56,6 +57,46 @@ async function criar(modo, t) {
 }
 
 for (const modo of ['memoria', 'sqlite', 'd1', 'postgres']) {
+  test(`${modo}: formatos da empresa e instante imutável da marcação (0009)`, async (t) => {
+    const { store } = await criar(modo, t);
+    let agora = Date.parse('2026-12-17T17:30:09Z');
+    const ctx = criarContexto({ store, tokens: { cliente: 'painel', chat: 'chat' }, fuso: 'Asia/Kathmandu', agora: () => agora });
+    const chamar = async (metodo, recurso, dados, token = 'painel', status = 200) => {
+      const r = await tratar({ metodo, url: '/empresas/' + E + '/' + recurso, headers: { authorization: 'Bearer ' + token },
+        corpo: dados === undefined ? null : Buffer.from(JSON.stringify(dados)) }, ctx);
+      assert.equal(r.status, status, recurso + ' ' + JSON.stringify(r.corpo));
+      return r.corpo;
+    };
+    const padrao = { data: 'dd/mm/aaaa', hora: '24h' };
+    const formatos = { data: 'mm/dd/aaaa', hora: '12h' };
+    assert.deepEqual(await chamar('GET', 'formatos', undefined, 'chat'), padrao);
+    await chamar('PUT', 'formatos', formatos, 'chat', 403);
+    for (const invalido of [{}, { data: 'iso', hora: '24h' }, { ...formatos, hora: '23h' }, { ...formatos, extra: 1 }]) {
+      await chamar('PUT', 'formatos', invalido, 'painel', 400);
+    }
+    assert.deepEqual(await chamar('PUT', 'formatos', formatos), formatos);
+    assert.deepEqual(await chamar('GET', 'formatos'), formatos);
+    await chamar('PUT', 'formatos', formatos);
+    const hist = await chamar('GET', 'historico?entidade=empresa');
+    assert.deepEqual(hist.map((e) => [e.antes.formatos, e.depois.formatos]), [[padrao, formatos]]);
+    assert.deepEqual((await chamar('GET', 'reservas')).map((r) => r.criadaEm), [null, null, null]);
+    const dados = { chave: 'teste', data: '2030-01-01', horario: '18:00', pessoas: 2, mesaId: 'S1', criadaEm: 'forjado' };
+    const { reservaId } = await chamar('POST', 'reservas', dados, 'painel', 201);
+    const criadaEm = '2026-12-17T23:15:09+05:45';
+    agora += 86400000;
+    assert.equal((await chamar('POST', 'reservas', dados, 'painel', 201)).reservaId, reservaId);
+    assert.equal((await chamar('GET', 'reservas?data=2030-01-01'))[0].criadaEm, criadaEm);
+    const mapa = await chamar('GET', 'mapa?data=2030-01-01&horario=18:00');
+    assert.equal(mapa[0].mesas[0].reserva.criadaEm, criadaEm);
+    for (const mudanca of [{ pessoas: 3 }, { status: 'cancelada' }, { status: 'confirmada' }]) {
+      const r = await chamar('PATCH', 'reservas/' + reservaId, { ...mudanca, criadaEm: 'forjado' });
+      assert.equal(r.reserva.criadaEm, criadaEm);
+    }
+    const eventos = await chamar('GET', 'historico?entidade=reserva&id=' + reservaId);
+    assert.equal(eventos.find((e) => e.acao === 'criada').depois.criadaEm, criadaEm);
+    assert.equal((await store.reservaObter(E, reservaId)).criadaEm, criadaEm);
+  });
+
   test(`${modo}: ambienteRenomear valida nome e atualiza as reservas`, async (t) => {
     const { store } = await criar(modo, t);
     assert.deepEqual(await store.ambienteRenomear(E, 'Inexistente', 'X'), { erro: 'nao_encontrado' });
@@ -141,11 +182,13 @@ test('SQLite: a migração 0002 preserva os dados e permite mesa_id nulo', async
   const store = criarRepositorioSqlite({ plat, caminho });
   abertos.push(store);
   const r = await store.reservaObter('empresa_1', '22222222');
+  assert.equal(r.criadaEm, null);
+  assert.deepEqual((await store.empresaObter('empresa_1')).formatos, { data: 'dd/mm/aaaa', hora: '24h' });
   assert.equal(r.mesaId, 'S1');
   assert.equal(r.pessoas, 2);
   const verifica = new DatabaseSync(caminho);
   abertos.push(verifica);
-  assert.equal(verifica.prepare('PRAGMA user_version').get().user_version, 8);
+  assert.equal(verifica.prepare('PRAGMA user_version').get().user_version, 9);
   assert.equal(verifica.prepare('SELECT COUNT(*) AS n FROM reservas_codigos').get().n, 1);
   verifica.exec("UPDATE reservas SET mesa_id = NULL WHERE codigo = '22222222'"); verifica.exec("DELETE FROM reservas WHERE codigo = '22222222'");
   assert.throws(() => verifica.exec(`INSERT INTO reservas (id, empresa_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim, status)
@@ -180,7 +223,7 @@ test('SQLite: a migração 0006 converte superadmin e admin e conserva sessões 
   assert.deepEqual(lista.find((u) => u.id === 'u2').empresas, ['empresa_1']);
   const v = new DatabaseSync(caminho);
   abertos.push(v);
-  assert.equal(v.prepare('PRAGMA user_version').get().user_version, 8);
+  assert.equal(v.prepare('PRAGMA user_version').get().user_version, 9);
   assert.equal(v.prepare("SELECT COUNT(*) AS n FROM sessoes WHERE token_hash = 't1'").get().n, 1);
   assert.throws(() => v.exec("UPDATE usuarios SET papel = 'superadmin' WHERE id = 'u3'"), /CHECK/);
 });
@@ -203,3 +246,16 @@ for (const modo of ['memoria', 'sqlite', 'd1', 'postgres']) {
     assert.equal((await store.empresaObter('empresa_2')).ambientes[0].mesas[0].descricao, 'Parede do bar');
   });
 }
+
+test('D1: a 0009 preserva reserva sem registro de criação e define o padrão brasileiro', async (t) => {
+  const d1 = await abrirD1(t, {}, false);
+  const arquivos = require('node:fs').readdirSync(join(__dirname, '../src/d1/migrations')).sort();
+  await d1.aplicar(arquivos.filter((a) => a < '0009'));
+  await d1.DB.prepare("INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos) VALUES ('e', 'Teste', 'teste', '{}', '{}')").run();
+  await d1.DB.prepare(`INSERT INTO reservas (id, empresa_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim, status)
+    VALUES ('r', 'e', 'AAAAAAAA', NULL, 'Sala', '2026-11-25', '20:00', 2, 1000, 1090, 'cancelada')`).run();
+  await d1.aplicar(['0009_formatos_reservas.sql']);
+  const store = d1.abrir();
+  assert.equal((await store.reservaObter('e', 'AAAAAAAA')).criadaEm, null);
+  assert.deepEqual((await store.empresaObter('e')).formatos, { data: 'dd/mm/aaaa', hora: '24h' });
+});

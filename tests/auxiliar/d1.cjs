@@ -36,13 +36,14 @@ async function abrirD1(t, opcoesMiniflare = {}, migrar = true) {
   const fechar = () => fechamento ??= runtime.dispose();
   t.after(fechar);
   const { DB, BUCKET } = await runtime.getBindings();
-  if (migrar) {
-    for (const arquivo of readdirSync(pasta).sort()) {
+  async function aplicar(arquivos) {
+    for (const arquivo of arquivos) {
       const sql = readFileSync(join(pasta, arquivo), 'utf8');
       await DB.batch(instrucoes(sql).map((comando) => DB.prepare(comando)));
     }
   }
-  return { DB, BUCKET, fechar, abrir: (opcoes) => criarStoreD1({ DB, BUCKET }, opcoes) };
+  if (migrar) await aplicar(readdirSync(pasta).sort());
+  return { DB, BUCKET, fechar, aplicar, abrir: (opcoes) => criarStoreD1({ DB, BUCKET }, opcoes) };
 }
 
 module.exports = { abrirD1 };

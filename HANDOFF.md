@@ -29,8 +29,9 @@ Regras deste bloco, sempre seguir:
 
 ## 📍 Onde paramos
 
-TASK-021 local em chatflow-task013. Contexto e navegação no Mapa em b1b5664 sobre d39a16e e b428135. Configuração, lista, histórico e detalhe da mesa usam os formatos da empresa.
-Chrome com dados simulados validou a troca de empresa, o dia da semana, a virada de ano, o ano bissexto e o horário da marcação. Diferencial JS e Rust sem diferenças em 200 requisições. Publicação a cargo do T00.
+TASK-021 local em chatflow-task013. Banco e API em d39a16e e b428135, contexto e painel em b1b5664 e f97cd5a. O Chrome foi validado com dados simulados.
+A 0009 só foi aplicada em testes locais. Passaram 399 testes JS, 56 Worker, 57 Worker D1 e 36 Rust. O diferencial comparou 200 requisições sem diferenças.
+A transferência D1 para Postgres conserva formatos e criadaEm. Publicação a cargo do T00.
 
 ## ✅ Pendências ativas
 
@@ -107,6 +108,8 @@ Chrome com dados simulados validou a troca de empresa, o dia da semana, a virada
 
 ## 🧠 Aprendizados importantes
 
+- A 0009 guarda o instante da marcação com o deslocamento do fuso original. Reservas anteriores mantêm criadaEm nulo.
+
 - O campo criadaEm de reservas já inclui o deslocamento do negócio. Exibir sua hora original e manter os valores de API em ISO.
 
 - A autenticação lê sessão, identidade e empresas permitidas numa instrução. O Postgres só mantém sessões de workspace.
@@ -176,6 +179,8 @@ Chrome com dados simulados validou a troca de empresa, o dia da semana, a virada
 - Em Windows, o teste de carga lê a memória com `Get-Process`; matar processos por nome (`pkill`, `Stop-Process -Name`) pode derrubar o servidor de outra sessão: mate só o PID que você subiu.
 
 ## 🚫 Armadilhas conhecidas
+
+- O exportador D1 para Postgres usa listas explícitas de colunas. Testar a transferência ao incluir campos novos.
 
 - A consulta de contexto inclui o minuto atual. O diferencial executa cada par junto para reduzir divergências na virada do minuto.
 

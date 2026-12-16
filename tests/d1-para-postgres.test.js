@@ -25,6 +25,7 @@ async function semear(d1) {
   await store.empresaCriar({ id: 'empresa_2', nome: 'Beta', agente: { nome: 'Agente B' }, ambientes: layout(), workspaceId: 'org_1' });
   await store.empresaCriar({ id: 'empresa_3', nome: 'Gama', agente: {}, ambientes: [] });
   await store.empresaCriar({ id: 'empresa_4', nome: 'Legado', agente: {}, ambientes: [] }); // sem workspace
+  await store.empresaFormatosDefinir('empresa_1', { data: 'aaaa-mm-dd', hora: '12h' });
   await store.chaveDefinir('empresa_1', { hash: 'h'.repeat(64), criadaEm: 'x' });
   const r1 = await store.reservaCriar(pedido('empresa_1', 'k1', 1000));
   const r2 = await store.reservaCriar(pedido('empresa_1', 'k2', 2000));

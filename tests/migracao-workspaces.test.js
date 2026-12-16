@@ -194,12 +194,15 @@ test('Postgres/PGlite: a 0008 renomeia empresa, preserva dados de negócio e mig
   await db.query("UPDATE empresas SET workspace_id = '119255', nicochat_workspace_id = '119255' WHERE id = 'e2'");
   assert.equal((await linhas("SELECT count(*)::int AS n FROM empresas WHERE workspace_id = '119255'"))[0].n, 2);
 
+  await db.exec(readFileSync(join(raiz, 'db/postgres/migrations/0009_formatos_reservas.sql'), 'utf8'));
   // O repositório enxerga o que migrou: sessão e membro antigos seguem válidos no workspace deles.
   const { criarRepositorioPostgres } = await import('../src/postgres/repositorio.js');
   const ajustar = (r) => ({ rows: r.rows, rowCount: r.affectedRows ?? r.rows.length });
   const executor = { query: async (sql, p = []) => ajustar(await db.query(sql, p)),
     transaction: (f) => db.transaction((tx) => f({ query: async (sql, p = []) => ajustar(await tx.query(sql, p)) })), fechar: async () => {} };
   const store = criarRepositorioPostgres({ executor, plat: { ...(await import('../src/plataforma.js')).plataformaWeb(), agora: () => Date.parse('2026-11-21T15:00:00.000Z') } });
+  assert.equal((await store.reservaObter('e1', 'AAAAAAAA')).criadaEm, null);
+  assert.deepEqual((await store.empresaObter('e1')).formatos, { data: 'dd/mm/aaaa', hora: '24h' });
   const sessao = await store.acessoSessaoPorHash('sh1');
   assert.deepEqual([sessao.workspaceId, sessao.membroId, sessao.papel, sessao.empresas], ['119255', 'm1', 'gestor', ['e1']]);
   assert.equal((await store.membroPorEmail('119255', 'gestor@example.invalid')).senhaHash, hash);

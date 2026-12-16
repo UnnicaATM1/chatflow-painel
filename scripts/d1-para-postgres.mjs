@@ -20,6 +20,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { FORMATOS_PADRAO, validarFormatos } from '../src/tempo.js';
 import { camadaDoPapel } from '../src/postgres/camadas.js';
 
 const SQL_ORIGEM = {
@@ -47,7 +48,12 @@ const SQL_ORIGEM = {
 // `consultar(sql)` devolve as linhas (array de objetos), síncrono ou assíncrono.
 export async function exportarD1(consultar) {
   const dados = {};
-  for (const [tabela, sql] of Object.entries(SQL_ORIGEM)) dados[tabela] = await consultar(sql);
+  // A origem pode estar na 0008 ou na 0009. Só exporte os campos conhecidos.
+  for (const [tabela, sql] of Object.entries(SQL_ORIGEM)) {
+    const coluna = { empresas: 'formatos', reservas: 'criada_em' }[tabela];
+    const existe = coluna && (await consultar(`PRAGMA table_info(${tabela})`)).some((c) => c.name === coluna);
+    dados[tabela] = await consultar(existe ? sql.replace('SELECT ', `SELECT ${coluna}, `) : sql);
+  }
   return dados;
 }
 
@@ -190,9 +196,10 @@ export async function migrar({ origem, executor, gravar = false, backupDir = 'ba
       }
       for (const e of origem.empresas) {
         await inserir('empresas', `INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos, chave, prox_conhecimento,
-          nicochat_workspace_id, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, e.id, e.nome,
+          nicochat_workspace_id, workspace_id, formatos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, e.id, e.nome,
         e.nome_normalizado ?? e.nome.toLowerCase(), paraJson(e.agente), paraJson(e.modulos), e.chave == null ? null : paraJson(e.chave),
-        e.prox_conhecimento, texto(e.nicochat_workspace_id), texto(e.workspace_id));
+        e.prox_conhecimento, texto(e.nicochat_workspace_id), texto(e.workspace_id),
+        JSON.stringify(validarFormatos(typeof e.formatos === 'string' ? JSON.parse(e.formatos) : e.formatos ?? FORMATOS_PADRAO)));
       }
       for (const a of origem.ambientes) {
         await inserir('ambientes', `INSERT INTO ambientes (empresa_id, nome, nome_normalizado) VALUES (?, ?, ?)
@@ -207,9 +214,9 @@ export async function migrar({ origem, executor, gravar = false, backupDir = 'ba
       }
       for (const r of origem.reservas) {
         await inserir('reservas', `INSERT INTO reservas (id, empresa_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim,
-          status, nome_cliente, contato, observacao) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+          status, nome_cliente, contato, observacao, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
         r.id, r.empresa_id, r.codigo, r.mesa_id ?? null, r.ambiente, r.data, r.horario, r.pessoas, r.inicio, r.fim, r.status,
-        texto(r.nome_cliente), texto(r.contato), texto(r.observacao));
+        texto(r.nome_cliente), texto(r.contato), texto(r.observacao), texto(r.criada_em));
       }
       // O gatilho já registrou os códigos das reservas inseridas; faltam os das reservas excluídas (nunca reemitir).
       for (const c of origem.reservas_codigos) {
