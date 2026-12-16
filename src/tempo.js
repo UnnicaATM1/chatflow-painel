@@ -38,3 +38,20 @@ export function parede(instanteMs, fuso) {
   );
   return { data: `${partes.year}-${partes.month}-${partes.day}`, horario: `${partes.hour}:${partes.minute}` };
 }
+
+export const FORMATOS_PADRAO = Object.freeze({ data: 'dd/mm/aaaa', hora: '24h' });
+
+export function validarFormatos(valor) {
+  if (!valor || Object.keys(valor).length !== 2 || !['dd/mm/aaaa', 'mm/dd/aaaa', 'aaaa-mm-dd'].includes(valor.data)
+    || !['24h', '12h'].includes(valor.hora)) throw erro('formatos inválidos', 400);
+  return { data: valor.data, hora: valor.hora };
+}
+
+// A diferença entre o relógio de parede e UTC inclui o horário de verão do instante.
+export function instanteNoFuso(ms, fuso) {
+  const { data, horario } = parede(ms, fuso);
+  const minutos = minutosAbsolutos(data, horario) - Math.floor(ms / 60000);
+  const dois = (n) => String(n).padStart(2, '0');
+  const offset = dois(Math.floor(Math.abs(minutos) / 60)) + ':' + dois(Math.abs(minutos) % 60);
+  return data + 'T' + horario + ':' + dois(new Date(ms).getUTCSeconds()) + (minutos < 0 ? '-' : '+') + offset;
+}

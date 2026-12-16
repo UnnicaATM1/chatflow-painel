@@ -49,6 +49,7 @@ pub struct Empresa {
     pub agente: Json,
     pub ambientes: Vec<Ambiente>,
     pub modulos: Modulos,
+    pub formatos: Json,
     pub chave: Option<Chave>,
     /// Workspace do NicoChat a que a empresa pertence (`None` só no legado).
     pub workspace_id: Option<String>,
@@ -68,6 +69,7 @@ impl Empresa {
             agente,
             ambientes,
             modulos,
+            formatos: serde_json::json!({ "data": "dd/mm/aaaa", "hora": "24h" }),
             chave: None,
             workspace_id: None,
         }

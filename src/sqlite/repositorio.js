@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { gerarCodigoReserva, plataformaWeb } from '../plataforma.js';
 import { IDEMPOTENCIA_MAX_PADRAO, IDEMPOTENCIA_TTL_PADRAO_MS } from '../repositorio.js';
 import { prepararReservaSemeada } from '../reservas.js';
-import { fusoDe, minutosAbsolutos, parede } from '../tempo.js';
+import { fusoDe, instanteNoFuso, minutosAbsolutos, parede, validarFormatos } from '../tempo.js';
 import { limparIdempotencia } from './idempotencia-limpeza.js';
 import { aplicarMigracoesSqlite } from './migracoes.js';
 import { operacoesAcessoSql, idDeWorkspace } from '../acesso.js';
@@ -13,7 +13,7 @@ import { operacoesUsuariosSqlite } from './usuarios.js';
 
 const MODULOS_PADRAO = { reservas: true, conhecimento: true };
 const CONFLITO = { ok: false, motivo: 'conflito' };
-const COLUNAS_RESERVA = 'codigo AS id, empresa_id AS empresaId, mesa_id AS mesaId, ambiente, data, horario, pessoas, inicio, fim, status, nome_cliente AS nomeCliente, contato, observacao';
+const COLUNAS_RESERVA = 'codigo AS id, empresa_id AS empresaId, mesa_id AS mesaId, ambiente, data, horario, pessoas, inicio, fim, status, nome_cliente AS nomeCliente, contato, observacao, criada_em AS criadaEm';
 
 // O DatabaseSync pode bloquear esperando outra conexão. A fila compartilhada permite que
 // uma transação assíncrona termine antes de outra conexão local tentar obter o mesmo lock.
@@ -175,7 +175,7 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
     }));
     return {
       id, nome, agente: JSON.parse(agente), ambientes, chave: JSON.parse(chave),
-      modulos: JSON.parse(modulos), conhecimento: incluirConhecimento ? listarConhecimento(id, true) : [], proxConhecimento: prox_conhecimento,
+      formatos: JSON.parse(linha.formatos), modulos: JSON.parse(modulos), conhecimento: incluirConhecimento ? listarConhecimento(id, true) : [], proxConhecimento: prox_conhecimento,
       workspaceId: workspace_id ?? null,
     };
   }
@@ -216,9 +216,9 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
     const { mesaId, ambiente, data, horario, pessoas, inicio, fim, status, nomeCliente, contato, observacao } = reserva;
     const codigo = gerarCodigoReserva(p, (c) => Boolean(obter('SELECT 1 FROM reservas_codigos WHERE empresa_id = ? AND codigo = ?', empresaId, c)));
     gravar(`INSERT INTO reservas
-      (id, empresa_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim, status, nome_cliente, contato, observacao)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    p.uuid(), empresaId, codigo, mesaId, ambiente, data, horario, pessoas, inicio, fim, status, nomeCliente ?? null, contato ?? null, observacao || null);
+      (id, empresa_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim, status, nome_cliente, contato, observacao, criada_em)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    p.uuid(), empresaId, codigo, mesaId, ambiente, data, horario, pessoas, inicio, fim, status, nomeCliente ?? null, contato ?? null, observacao || null, reserva.criadaEm ?? null);
     return codigo;
   }
 
@@ -311,6 +311,9 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
         gravar('UPDATE empresas SET nome = ?, nome_normalizado = ? WHERE id = ?', nome, nome.toLowerCase(), id);
         return { antes, depois: nome };
       });
+    },
+    async empresaFormatosDefinir(id, formatos) {
+      gravar('UPDATE empresas SET formatos = ? WHERE id = ?', JSON.stringify(validarFormatos(formatos)), id);
     },
     async empresaModulosDefinir(id, modulos) {
       return transacionar(() => {
@@ -424,7 +427,8 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
       return listar(`SELECT ${COLUNAS_RESERVA} FROM reservas WHERE empresa_id = ?
         AND status = 'confirmada' AND inicio < ? AND fim > ? AND codigo IS NOT ? ORDER BY rowid`, empresaId, fim, inicio, ignorarId).map(lerReserva);
     },
-    async reservaCriar({ empresaId, chave, candidatas, reserva }) {
+    async reservaCriar({ empresaId, chave, candidatas, reserva }, relogio) {
+      const criadaEm = instanteNoFuso(relogio?.agora() ?? p.agora(), relogio?.fuso ?? fuso);
       return transacionar(async () => {
         const antiga = chave ? idemObter(empresaId, chave) : null;
         if (antiga) return { criada: false, resposta: antiga };
@@ -432,7 +436,7 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
         const candidata = candidatas.find((c) => mesaExiste(empresaId, c.mesaId, c.ambiente) && !ocupada(empresaId, c.mesaId, inicio, fim));
         if (!candidata) return { conflito: true };
         const { mesaId, ambiente } = candidata;
-        const id = inserirReserva(empresaId, { ...reserva, mesaId, ambiente, status: 'confirmada' });
+        const id = inserirReserva(empresaId, { ...reserva, criadaEm, mesaId, ambiente, status: 'confirmada' });
         const resposta = { status: 'confirmada', reservaId: id, mesa: mesaId, ambiente };
         if (chave) await idemGravar(empresaId, chave, resposta);
         return { criada: true, resposta, reserva: obterReserva(empresaId, id) };

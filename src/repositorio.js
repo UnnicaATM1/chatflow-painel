@@ -8,7 +8,7 @@
 
 import { gerarCodigoReserva, plataformaWeb } from './plataforma.js';
 import { prepararReservaSemeada } from './reservas.js';
-import { fusoDe, minutosAbsolutos, parede } from './tempo.js';
+import { FORMATOS_PADRAO, fusoDe, instanteNoFuso, minutosAbsolutos, parede, validarFormatos } from './tempo.js';
 import { credencialDeAcesso, emailDeAcesso, idDeWorkspace, listaDeIds, membroCompleto, membroPublico, papelDeAcesso } from './acesso.js';
 import { normalizarPapel } from './usuarios.js';
 
@@ -139,7 +139,7 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
       const ws = idDeWorkspace(workspaceId) ?? compat;
       if (compat === null && ws !== null && !workspaces.has(ws)) throw new Error('workspace inexistente');
       const anterior = empresas.get(id);
-      const e = { id, nome, agente, ambientes, chave: null, modulos: { ...MODULOS_PADRAO, ...(modulos || {}) }, conhecimento: [], proxConhecimento: 1,
+      const e = { id, nome, agente, ambientes, chave: null, formatos: anterior?.formatos ?? { ...FORMATOS_PADRAO }, modulos: { ...MODULOS_PADRAO, ...(modulos || {}) }, conhecimento: [], proxConhecimento: 1,
         workspaceId: ws ?? anterior?.workspaceId ?? null };
       const criadas = [];
       try {
@@ -176,6 +176,9 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
       const antes = e.nome;
       e.nome = nome;
       return { antes, depois: nome };
+    },
+    async empresaFormatosDefinir(id, formatos) {
+      empresas.get(id).formatos = validarFormatos(formatos);
     },
     async empresaModulosDefinir(id, modulos) {
       const e = empresas.get(id);
@@ -323,12 +326,13 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
     //   1) se a chave de idempotência já tem resposta, devolve { criada: false, resposta };
     //   2) rechecando a sobreposição agora, insere a reserva na primeira candidata livre e guarda a resposta da chave;
     //   3) se todas foram tomadas nesse meio-tempo, devolve { conflito: true } (nada gravado).
-    async reservaCriar({ empresaId, chave, candidatas, reserva }) {
+    async reservaCriar({ empresaId, chave, candidatas, reserva }, relogio) {
+      const criadaEm = instanteNoFuso(relogio?.agora() ?? p.agora(), relogio?.fuso ?? fuso);
       const antiga = chave ? idemObter(empresaId, chave) : null;
       if (antiga) return { criada: false, resposta: antiga };
       for (const c of candidatas) {
         if (!mesaExiste(empresaId, c.mesaId, c.ambiente) || ocupada(empresaId, c.mesaId, reserva.inicio, reserva.fim)) continue;
-        const r = inserirReserva(empresaId, { mesaId: c.mesaId, ambiente: c.ambiente, ...reserva, status: 'confirmada' });
+        const r = inserirReserva(empresaId, { mesaId: c.mesaId, ambiente: c.ambiente, ...reserva, criadaEm, status: 'confirmada' });
         const resposta = { status: 'confirmada', reservaId: r.id, mesa: r.mesaId, ambiente: r.ambiente };
         if (chave) idemGravar(empresaId, chave, resposta);
         return { criada: true, resposta, reserva: r };
@@ -346,7 +350,7 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
       const r = obterReserva(empresaId, id);
       if (!r || r.status !== 'confirmada' || !mesaExiste(empresaId, dados.mesaId, dados.ambiente)
         || ocupada(empresaId, dados.mesaId, dados.inicio, dados.fim, id)) return { ok: false, motivo: 'conflito' };
-      Object.assign(r, dados, cliente || {});
+      Object.assign(r, dados, cliente || {}, { criadaEm: r.criadaEm });
       for (const k of Object.keys(cliente || {})) if (cliente[k] === '') delete r[k];
       return { ok: true, reserva: r };
     },

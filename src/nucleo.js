@@ -13,7 +13,7 @@ import { addEmpresa } from './store.js';
 import { mapa } from './mapa.js';
 import * as conhecimento from './conhecimento.js';
 import { contexto, recursosDe } from './contexto.js';
-import { fusoDe, minutosAbsolutos, parede } from './tempo.js';
+import { fusoDe, minutosAbsolutos, parede, validarFormatos } from './tempo.js';
 import { codigoReservaValido } from './plataforma.js';
 import { conferirSenha, ehAdm } from './usuarios.js';
 import { podeFazer } from './permissoes.js';
@@ -212,9 +212,21 @@ async function desfazer(store, lid, seq, ator) {
   return mudarReserva(store, lid, ev.entidadeId, op, ator, { acao: 'desfeita', refSeq: seq });
 }
 
-async function criarReservaComHistorico(store, dados, ator) {
-  if (store.transacao) return store.transacao((tx) => criarReservaComHistorico(tx, dados, ator));
-  const det = await reservarDetalhado(store, dados);
+async function definirFormatos(store, id, valor, ator) {
+  if (store.transacao) return store.transacao((tx) => definirFormatos(tx, id, valor, ator));
+  const { formatos: antes } = await empresa(store, id);
+  const depois = validarFormatos(valor);
+  if (antes.data !== depois.data || antes.hora !== depois.hora) {
+    await store.empresaFormatosDefinir(id, depois);
+    await registrar(store, { empresaId: id, entidade: 'empresa', entidadeId: id, acao: 'editada',
+      ...ator, antes: { formatos: antes }, depois: { formatos: depois } });
+  }
+  return depois;
+}
+
+async function criarReservaComHistorico(store, dados, ator, relogio) {
+  if (store.transacao) return store.transacao((tx) => criarReservaComHistorico(tx, dados, ator, relogio));
+  const det = await reservarDetalhado(store, dados, relogio);
   if (det.criada) {
     await registrar(store, { empresaId: dados.empresaId, entidade: 'reserva', entidadeId: det.resposta.reservaId,
       acao: 'criada', ...ator, depois: publica(det.criada) });
@@ -712,6 +724,11 @@ export async function tratar(req, ctx) {
       return resp(200, { ...novos });
     }
 
+    if (recurso === 'formatos' && req.metodo === 'GET') return resp(200, (await empresa(store, empresaId)).formatos);
+    if (recurso === 'formatos' && req.metodo === 'PUT') {
+      if (!staff) return semPermissao();
+      return resp(200, await definirFormatos(store, empresaId, await lerCorpo(req), quem(req, papel, auth)));
+    }
     if (recurso === 'agente' && req.metodo === 'GET') {
       return resp(200, await lerConfig(store, empresaId));
     }
@@ -739,7 +756,7 @@ export async function tratar(req, ctx) {
         return resp(400, { erro: 'data (AAAA-MM-DD) e horario (HH:MM) obrigatórios' });
       }
       const r = await criarReservaComHistorico(store, { empresaId, data: b.data, horario: b.horario, pessoas: b.pessoas,
-        ambiente: b.ambiente, mesaId: b.mesaId, chave: String(chave), nomeCliente: b.nomeCliente, contato: b.contato, observacao: b.observacao }, quem(req, papel, auth));
+        ambiente: b.ambiente, mesaId: b.mesaId, chave: String(chave), nomeCliente: b.nomeCliente, contato: b.contato, observacao: b.observacao }, quem(req, papel, auth), { agora: ctx.agora, fuso: ctx.fuso });
       return resp(r.status === 'confirmada' ? 201 : 200, r);
     }
     // Consulta do agente antes de reservar: mesas livres por ambiente

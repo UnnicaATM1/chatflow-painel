@@ -18,7 +18,7 @@
 import { gerarCodigoReserva, plataformaWeb } from '../plataforma.js';
 import { IDEMPOTENCIA_MAX_PADRAO, IDEMPOTENCIA_TTL_PADRAO_MS } from '../repositorio.js';
 import { prepararReservaSemeada } from '../reservas.js';
-import { fusoDe, minutosAbsolutos, parede } from '../tempo.js';
+import { fusoDe, instanteNoFuso, minutosAbsolutos, parede, validarFormatos } from '../tempo.js';
 import { credencialDeAcesso, emailDeAcesso, idDeWorkspace, listaDeIds, membroCompleto, membroPublico } from '../acesso.js';
 import { camadaDoPapel, papelDaCamada } from './camadas.js';
 
@@ -28,8 +28,8 @@ const TENTATIVAS = 5;
 // Erros que significam "outra transação chegou antes": refazer a operação inteira.
 const REFAZER = new Set(['23P01', '23505', '40001', '40P01']);
 const COLUNAS_RESERVA = `codigo AS id, empresa_id AS "empresaId", mesa_id AS "mesaId", ambiente, data, horario, pessoas,
-  inicio, fim, status, nome_cliente AS "nomeCliente", contato, observacao`;
-const COLUNAS_GRAVACAO = 'id, empresa_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim, status, nome_cliente, contato, observacao';
+  inicio, fim, status, nome_cliente AS "nomeCliente", contato, observacao, criada_em AS "criadaEm"`;
+const COLUNAS_GRAVACAO = 'id, empresa_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim, status, nome_cliente, contato, observacao, criada_em';
 const MESA_EXISTE = `EXISTS (SELECT 1 FROM mesas m JOIN ambientes a ON a.id = m.ambiente_id AND a.empresa_id = m.empresa_id
   WHERE m.empresa_id = ? AND m.mesa_id = ? AND (?::text IS NULL OR a.nome = ?))`;
 
@@ -202,8 +202,8 @@ export function criarRepositorioPostgres({ executor: ex, plat, sink, bucket = cr
     async function inserirReserva(empresa, reserva, codigo) {
       const { mesaId, ambiente, data, horario, pessoas, inicio, fim, status, nomeCliente, contato, observacao } = reserva;
       const id = codigo ?? await codigoNovo(empresa);
-      await gravar(`INSERT INTO reservas (${COLUNAS_GRAVACAO}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        p.uuid(), empresa, id, mesaId, ambiente, data, horario, pessoas, inicio, fim, status, nomeCliente ?? null, contato ?? null, observacao || null);
+      await gravar(`INSERT INTO reservas (${COLUNAS_GRAVACAO}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        p.uuid(), empresa, id, mesaId, ambiente, data, horario, pessoas, inicio, fim, status, nomeCliente ?? null, contato ?? null, observacao || null, reserva.criadaEm ?? null);
       return id;
     }
 
@@ -252,7 +252,7 @@ export function criarRepositorioPostgres({ executor: ex, plat, sink, bucket = cr
         for (const item of await conhecimentoDaEmpresa(id)) conhecimento.push(await carregarItem(item, true));
       }
       return { id, nome, agente: json(agente), ambientes: [...ambientes.values()], chave: json(chave),
-        modulos: json(modulos), conhecimento, proxConhecimento: prox_conhecimento, workspaceId: workspace_id ?? null };
+        formatos: JSON.parse(linha.formatos), modulos: json(modulos), conhecimento, proxConhecimento: prox_conhecimento, workspaceId: workspace_id ?? null };
     }
 
     async function idemObter(empresa, chave) {
@@ -351,6 +351,9 @@ export function criarRepositorioPostgres({ executor: ex, plat, sink, bucket = cr
         const { nome: antes } = await obter('SELECT nome FROM empresas WHERE id = ?', id);
         await gravar('UPDATE empresas SET nome = ?, nome_normalizado = ? WHERE id = ?', nome, nome.toLowerCase(), id);
         return { antes, depois: nome };
+      },
+      async empresaFormatosDefinir(id, formatos) {
+        await gravar('UPDATE empresas SET formatos = ? WHERE id = ?', JSON.stringify(validarFormatos(formatos)), id);
       },
       async empresaModulosDefinir(id, modulos) {
         const atuais = await obter('SELECT modulos FROM empresas WHERE id = ?', id);
@@ -463,7 +466,8 @@ export function criarRepositorioPostgres({ executor: ex, plat, sink, bucket = cr
         return (await listar(`SELECT ${COLUNAS_RESERVA} FROM reservas WHERE empresa_id = ?
           AND status = 'confirmada' AND inicio < ? AND fim > ? AND codigo IS DISTINCT FROM ?::text ORDER BY ordem`, empresa, fim, inicio, ignorarId)).map(lerReserva);
       },
-      async reservaCriar({ empresaId, chave, candidatas, reserva }) {
+      async reservaCriar({ empresaId, chave, candidatas, reserva }, relogio) {
+        const criadaEm = instanteNoFuso(relogio?.agora() ?? p.agora(), relogio?.fuso ?? fuso);
         const antiga = chave ? await idemObter(empresaId, chave) : null;
         if (antiga) return { criada: false, resposta: antiga };
         const { inicio, fim } = reserva;
@@ -473,7 +477,7 @@ export function criarRepositorioPostgres({ executor: ex, plat, sink, bucket = cr
         }
         if (!candidata) return { conflito: true };
         const { mesaId, ambiente } = candidata;
-        const id = await inserirReserva(empresaId, { ...reserva, mesaId, ambiente, status: 'confirmada' });
+        const id = await inserirReserva(empresaId, { ...reserva, criadaEm, mesaId, ambiente, status: 'confirmada' });
         const resposta = { status: 'confirmada', reservaId: id, mesa: mesaId, ambiente };
         if (chave) await idemGravar(empresaId, chave, resposta);
         return { criada: true, resposta, reserva: await obterReserva(empresaId, id) };

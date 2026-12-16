@@ -1,14 +1,14 @@
 import { gerarCodigoReserva, plataformaWeb } from '../plataforma.js';
 import { IDEMPOTENCIA_MAX_PADRAO, IDEMPOTENCIA_TTL_PADRAO_MS } from '../repositorio.js';
 import { prepararReservaSemeada } from '../reservas.js';
-import { fusoDe, minutosAbsolutos, parede } from '../tempo.js';
+import { FORMATOS_PADRAO, fusoDe, instanteNoFuso, minutosAbsolutos, parede, validarFormatos } from '../tempo.js';
 import { operacoesAcessoSql, idDeWorkspace } from '../acesso.js';
 import { operacoesUsuariosD1 } from './usuarios.js';
 
 const MODULOS = { reservas: true, conhecimento: true };
 const CONFLITO = { ok: false, motivo: 'conflito' };
-const COLUNAS_RESERVA = 'codigo AS id, empresa_id AS empresaId, mesa_id AS mesaId, ambiente, data, horario, pessoas, inicio, fim, status, nome_cliente AS nomeCliente, contato, observacao';
-const COLUNAS_GRAVACAO = 'id, empresa_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim, status, nome_cliente, contato, observacao';
+const COLUNAS_RESERVA = 'codigo AS id, empresa_id AS empresaId, mesa_id AS mesaId, ambiente, data, horario, pessoas, inicio, fim, status, nome_cliente AS nomeCliente, contato, observacao, criada_em AS criadaEm';
+const COLUNAS_GRAVACAO = 'id, empresa_id, codigo, mesa_id, ambiente, data, horario, pessoas, inicio, fim, status, nome_cliente, contato, observacao, criada_em';
 const MESA_EXISTE = `EXISTS (SELECT 1 FROM mesas m JOIN ambientes a ON a.id = m.ambiente_id
   WHERE m.empresa_id = ? AND m.mesa_id = ? AND (? IS NULL OR a.nome = ?))`;
 const SEM_SOBREPOSICAO = `NOT EXISTS (SELECT 1 FROM reservas
@@ -117,7 +117,7 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
     }
 
     const valoresReserva = (uuid, empresa, codigo, r) => [uuid, empresa, codigo, r.mesaId, r.ambiente, r.data, r.horario,
-      r.pessoas, r.inicio, r.fim, r.status, r.nomeCliente ?? null, r.contato ?? null, r.observacao || null];
+      r.pessoas, r.inicio, r.fim, r.status, r.nomeCliente ?? null, r.contato ?? null, r.observacao || null, r.criadaEm ?? null];
 
     async function carregarItem({ arquivoChave, ...item }, incluir) {
       if (arquivoChave && incluir) {
@@ -153,7 +153,7 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
         if (l.mesa_id !== null) ambientes.get(l.ambiente_id).mesas.push(lerMesa(l));
       }
       return { id, nome, agente: JSON.parse(agente), ambientes: [...ambientes.values()], chave: JSON.parse(chave),
-        modulos: JSON.parse(modulos), conhecimento, proxConhecimento: prox_conhecimento, workspaceId: workspace_id ?? null };
+        formatos: JSON.parse(linha.formatos), modulos: JSON.parse(modulos), conhecimento, proxConhecimento: prox_conhecimento, workspaceId: workspace_id ?? null };
     }
 
     async function lerEmpresa(linha, incluirConhecimento) {
@@ -313,7 +313,7 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
         const ws = idDeWorkspace(workspaceId) ?? compat;
         if (compat !== null) gravar('INSERT INTO workspaces (id, nome) VALUES (?, ?) ON CONFLICT (id) DO NOTHING', compat, compat);
         else if (ws !== null && !(await obter('SELECT 1 AS um FROM workspaces WHERE id = ?', ws))) throw new Error('workspace inexistente');
-        const antes = await obter('SELECT workspace_id FROM empresas WHERE id = ?', id);
+        const antes = await obter('SELECT workspace_id, formatos FROM empresas WHERE id = ?', id);
         if (antes && ws !== null && antes.workspace_id !== ws) gravar('DELETE FROM membro_empresas WHERE empresa_id = ?', id);
         gravar(`INSERT INTO empresas (id, nome, nome_normalizado, agente, modulos, nicochat_workspace_id, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (id) DO UPDATE SET nome = excluded.nome, nome_normalizado = excluded.nome_normalizado,
@@ -337,17 +337,20 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
           const r = prepararReservaSemeada(semente, ambientes);
           const codigo = await codigoNovo(id, usados);
           usados.add(codigo);
-          gravar(`INSERT INTO reservas (${COLUNAS_GRAVACAO}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          gravar(`INSERT INTO reservas (${COLUNAS_GRAVACAO}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             ...valoresReserva(plat.uuid(), id, codigo, r));
         }
         return { id, nome, agente, ambientes: ambientes.map((a) => ({ nome: a.nome,
           mesas: a.mesas.map((m) => ({ id: m.id, capacidade: m.capacidade, reservavel: Boolean(m.reservavel), ...(m.descricao ? { descricao: m.descricao } : {}) })) })),
-        chave: null, modulos: finais, conhecimento: [], proxConhecimento: 1, workspaceId: ws ?? antes?.workspace_id ?? null };
+        chave: null, formatos: antes ? JSON.parse(antes.formatos) : { ...FORMATOS_PADRAO }, modulos: finais, conhecimento: [], proxConhecimento: 1, workspaceId: ws ?? antes?.workspace_id ?? null };
       },
       async empresaRenomear(id, nome) {
         const { nome: antes } = await obter('SELECT nome FROM empresas WHERE id = ?', id);
         gravar('UPDATE empresas SET nome = ?, nome_normalizado = ? WHERE id = ?', nome, nome.toLowerCase(), id);
         return { antes, depois: nome };
+      },
+      async empresaFormatosDefinir(id, formatos) {
+        gravar('UPDATE empresas SET formatos = ? WHERE id = ?', JSON.stringify(validarFormatos(formatos)), id);
       },
       async empresaModulosDefinir(id, modulos) {
         const atuais = await obter('SELECT modulos FROM empresas WHERE id = ?', id);
@@ -427,21 +430,22 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
         gravar('DELETE FROM mesas WHERE empresa_id = ? AND mesa_id = ?', empresa, mesaId);
         return { ok: true, reservasDesligadas: reservas.map((r) => r.codigo) };
       },
-      async reservaCriar({ empresaId, chave, candidatas, reserva }) {
+      async reservaCriar({ empresaId, chave, candidatas, reserva }, relogio) {
+        const criadaEm = instanteNoFuso(relogio?.agora() ?? plat.agora(), relogio?.fuso ?? fuso);
         const antiga = chave && await idemObter(empresaId, chave);
         if (antiga) return { criada: false, resposta: antiga };
         for (const { mesaId, ambiente } of candidatas) {
-          const dados = { ...reserva, mesaId, ambiente, status: 'confirmada' };
+          const dados = { ...reserva, criadaEm, mesaId, ambiente, status: 'confirmada' };
           if (!(await mesaLivre(empresaId, dados))) continue;
           const id = await codigoNovo(empresaId);
           const valores = valoresReserva(plat.uuid(), empresaId, id, dados);
-          gravar(`INSERT INTO reservas (${COLUNAS_GRAVACAO}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          gravar(`INSERT INTO reservas (${COLUNAS_GRAVACAO}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             WHERE ${MESA_EXISTE} AND ${SEM_SOBREPOSICAO}`,
           ...valores, ...argsMesa(empresaId, mesaId, ambiente), ...argsOcupacao(empresaId, dados));
           conferirMutacao();
           const resposta = { status: 'confirmada', reservaId: id, mesa: mesaId, ambiente };
           if (chave) idemGravar(empresaId, chave, resposta);
-          return { criada: true, resposta, reserva: lerReserva({ id, empresaId, mesaId, ambiente, data: dados.data,
+          return { criada: true, resposta, reserva: lerReserva({ id, empresaId, criadaEm, mesaId, ambiente, data: dados.data,
             horario: dados.horario, pessoas: dados.pessoas, inicio: dados.inicio, fim: dados.fim, status: dados.status,
             nomeCliente: dados.nomeCliente ?? null, contato: dados.contato ?? null, observacao: dados.observacao || null }) };
         }

@@ -10,7 +10,7 @@ export function prepararReservaSemeada({ mesaId, ambiente, data, horario, pessoa
   if (!alvo || !Number.isInteger(pessoas) || pessoas < 1) throw new Error('reserva inválida na semente');
   if (status !== undefined && status !== 'confirmada' && status !== 'cancelada') throw new Error('status inválido na semente de reservas');
   const inicio = minutosAbsolutos(data, horario);
-  return { mesaId, ambiente: alvo.nome, data, horario, pessoas, inicio, fim: inicio + DURACAO_MIN,
+  return { criadaEm: null, mesaId, ambiente: alvo.nome, data, horario, pessoas, inicio, fim: inicio + DURACAO_MIN,
     ...validarCliente({ nomeCliente, contato, observacao }), status: status ?? 'confirmada' };
 }
 
@@ -66,7 +66,7 @@ export function validarCliente(d) {
 
 // Como `reservar`, mas devolve também a reserva criada ({ resposta, criada }): `criada` é null quando a chave de
 // idempotência repetiu uma resposta anterior ou não havia mesa. Usado pelo núcleo para registrar o histórico.
-export async function reservarDetalhado(store, { empresaId, data, horario, pessoas, ambiente, mesaId, chave, nomeCliente, contato, observacao }) {
+export async function reservarDetalhado(store, { empresaId, data, horario, pessoas, ambiente, mesaId, chave, nomeCliente, contato, observacao }, relogio) {
   const l = await empresa(store, empresaId);
   if (!Number.isInteger(pessoas) || pessoas < 1) throw new Error('pessoas inválido');
   const cliente = validarCliente({ nomeCliente, contato, observacao });
@@ -86,7 +86,7 @@ export async function reservarDetalhado(store, { empresaId, data, horario, pesso
       empresaId, chave,
       candidatas: ok.map((x) => ({ mesaId: x.mesa.id, ambiente: x.ambiente })),
       reserva: { data, horario, pessoas, inicio: ini, fim: ini + DURACAO_MIN, ...cliente },
-    });
+    }, relogio);
     if (r.resposta) return { resposta: r.resposta, criada: r.criada ? r.reserva : null };
     // conflito: a mesa foi tomada entre a leitura e a gravação; cai na resposta "indisponivel" com a situação atual
   }
@@ -156,8 +156,8 @@ export async function reativarReserva(store, empresaId, id) {
   return { status: 'confirmada', reserva: publica(res.reserva) };
 }
 
-export function publica({ id, mesaId, ambiente, data, horario, pessoas, status, nomeCliente, contato, observacao }) {
-  const o = { id, mesaId, ambiente, data, horario, pessoas, status };
+export function publica({ criadaEm = null, id, mesaId, ambiente, data, horario, pessoas, status, nomeCliente, contato, observacao }) {
+  const o = { id, mesaId, ambiente, data, horario, pessoas, status, criadaEm };
   if (nomeCliente) o.nomeCliente = nomeCliente;
   if (contato) o.contato = contato;
   if (observacao) o.observacao = observacao;
