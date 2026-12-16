@@ -79,6 +79,8 @@ pub trait Repositorio: Send + Sync {
         ignorar_id: Option<&str>,
     ) -> impl Future<Output = bool> + Send;
     fn empresa_renomear(&self, id: &str, nome: &str) -> impl Future<Output = ()> + Send;
+    fn empresa_formatos_definir(&self, id: &str, formatos: Json)
+    -> impl Future<Output = ()> + Send;
     fn empresa_modulos_definir(
         &self,
         id: &str,

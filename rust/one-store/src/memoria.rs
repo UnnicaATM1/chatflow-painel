@@ -343,6 +343,12 @@ impl Repositorio for Memoria {
         }
     }
 
+    async fn empresa_formatos_definir(&self, id: &str, formatos: Json) {
+        if let Some(e) = self.est().empresa_mut(id) {
+            e.formatos = formatos;
+        }
+    }
+
     async fn empresa_modulos_definir(
         &self,
         id: &str,
@@ -1673,6 +1679,7 @@ mod testes {
             nome_cliente: None,
             contato: None,
             observacao: None,
+            criada_em: None,
         }
     }
 

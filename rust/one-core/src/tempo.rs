@@ -24,6 +24,15 @@ fn zona(fuso: &str) -> Option<chrono_tz::Tz> {
     })
 }
 
+/// Instante da marcação com o deslocamento do fuso naquele segundo.
+pub fn instante_no_fuso(ms: i64, fuso: &str) -> String {
+    use chrono::Offset;
+    let t = chrono::DateTime::from_timestamp(ms.div_euclid(1000), 0)
+        .unwrap_or_default()
+        .with_timezone(&zona(fuso).unwrap_or(chrono_tz::America::Sao_Paulo));
+    format!("{}T{}{}", t.date_naive(), t.time(), t.offset().fix())
+}
+
 /// Minutos no relógio de parede do negócio (mesma unidade de `Reserva::fim`).
 pub fn agora_minutos(ms: i64, fuso: &str) -> Res<i64> {
     let instante = chrono::DateTime::from_timestamp_millis(ms)

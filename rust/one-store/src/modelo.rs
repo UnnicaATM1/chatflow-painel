@@ -164,6 +164,7 @@ pub struct Reserva {
     pub nome_cliente: Option<String>,
     pub contato: Option<String>,
     pub observacao: Option<String>,
+    pub criada_em: Option<String>,
 }
 
 /// Usuário com login próprio. `senha_hash`, `salt` e `iteracoes` nunca saem pela API.

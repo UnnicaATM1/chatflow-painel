@@ -140,6 +140,7 @@ pub fn validar_cliente(
 /// Entrada de `reservar`. Os campos `Json` mantêm o tipo que veio no corpo (o JavaScript os valida em tempo de execução).
 #[derive(Debug, Default, Clone)]
 pub struct PedidoReserva {
+    pub criada_em: String,
     pub empresa_id: String,
     pub data: String,
     pub horario: String,
@@ -172,6 +173,7 @@ pub fn publica(r: &Reserva) -> Json {
     o.insert("horario".into(), r.horario.clone().into());
     o.insert("pessoas".into(), r.pessoas.into());
     o.insert("status".into(), r.status.clone().into());
+    o.insert("criadaEm".into(), r.criada_em.clone().into());
     if let Some(n) = r.nome_cliente.as_ref().filter(|s| !s.is_empty()) {
         o.insert("nomeCliente".into(), n.clone().into());
     }
@@ -230,6 +232,7 @@ pub async fn reservar_detalhado<R: Repositorio>(repo: &R, p: &PedidoReserva) -> 
         ok.sort_by_key(|x| x.mesa.capacidade);
         let ini = minutos_absolutos(&p.data, &p.horario)?;
         let nova = Reserva {
+            criada_em: Some(p.criada_em.clone()),
             id: String::new(),
             uuid: String::new(),
             empresa_id: p.empresa_id.clone(),

@@ -33,6 +33,7 @@ pub async fn mapa<R: Repositorio>(
                     });
                     let reserva = r.map_or(Json::Null, |r| {
                         let mut o = Map::new();
+                        o.insert("criadaEm".into(), r.criada_em.clone().into());
                         o.insert("horario".into(), r.horario.clone().into());
                         o.insert("pessoas".into(), r.pessoas.into());
                         o.insert("status".into(), r.status.clone().into());

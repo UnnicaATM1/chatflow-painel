@@ -2032,6 +2032,38 @@ async fn rotear<R: Repositorio>(
         return passa(cors, 200, modulos_json(novos));
     }
 
+    if recurso == "formatos" && m == "GET" {
+        return passa(cors, 200, empresa(repo, &empresa_id).await?.formatos);
+    }
+    if recurso == "formatos" && m == "PUT" {
+        so_staff(staff)?;
+        let b = ler_corpo(req, LIMITE_CORPO).await?;
+        let e = empresa(repo, &empresa_id).await?;
+        if b.as_object().map(|o| o.len()) != Some(2)
+            || !matches!(
+                b["data"].as_str(),
+                Some("dd/mm/aaaa" | "mm/dd/aaaa" | "aaaa-mm-dd")
+            )
+            || !matches!(b["hora"].as_str(), Some("24h" | "12h"))
+        {
+            return erro(400, "formatos inválidos");
+        }
+        let formatos = json!({ "data": b["data"], "hora": b["hora"] });
+        if e.formatos != formatos {
+            repo.empresa_formatos_definir(&e.id, formatos.clone()).await;
+            let mut ev = vec![
+                ("empresaId", Json::from(e.id.clone())),
+                ("entidade", "empresa".into()),
+                ("entidadeId", e.id.into()),
+                ("acao", "editada".into()),
+            ];
+            ev.extend(ator.pares());
+            ev.push(("antes", json!({ "formatos": e.formatos })));
+            ev.push(("depois", json!({ "formatos": formatos })));
+            registrar(repo, evento(ev)).await;
+        }
+        return passa(cors, 200, formatos);
+    }
     if recurso == "agente" && m == "GET" {
         return passa(cors, 200, ler_config(repo, &empresa_id).await?);
     }
@@ -2089,6 +2121,7 @@ async fn rotear<R: Repositorio>(
             return erro(400, "data (AAAA-MM-DD) e horario (HH:MM) obrigatórios");
         }
         let pedido = PedidoReserva {
+            criada_em: crate::tempo::instante_no_fuso(ctx.plat.agora_ms(), &ctx.cfg.fuso),
             empresa_id: empresa_id.clone(),
             data,
             horario,
