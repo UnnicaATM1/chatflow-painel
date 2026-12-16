@@ -175,8 +175,7 @@ function normalizar(v, codigos, chave) {
   return v;
 }
 
-async function rodar(base) {
-  const saida = [];
+async function* rodar(base) {
   const codigos = [];
   for (const [metodo, rotaModelo, o = {}] of roteiro) {
     const rota = rotaModelo.replace(/\{R(\d+)\}/g, (_, n) => codigos[n - 1] || 'ausente');
@@ -189,9 +188,8 @@ async function rodar(base) {
     else corpo = `<${(await r.arrayBuffer()).byteLength} bytes>`;
     const cab = Object.fromEntries((o.ver || []).map((h) => [h, r.headers.get(h)]));
     if (o.so) for (const h of o.so) if (h !== 'status') cab[h] = r.headers.get(h);
-    saida.push({ req: `${metodo} ${rotaModelo}`, status: r.status, cab, corpo, ordem: corpo && typeof corpo === 'object' ? JSON.stringify(corpo) : corpo });
+    yield { req: `${metodo} ${rotaModelo}`, status: r.status, cab, corpo, ordem: corpo && typeof corpo === 'object' ? JSON.stringify(corpo) : corpo };
   }
-  return saida;
 }
 
 (async () => {
@@ -199,8 +197,14 @@ async function rodar(base) {
   const js = await subir(process.env.CHATFLOW_DIF_A ? JSON.parse(process.env.CHATFLOW_DIF_A) : [process.execPath, path.join(RAIZ, 'src', 'server.js')]);
   const rs = await subir([RUST]);
   try {
-    const a = await rodar(js.base);
-    const b = await rodar(rs.base);
+    // Executa cada par junto para comparar /contexto no mesmo minuto sem ocultar os campos de agora.
+    const ladoA = rodar(js.base), ladoB = rodar(rs.base);
+    const a = [], b = [];
+    for (const _ of roteiro) {
+      const [jsResp, rustResp] = await Promise.all([ladoA.next(), ladoB.next()]);
+      a.push(jsResp.value);
+      b.push(rustResp.value);
+    }
     let dif = 0;
     for (let i = 0; i < a.length; i++) {
       const x = JSON.stringify([a[i].status, a[i].cab, a[i].ordem]);

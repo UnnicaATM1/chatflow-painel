@@ -25,11 +25,45 @@
     return ref.current;
   }
 
-  function hoje() {
-    var d = new Date();
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  function dois(n) { return String(n).padStart(2, '0'); }
+  function dataLocal(d) { return d.getFullYear() + '-' + dois(d.getMonth() + 1) + '-' + dois(d.getDate()); }
+  function hoje() { return dataLocal(new Date()); }
+
+  // Datas de reserva são dias civis. UTC evita deslocamentos de dia e mudanças de horário de verão.
+  function diaUTC(data, salto) {
+    var partes = data.split('-').map(Number);
+    var d = new Date(Date.UTC(partes[0], partes[1] - 1, partes[2]));
+    if (partes[0] < 100) d.setUTCFullYear(partes[0]);
+    if (salto) d.setUTCDate(d.getUTCDate() + salto);
+    return d;
   }
-  function br(data) { var p = String(data).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : data; }
+  function deslocarDia(data, salto) {
+    var d = diaUTC(data || hoje(), salto);
+    return d.getUTCFullYear() > 0 && d.getUTCFullYear() <= 9999 ? d.toISOString().slice(0, 10) : data;
+  }
+
+  var DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+  function criarFormatador(formatos) {
+    function data(valor, completo) {
+      if (!valor) return '';
+      var partes = valor.split('-'), ano = partes[0], mes = partes[1], dia = partes[2];
+      var semana = DIAS[diaUTC(valor).getUTCDay()];
+      var texto = formatos.data === 'aaaa-mm-dd' ? valor : formatos.data === 'mm/dd/aaaa' ? mes + '/' + dia + '/' + ano : dia + '/' + mes + '/' + ano;
+      return (completo ? semana : semana.slice(0, 3)) + ', ' + texto;
+    }
+    function hora(valor) {
+      if (!valor || formatos.hora === '24h') return valor || '';
+      var h = Number(valor.slice(0, 2));
+      return (h % 12 || 12) + valor.slice(2) + (h < 12 ? ' AM' : ' PM');
+    }
+    function instante(iso) {
+      var d = new Date(iso);
+      if (!iso || isNaN(d.getTime())) return 'sem registro';
+      return data(dataLocal(d)) + ', ' + hora(dois(d.getHours()) + ':' + dois(d.getMinutes()) + ':' + dois(d.getSeconds()));
+    }
+    return { data: data, hora: hora, instante: instante };
+  }
+  var Formato = R.createContext(criarFormatador({ data: 'dd/mm/aaaa', hora: '24h' }));
 
   function lerToken() { try { return sessionStorage.getItem('k1token') || ''; } catch (e) { return ''; } }
   function lerOperador() { try { return sessionStorage.getItem('k1operador') || ''; } catch (e) { return ''; } }
@@ -240,6 +274,7 @@
   }
 
   function LinhaReserva(p) {
+    var fmt = R.useContext(Formato);
     var r = p.r, base = '/empresas/' + encodeURIComponent(p.empresa) + '/reservas/' + r.id;
     var sa = useState(false), aberto = sa[0], setAberto = sa[1];
     var sf = useState({ data: r.data, horario: r.horario, pessoas: String(r.pessoas), mesaId: r.mesaId }), f = sf[0], setF = sf[1];
@@ -269,7 +304,7 @@
     }
     return h(R.Fragment, null,
       h('tr', { style: ativa ? null : { opacity: 0.55 } },
-        h('td', { className: 'mono' }, r.horario),
+        h('td', { className: 'mono' }, fmt.hora(r.horario)),
         h('td', { className: 'mono' }, h('span', { className: 'k1-row', style: { gap: 4, flexWrap: 'nowrap' } },
           ativa && h(K.Button, { variant: 'secondary', 'aria-label': 'Retirar uma pessoa', disabled: r.pessoas <= 1, onClick: function () { enviar('PATCH', { pessoas: r.pessoas - 1 }); } }, '−'),
           r.pessoas,
@@ -307,6 +342,7 @@
   }
 
   function Reservas(p) {
+    var fmt = R.useContext(Formato);
     var sd = useState(hoje()), data = sd[0], setData = sd[1];
     var sl = useState(null), lista = sl[0], setLista = sl[1];
     var se = useState(''), erro = se[0], setErro = se[1];
@@ -316,9 +352,9 @@
     }, [p.empresa, data, p.token, recarga]);
     return h('section', { className: 'painel k1-stack' },
       h(NovaReserva, { token: p.token, empresa: p.empresa, aoReservar: function (d) { setData(d); setRecarga(recarga + 1); } }),
-      h('div', { className: 'k1-row' }, h('h2', null, 'Reservas'), h('input', { type: 'date', value: data, 'aria-label': 'Data', onChange: function (e) { setData(e.target.value); } })),
+      h('div', { className: 'k1-row' }, h('h2', null, 'Reservas'), h('input', { type: 'date', value: data, 'aria-label': 'Data', onChange: function (e) { setData(e.target.value); } }), h('span', null, fmt.data(data))),
       erro && h('div', { className: 'erro', role: 'alert' }, erro),
-      lista && lista.length === 0 && h(K.EmptyState, null, 'Nenhuma reserva em ' + br(data) + '. Elas chegam pelo chat do agente.'),
+      lista && lista.length === 0 && h(K.EmptyState, null, 'Nenhuma reserva em ' + fmt.data(data) + '. Elas chegam pelo chat do agente.'),
       lista && lista.length > 0 && h('table', null,
         h('thead', null, h('tr', null, ['Horário', 'Pessoas', 'Ambiente', 'Mesa', 'Cliente', 'Situação', 'Ações'].map(function (c) { return h('th', { key: c }, c); }))),
         h('tbody', null, lista.slice().sort(function (a, b) { return a.horario < b.horario ? -1 : 1; }).map(function (r) {
@@ -328,6 +364,7 @@
 
   // Cancelar e alterar a reserva da mesa selecionada, direto no mapa.
   function AcoesReserva(p) {
+    var fmt = R.useContext(Formato);
     var r = p.reserva, base = '/empresas/' + encodeURIComponent(p.empresa) + '/reservas/' + r.id;
     var sa = useState(false), editando = sa[0], setEditando = sa[1];
     var sc = useState(false), confCancelar = sc[0], setConfCancelar = sc[1];
@@ -342,7 +379,7 @@
         !editando && h(K.Button, { variant: 'secondary', onClick: function () { setEditando(true); setMsg(''); } }, 'Alterar reserva'),
         !confCancelar && !editando && h(K.Button, { variant: 'danger', onClick: function () { setConfCancelar(true); setMsg(''); } }, 'Cancelar reserva')),
       confCancelar && h('div', { className: 'k1-stack', role: 'alert' },
-        h('span', null, 'Cancelar a reserva de ' + (r.nomeCliente || 'sem nome') + ' em ' + br(r.data) + ' às ' + r.horario + '? A mesa volta a ficar livre.'),
+        h('span', null, 'Cancelar a reserva de ' + (r.nomeCliente || 'sem nome') + ' em ' + fmt.data(r.data) + ' às ' + fmt.hora(r.horario) + '? A mesa volta a ficar livre.'),
         h('div', { className: 'k1-row' }, h(K.Button, { variant: 'danger', onClick: function () { enviar('DELETE'); } }, 'Confirmar cancelamento'), h(K.Button, { variant: 'ghost', onClick: function () { setConfCancelar(false); } }, 'Voltar'))),
       editando && h('div', { className: 'k1-stack' },
         h('div', { className: 'k1-row' },
@@ -373,6 +410,7 @@
   }
 
   function Mapa(p) {
+    var fmt = R.useContext(Formato);
     var chaveZoom = 'chatflow-zoom-mesas-' + p.empresa;
     var sz = useState(function () {
       try {
@@ -420,10 +458,21 @@
       setPulou(true);
       if (proximas.length && !proximas.some(function (r) { return r.data === hoje(); })) { setData(proximas[0].data); setHora(proximas[0].horario); }
     }, [todas]);
+    function escolherDia(dia) {
+      setPulou(true);
+      setData(dia);
+      setMesaNova('');
+      setMsgNova('');
+    }
     useEffect(function () {
+      var ativo = true;
       setSel(null);
+      setMapa(null);
       if (!data || !hora) return;
-      api(p.token, 'GET', '/empresas/' + encodeURIComponent(p.empresa) + '/mapa?data=' + data + '&horario=' + hora).then(function (m) { setErro(''); setMapa(m); }).catch(function (e) { setErro(e.message); });
+      api(p.token, 'GET', '/empresas/' + encodeURIComponent(p.empresa) + '/mapa?data=' + data + '&horario=' + hora)
+        .then(function (m) { if (ativo) { setErro(''); setMapa(m); } })
+        .catch(function (e) { if (ativo) setErro(e.message); });
+      return function () { ativo = false; };
     }, [p.empresa, data, hora, p.token, recarga]);
     var destaque = proximas.length && proximas[0].data === data && proximas[0].horario === hora ? proximas[0].mesaId : null; // a próxima reserva já abre destacada no mapa
     function abrirNovo() { setNovo(true); setSel(null); setMesaNova(''); setMsgNova(''); setVerProximas(false); }
@@ -444,7 +493,12 @@
       h('section', { className: 'painel k1-stack' },
         h('div', { className: 'k1-row' }, h('h2', null, 'Mapa de mesas'),
           h(ZoomMesas, { zoom: zoom, alterar: alterarZoom }),
-          h('input', { type: 'date', value: data, 'aria-label': 'Data', onChange: function (e) { setData(e.target.value); } }),
+          h('div', { className: 'dias-mapa', role: 'group', 'aria-label': 'Navegar por data' },
+            h('button', { type: 'button', title: 'Dia anterior', 'aria-label': 'Dia anterior', onClick: function () { escolherDia(deslocarDia(data, -1)); } }, '‹'),
+            h('input', { type: 'date', value: data, 'aria-label': 'Data', onChange: function (e) { escolherDia(e.target.value); } }),
+            h('button', { type: 'button', title: 'Dia seguinte', 'aria-label': 'Dia seguinte', onClick: function () { escolherDia(deslocarDia(data, 1)); } }, '›'),
+            h('button', { type: 'button', onClick: function () { escolherDia(hoje()); } }, 'Hoje')),
+          h('span', { 'aria-live': 'polite' }, fmt.data(data, true)),
           h('input', { type: 'time', value: hora, 'aria-label': 'Horário', onChange: function (e) { setHora(e.target.value); } })),
         h('div', { className: 'k1-row' },
           !novo && h(K.Button, { onClick: abrirNovo }, '+ Nova reserva'),
@@ -452,8 +506,8 @@
         novo && h('div', { className: 'rotulo' }, 'Nova reserva: escolha a data e o horário acima, informe os dados e toque numa mesa livre do mapa.'),
         verProximas && proximas.length > 0 && h('div', { className: 'k1-stack' }, h('div', { className: 'rotulo' }, 'Próximas reservas (clique para ver no mapa)'),
           h('div', { className: 'k1-row' }, proximas.slice(0, 8).map(function (r) {
-            return h(K.Button, { key: r.id, variant: r.data === data && r.horario === hora ? 'primary' : 'secondary', onClick: function () { setData(r.data); setHora(r.horario); } },
-              br(r.data) + ' ' + r.horario + ' · ' + r.mesaId + (r.nomeCliente ? ' · ' + r.nomeCliente : ''));
+            return h(K.Button, { key: r.id, variant: r.data === data && r.horario === hora ? 'primary' : 'secondary', onClick: function () { escolherDia(r.data); setHora(r.horario); } },
+              fmt.data(r.data) + ' ' + fmt.hora(r.horario) + ' · ' + r.mesaId + (r.nomeCliente ? ' · ' + r.nomeCliente : ''));
           }))),
         erro && h('div', { className: 'erro', role: 'alert' }, erro),
         mapa && mapa.length === 0 && h(K.EmptyState, null, 'Cadastre um salão na aba Configuração antes de reservar mesa.'),
@@ -477,7 +531,7 @@
       h('aside', { className: 'painel k1-stack' },
         h('h2', null, novo ? 'Nova reserva' : 'Detalhe da mesa'),
         novo && h('div', { className: 'k1-stack' },
-          h('div', null, 'Data: ', h('b', { className: 'mono' }, br(data)), ' · Horário: ', h('b', { className: 'mono' }, hora)),
+          h('div', null, 'Data: ', h('b', { className: 'mono' }, fmt.data(data)), ' · Horário: ', h('b', { className: 'mono' }, fmt.hora(hora))),
           h('label', { className: 'k1-row' }, 'Pessoas', h('input', { type: 'number', min: 1, value: nf.pessoas, style: { width: 80 }, 'aria-label': 'Pessoas', onChange: function (e) { setNf(Object.assign({}, nf, { pessoas: e.target.value })); setMesaNova(''); } })),
           h('input', { type: 'text', value: nf.nome, maxLength: 80, placeholder: 'Nome do cliente (opcional)', 'aria-label': 'Nome do cliente', onChange: function (e) { setNf(Object.assign({}, nf, { nome: e.target.value })); } }),
           h('input', { type: 'text', value: nf.contato, maxLength: 40, placeholder: 'Telefone ou e-mail (opcional)', 'aria-label': 'Contato do cliente', onChange: function (e) { setNf(Object.assign({}, nf, { contato: e.target.value })); } }),
@@ -492,8 +546,8 @@
           mesa.descricao && h('div', { style: { color: 'var(--ink-muted)', overflowWrap: 'anywhere' } }, mesa.descricao),
           mesa.reserva
             ? h('div', { className: 'k1-stack' }, h('span', { className: 'k1-pill k1-pill-concluida' }, 'Confirmada'),
-              h('div', null, 'Data: ', h('b', { className: 'mono' }, br(data))),
-              h('div', null, 'Horário: ', h('b', { className: 'mono' }, mesa.reserva.horario)), h('div', null, 'Pessoas: ', h('b', { className: 'mono' }, mesa.reserva.pessoas)),
+              h('div', null, 'Data: ', h('b', { className: 'mono' }, fmt.data(data))),
+              h('div', null, 'Horário: ', h('b', { className: 'mono' }, fmt.hora(mesa.reserva.horario))), h('div', null, 'Pessoas: ', h('b', { className: 'mono' }, mesa.reserva.pessoas)),
               h('div', null, 'Situação: ', h('b', null, mesa.reserva.status)),
               mesa.reserva.nomeCliente && h('div', null, 'Cliente: ', h('b', null, mesa.reserva.nomeCliente)),
               mesa.reserva.contato && h('div', null, 'Contato: ', h('b', { className: 'mono' }, mesa.reserva.contato)),
@@ -969,17 +1023,21 @@
     return e.entidade === 'reserva' ? 'Reserva #' + e.entidadeId : e.entidade === 'mesa' ? 'Mesa ' + e.entidadeId : e.entidade === 'empresa' ? 'Empresa' : e.entidade === 'conhecimento' ? 'Conhecimento #' + e.entidadeId : e.entidade === 'ambiente' ? 'Ambiente ' + e.entidadeId : e.entidade === 'api' ? 'Chave da API' : e.entidade === 'membro' ? 'Membro' : e.entidade === 'empresa' ? 'Empresa' : 'Agente · ' + e.entidadeId;
   }
   var PAPEL = { chat: 'Chat do agente', cliente: 'Equipe da empresa', integracao: 'Equipe de integração', equipe: 'Equipe', gestor: 'Gestor', adm: 'ADM', admin: 'Gestor', superadmin: 'ADM' };
-  function quandoBr(iso) {
-    var d = new Date(iso);
-    return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
-  }
-  function mudancas(e) {
+  function mudancas(e, fmt) {
     var ks = Object.keys(e.depois || {});
-    function curto(v) { var s = JSON.stringify(v); return s && s.length > 80 ? s.slice(0, 77) + '…"' : s; }
-    return ks.map(function (k) { return k + ': ' + (e.antes && k in e.antes ? curto(e.antes[k]) : '—') + ' → ' + curto(e.depois[k]); }).join(' · ');
+    function curto(k, v) {
+      if (e.entidade === 'reserva' && v) {
+        if (k === 'data') return fmt.data(v);
+        if (k === 'horario') return fmt.hora(v);
+      }
+      var s = JSON.stringify(v);
+      return s && s.length > 80 ? s.slice(0, 77) + '…"' : s;
+    }
+    return ks.map(function (k) { return k + ': ' + (e.antes && k in e.antes ? curto(k, e.antes[k]) : '—') + ' → ' + curto(k, e.depois[k]); }).join(' · ');
   }
 
   function Historico(p) {
+    var fmt = R.useContext(Formato);
     var sl = useState(null), lista = sl[0], setLista = sl[1];
     var se = useState(''), msg = se[0], setMsg = se[1];
     var sr = useState(0), recarga = sr[0], setRecarga = sr[1];
@@ -1005,10 +1063,10 @@
         h('tbody', null, lista.map(function (e) {
           return h('tr', { key: e.seq },
             h('td', { className: 'mono' }, e.seq),
-            h('td', { className: 'mono' }, quandoBr(e.quando)),
+            h('td', { className: 'mono' }, fmt.instante(e.quando)),
             h('td', null, (e.operador ? e.operador + ' · ' : '') + (PAPEL[e.papel] || e.papel) + (e.usuarioEmail ? ' · ' + e.usuarioEmail : '')),
             h('td', null, objeto(e) + ' · ' + (ROTULO[e.acao] || e.acao) + (e.refSeq ? ' (#' + e.refSeq + ')' : '')),
-            h('td', { className: 'mono', style: { fontSize: 12 } }, e.acao === 'excluida' && e.entidade === 'conhecimento' ? 'removido: ' + e.antes.titulo : e.acao === 'criada' && e.entidade === 'reserva' ? 'pessoas ' + e.depois.pessoas + ', ' + e.depois.data + ' ' + e.depois.horario + ', ' + e.depois.mesaId : mudancas(e)),
+            h('td', { className: 'mono', style: { fontSize: 12 } }, e.acao === 'excluida' && e.entidade === 'conhecimento' ? 'removido: ' + e.antes.titulo : e.acao === 'criada' && e.entidade === 'reserva' ? 'pessoas ' + e.depois.pessoas + ', ' + fmt.data(e.depois.data) + ' ' + fmt.hora(e.depois.horario) + ', ' + e.depois.mesaId : mudancas(e, fmt)),
             h('td', null, e.entidade === 'reserva' && !desfeitos[e.seq] && h(K.Button, { variant: 'secondary', onClick: function () { desfazer(e.seq); } }, 'Desfazer')));
         }))),
       excluidas.length > 0 && h('div', { className: 'k1-stack', style: { borderTop: '1px solid var(--border)', paddingTop: 16 } },
@@ -1017,7 +1075,7 @@
         h('table', null,
           h('thead', null, h('tr', null, ['#', 'Quando', 'Quem', 'Empresa', 'Continha'].map(function (c) { return h('th', { key: c }, c); }))),
           h('tbody', null, excluidas.map(function (x) {
-            return h('tr', { key: x.seq }, h('td', { className: 'mono' }, x.seq), h('td', { className: 'mono' }, quandoBr(x.quando)),
+            return h('tr', { key: x.seq }, h('td', { className: 'mono' }, x.seq), h('td', { className: 'mono' }, fmt.instante(x.quando)),
               h('td', null, (x.operador ? x.operador + ' · ' : '') + (PAPEL[x.papel] || x.papel)), h('td', null, x.nome),
               h('td', { className: 'mono', style: { fontSize: 12 } }, x.ambientes + ' ambiente(s), ' + x.mesas + ' mesa(s), ' + x.reservas + ' reserva(s)'));
           })))));
@@ -1199,6 +1257,7 @@
   }
 
   function ItemConhecimento(p) {
+    var fmt = R.useContext(Formato);
     var it = p.item, termo = p.termo, buscando = termoAtivo(termo);
     var sa = useState(false), confirmar = sa[0], setConfirmar = sa[1];
     var sm = useState(''), msg = sm[0], setMsg = sm[1];
@@ -1208,7 +1267,7 @@
     return h('div', { className: 'item k1-stack' },
       h('div', { className: 'k1-row', style: { justifyContent: 'space-between' } },
         h('div', { className: 'k1-row' }, h('b', null, marcar(it.titulo, termo)), h('span', { className: 'k1-pill k1-pill-pendente' }, TIPO_ROTULO[it.tipo]),
-          h('span', { className: 'rotulo' }, 'atualizado em ' + new Date(it.atualizadoEm).toLocaleString('pt-BR'))),
+          h('span', { className: 'rotulo' }, 'atualizado em ' + fmt.instante(it.atualizadoEm))),
         h('div', { className: 'k1-row' },
           h(K.Button, { variant: 'secondary', onClick: p.aoEditar }, 'Editar'),
           !confirmar && h(K.Button, { variant: 'danger', onClick: function () { setConfirmar(true); } }, 'Excluir'),
@@ -1298,6 +1357,7 @@
   }
 
   function ApiEmpresa(p) {
+    var fmt = R.useContext(Formato);
     var sa = useState(null), st = sa[0], setSt = sa[1];
     var sb = useState(''), bloqueio = sb[0], setBloqueio = sb[1];
     var sn = useState(null), nova = sn[0], setNova = sn[1];
@@ -1339,7 +1399,7 @@
     function testar() {
       var chave = chaveTeste.trim();
       var outra = (p.empresas || []).filter(function (l) { return l.id !== p.empresa; })[0];
-      var hoje = new Date(), d = hoje.getFullYear() + '-' + String(hoje.getMonth() + 1).padStart(2, '0') + '-' + String(hoje.getDate()).padStart(2, '0');
+      var d = hoje();
       var id = encodeURIComponent(p.empresa);
       var chamadas = { agente: chamar('/empresas/' + id + '/agente', chave) };
       if (mod.reservas) chamadas.disp = chamar('/empresas/' + id + '/disponibilidade?data=' + d + '&horario=20:00&pessoas=2', chave);
@@ -1417,7 +1477,7 @@
         h('div', { className: 'k1-row' },
           h('span', { className: 'k1-pill k1-pill-' + (st.ativa ? 'concluida' : 'pendente') }, st.ativa ? 'Chave ativa' : 'Sem chave'),
           st.ativa && h('span', { className: 'mono' }, st.prefixo + '…'),
-          st.ativa && h('span', { className: 'rotulo' }, 'criada em ' + new Date(st.criadaEm).toLocaleString('pt-BR')),
+          st.ativa && h('span', { className: 'rotulo' }, 'criada em ' + fmt.instante(st.criadaEm)),
           !conf && h(K.Button, { onClick: st.ativa ? function () { setMsg(''); setConf('gerar'); } : gerar }, st.ativa ? 'Gerar nova chave' : 'Gerar chave'),
           !conf && st.ativa && h(K.Button, { variant: 'danger', onClick: function () { setMsg(''); setConf('revogar'); } }, 'Revogar')),
         conf && h('div', { className: 'k1-row', role: 'alert' },
@@ -1575,6 +1635,7 @@
 
   // Tela Usuários (só ADM): cadastro individual com senha própria, camada e empresas liberadas.
   function Usuarios(p) {
+    var fmt = R.useContext(Formato);
     var sl = useState(null), lista = sl[0], setLista = sl[1];
     var sm = useState(''), msg = sm[0], setMsg = sm[1];
     var sf = useState({ nome: '', email: '', papel: 'equipe', senha: '', empresas: [] }), f = sf[0], setF = sf[1];
@@ -1649,7 +1710,7 @@
               return h('label', { key: e.id, className: 'k1-row', style: { gap: 4, fontSize: 12 } },
                 h('input', { type: 'checkbox', checked: (u.empresas || []).indexOf(e.id) >= 0, onChange: function () { alternarEmpresaDe(u, e.id); } }), e.nome);
             })),
-            h('td', { className: 'mono', style: { fontSize: 12 } }, u.ultimoLogin ? quandoBr(u.ultimoLogin) : 'nunca'),
+            h('td', { className: 'mono', style: { fontSize: 12 } }, u.ultimoLogin ? fmt.instante(u.ultimoLogin) : 'nunca'),
             h('td', null, h('div', { className: 'k1-row' },
               h(K.Button, { variant: 'secondary', onClick: function () { atualizar(u.id, { ativo: !u.ativo }); } }, u.ativo ? 'Desativar' : 'Ativar'),
               h(K.Button, { variant: 'ghost', onClick: function () { setRedef({ id: u.id, nome: u.nome, senha: '' }); } }, 'Redefinir senha'))));

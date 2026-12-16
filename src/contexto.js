@@ -5,16 +5,20 @@
 // Sem travessões nos textos (regra do design system para textos de agente).
 import { lerConfig, empresa } from './agentes.js';
 import * as conhecimento from './conhecimento.js';
-import { parede } from './tempo.js';
+import { FORMATOS_PADRAO, parede } from './tempo.js';
 
 // O texto do agente pode usar {{data_hora_atual}}; a troca usa o relógio do fuso do negócio.
 const MARCADOR_AGORA = '{{data_hora_atual}}';
 const DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
 
-function textoDeAgora(instante, fuso) {
+function agoraNoFuso(instante, fuso, formatos) {
   const { data, horario } = parede(instante, fuso);
-  const [a, m, d] = data.split('-').map(Number);
-  return `${DIAS[new Date(Date.UTC(a, m - 1, d)).getUTCDay()]}, ${data.slice(8)}/${data.slice(5, 7)}/${data.slice(0, 4)} (${data}), ${horario}`;
+  const [ano, mes, dia] = data.split('-');
+  const diaSemana = DIAS[new Date(Date.UTC(Number(ano), Number(mes) - 1, Number(dia))).getUTCDay()];
+  const dataTexto = formatos.data === 'aaaa-mm-dd' ? data : formatos.data === 'mm/dd/aaaa' ? `${mes}/${dia}/${ano}` : `${dia}/${mes}/${ano}`;
+  const hora = Number(horario.slice(0, 2));
+  const horaTexto = formatos.hora === '12h' ? `${hora % 12 || 12}${horario.slice(2)} ${hora < 12 ? 'AM' : 'PM'}` : horario;
+  return { data, horario, diaSemana, texto: `${diaSemana}, ${dataTexto}, ${horaTexto}` };
 }
 
 // Recursos que a empresa usa e os endereços que o sistema de conversa pode chamar.
@@ -93,8 +97,12 @@ Para reservar: 1) pergunte data, horário, número de pessoas e o ambiente prefe
 async function contexto(store, empresaId, { agora, fuso } = {}) {
   const e = await empresa(store, empresaId);
   const config = await lerConfig(store, empresaId);
-  const momento = textoDeAgora(agora ?? Date.now(), fuso);
-  const agente = Object.fromEntries(Object.entries(config).map(([k, v]) => [k, typeof v === 'string' ? v.split(MARCADOR_AGORA).join(momento) : v]));
+  const formatos = {
+    data: e.formatos?.data || FORMATOS_PADRAO.data,
+    hora: e.formatos?.hora || FORMATOS_PADRAO.hora,
+  };
+  const momento = agoraNoFuso(agora ?? Date.now(), fuso, formatos);
+  const agente = Object.fromEntries(Object.entries(config).map(([k, v]) => [k, typeof v === 'string' ? v.split(MARCADOR_AGORA).join(momento.texto) : v]));
   const itens = e.modulos.conhecimento ? await conhecimento.listarPublico(store, empresaId) : [];
   const r = recursosDe(e);
   return {
@@ -103,7 +111,9 @@ async function contexto(store, empresaId, { agora, fuso } = {}) {
     recursos: { reservas: r.reservas, conhecimento: r.conhecimento },
     conhecimento: itens,
     links: itens.filter((it) => it.tipo === 'link').map((it) => ({ titulo: it.titulo, url: it.link.url })),
-    prompt: montarPrompt(e, agente, itens),
+    formatos,
+    agora: momento,
+    prompt: `Data e hora atual: ${momento.texto}\n${montarPrompt(e, agente, itens)}`,
   };
 }
 

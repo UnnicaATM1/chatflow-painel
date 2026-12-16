@@ -167,6 +167,51 @@ pub fn montar_prompt(e: &Empresa, agente: &Json, itens: &[Json]) -> String {
     format!("{}\n", p.trim())
 }
 
+struct Agora {
+    data: String,
+    horario: String,
+    dia_semana: &'static str,
+    texto: String,
+}
+
+/// Os campos de API usam o relógio de parede do negócio. Só o texto muda de formato.
+fn agora_no_fuso(ms: i64, fuso: &str, data_fmt: &str, hora_fmt: &str) -> Res<Agora> {
+    use chrono::{Datelike, Timelike};
+    const DIAS: [&str; 7] = [
+        "domingo",
+        "segunda-feira",
+        "terça-feira",
+        "quarta-feira",
+        "quinta-feira",
+        "sexta-feira",
+        "sábado",
+    ];
+    let minutos = crate::tempo::agora_minutos(ms, fuso)?;
+    let t = chrono::DateTime::from_timestamp(minutos * 60, 0)
+        .ok_or_else(|| crate::util::err(400, "data ou horário inválido"))?;
+    let dia_semana = DIAS[t.weekday().num_days_from_sunday() as usize];
+    let (a, m, d) = (t.year(), t.month(), t.day());
+    let data = format!("{a:04}-{m:02}-{d:02}");
+    let horario = format!("{:02}:{:02}", t.hour(), t.minute());
+    let data_texto = match data_fmt {
+        "aaaa-mm-dd" => data.clone(),
+        "mm/dd/aaaa" => format!("{m:02}/{d:02}/{a:04}"),
+        _ => format!("{d:02}/{m:02}/{a:04}"),
+    };
+    let hora_texto = if hora_fmt == "12h" {
+        let (pm, hora) = t.hour12();
+        format!("{hora}:{:02} {}", t.minute(), if pm { "PM" } else { "AM" })
+    } else {
+        horario.clone()
+    };
+    Ok(Agora {
+        data,
+        horario,
+        dia_semana,
+        texto: format!("{dia_semana}, {data_texto}, {hora_texto}"),
+    })
+}
+
 pub async fn contexto<R: Repositorio>(
     repo: &R,
     empresa_id: &str,
@@ -176,11 +221,19 @@ pub async fn contexto<R: Repositorio>(
     let e = empresa(repo, empresa_id).await?;
     let mut agente = ler_config(repo, empresa_id).await?;
     // o texto do agente pode usar {{data_hora_atual}}
-    let momento = crate::tempo::texto_de_agora(agora_ms, fuso);
+    let data_fmt = e.formatos["data"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("dd/mm/aaaa");
+    let hora_fmt = e.formatos["hora"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("24h");
+    let momento = agora_no_fuso(agora_ms, fuso, data_fmt, hora_fmt)?;
     if let Some(campos) = agente.as_object_mut() {
         for v in campos.values_mut() {
             if let Json::String(s) = v {
-                *s = s.replace("{{data_hora_atual}}", &momento);
+                *s = s.replace("{{data_hora_atual}}", &momento.texto);
             }
         }
     }
@@ -202,6 +255,31 @@ pub async fn contexto<R: Repositorio>(
         "recursos": { "reservas": r["reservas"], "conhecimento": r["conhecimento"] },
         "conhecimento": itens,
         "links": links_ctx,
-        "prompt": prompt,
+        "formatos": { "data": data_fmt, "hora": hora_fmt },
+        "agora": {
+            "data": momento.data, "horario": momento.horario,
+            "diaSemana": momento.dia_semana, "texto": momento.texto,
+        },
+        "prompt": format!("Data e hora atual: {}\n{prompt}", momento.texto),
     }))
+}
+
+#[cfg(test)]
+mod testes {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    #[test]
+    fn contexto_na_virada_do_dia() {
+        let ms = chrono::DateTime::parse_from_rfc3339("2026-12-18T02:05:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let local = agora_no_fuso(ms, crate::tempo::FUSO_PADRAO, "dd/mm/aaaa", "24h").unwrap();
+        assert_eq!(local.texto, "quinta-feira, 17/12/2026, 23:05");
+        assert_eq!(local.data, "2026-12-17");
+        assert_eq!(local.horario, "23:05");
+        assert_eq!(
+            agora_no_fuso(ms, "UTC", "mm/dd/aaaa", "12h").unwrap().texto,
+            "sexta-feira, 12/18/2026, 2:05 AM"
+        );
+    }
 }

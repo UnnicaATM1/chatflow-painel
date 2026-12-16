@@ -584,7 +584,9 @@ test('reservaId é um código curto aleatório: formato, idempotência, históri
   assert.deepStrictEqual(lista.map((r) => r.id).sort(), [a.reservaId, b.reservaId].sort());
   assert.ok(lista.every((r) => CODIGO_RESERVA.test(r.id) && r.uuid === undefined));
   const mapa = await (await f('/empresas/empresa_1/mapa?data=2026-11-20&horario=20:00', { token: T.cliente })).json();
-  assert.deepStrictEqual(mapa[0].mesas[0].reserva, { horario: '20:00', pessoas: 2, status: 'confirmada' });
+  const criadaEm = lista.find((r) => r.id === a.reservaId).criadaEm;
+  assert.match(criadaEm, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+  assert.deepStrictEqual(mapa[0].mesas[0].reserva, { horario: '20:00', pessoas: 2, status: 'confirmada', criadaEm });
   const rotaDisponibilidade = '/empresas/empresa_1/disponibilidade?data=2026-11-20&horario=20:00&pessoas=2';
   const disponivel = await (await f(`${rotaDisponibilidade}&ignorar=${a.reservaId}`, { token: T.cliente })).json();
   assert.deepStrictEqual(disponivel.ambientes[0].mesas.map((m) => m.id), ['S1']);
@@ -1062,7 +1064,7 @@ test('contexto do agente em uma chamada, com prompt pronto', async () => {
   const outra = await (await json('/empresas', 'POST', { nome: 'Vazia' })).json();
   const kv = await (await json(`/empresas/${outra.id}/api/chave`, 'POST', {}, T.integracao)).json();
   const cv = await (await f(`/empresas/${outra.id}/contexto`, { token: kv.chave })).json();
-  assert.ok(cv.prompt.startsWith('Você é o assistente, atendente virtual da empresa Vazia.'));
+  assert.ok(cv.prompt.startsWith(`Data e hora atual: ${cv.agora.texto}\nVocê é o assistente, atendente virtual da empresa Vazia.`));
   assert.strictEqual((await f('/empresas/empresa_1/contexto', { token: kv.chave })).status, 403);
   assert.strictEqual((await f('/empresas/empresa_1/contexto')).status, 401);
   fechar();
@@ -2142,14 +2144,34 @@ test('observação da reserva: uma linha até 300 caracteres, aparece na lista, 
   fechar();
 });
 
+test('contexto usa o dia anterior em São Paulo na virada de sexta em UTC', INTERNO, async (t) => {
+  const { f, fechar } = await subir({ agora: () => Date.parse('2026-12-18T02:05:00Z'), fuso: 'America/Sao_Paulo' });
+  t.after(fechar);
+  const c = await (await f('/empresas/empresa_1/contexto', { token: T.chat })).json();
+  assert.deepStrictEqual(c.agora, { data: '2026-12-17', horario: '23:05', diaSemana: 'quinta-feira', texto: 'quinta-feira, 17/12/2026, 23:05' });
+  const formatos = { data: 'mm/dd/aaaa', hora: '12h' };
+  assert.strictEqual((await f('/empresas/empresa_1/formatos', { token: T.cliente, method: 'PUT', body: formatos })).status, 200);
+  const ajustado = await (await f('/empresas/empresa_1/contexto', { token: T.chat })).json();
+  assert.deepStrictEqual(ajustado.formatos, formatos);
+  assert.deepStrictEqual(ajustado.agora, { ...c.agora, texto: 'quinta-feira, 12/17/2026, 11:05 PM' });
+  assert.ok(ajustado.prompt.startsWith('Data e hora atual: ' + ajustado.agora.texto + '\n'));
+});
+
 test('contexto troca {{data_hora_atual}} pela data e hora do fuso do negócio', async () => {
   const semente = JSON.parse(JSON.stringify(SEMENTE_PADRAO));
   semente[0].agente.habilidades = 'Hoje é: {{data_hora_atual}}';
   const { f, fechar } = await subir({ semente });
   const c = await (await f('/empresas/empresa_1/contexto', { token: T.chat })).json();
-  assert.match(c.agente.habilidades, /^Hoje é: (domingo|segunda-feira|terça-feira|quarta-feira|quinta-feira|sexta-feira|sábado), \d{2}\/\d{2}\/\d{4} \(\d{4}-\d{2}-\d{2}\), \d{2}:\d{2}$/);
+  assert.deepStrictEqual(c.formatos, { data: 'dd/mm/aaaa', hora: '24h' });
+  const { data, horario, diaSemana, texto } = c.agora;
+  assert.match(horario, /^([01]\d|2[0-3]):[0-5]\d$/);
+  const [ano, mes, dia] = data.split('-');
+  assert.strictEqual(diaSemana, new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(+ano, mes - 1, +dia))));
+  assert.strictEqual(texto, `${diaSemana}, ${dia}/${mes}/${ano}, ${horario}`);
+  assert.strictEqual(c.agente.habilidades, 'Hoje é: ' + texto);
+  assert.strictEqual(c.prompt.split('\n')[0], 'Data e hora atual: ' + texto);
   assert.ok(!c.prompt.includes('{{data_hora_atual}}'));
   const parede = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  assert.ok(c.agente.habilidades.includes(`(${parede})`));
+  assert.strictEqual(data, parede);
   fechar();
 });
