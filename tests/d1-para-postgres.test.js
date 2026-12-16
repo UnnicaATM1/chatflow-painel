@@ -104,6 +104,9 @@ test('roundtrip D1 -> Postgres: dry-run não grava; gravar confere as contagens;
 
   // o repositório Postgres lê o mesmo que o D1 leu (empresas, reservas, histórico, na mesma ordem e com as mesmas chaves)
   const pgStore = pg.abrir();
+  const instante = '2026-11-21T12:00:00-03:00';
+  assert.equal(origem.reservas.find((r) => r.empresa_id === 'empresa_1').criada_em, instante);
+  assert.equal((await pgStore.reservaListar('empresa_1'))[0].criadaEm, instante);
   const semAnexo = (e) => ({ ...e, conhecimento: [] });
   for (const id of ['empresa_1', 'empresa_2']) {
     assert.equal(JSON.stringify(semAnexo(await pgStore.empresaObter(id, { incluirConhecimento: false }))), JSON.stringify(semAnexo(await storeD1.empresaObter(id, { incluirConhecimento: false }))));

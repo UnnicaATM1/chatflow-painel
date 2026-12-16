@@ -30,7 +30,7 @@ Regras deste bloco, sempre seguir:
 ## 📍 Onde paramos
 
 TASK-021 local em chatflow-task013. Banco e API em d39a16e e b428135, contexto e painel em b1b5664 e f97cd5a. O Chrome foi validado com dados simulados.
-A 0009 só foi aplicada em testes locais. Passaram 399 testes JS, 56 Worker, 57 Worker D1 e 36 Rust. O diferencial comparou 200 requisições sem diferenças.
+A 0009 só foi aplicada em testes locais. Passaram 400 testes JS, 56 Worker, 57 Worker D1 e 36 Rust. O diferencial comparou 200 requisições sem diferenças.
 A transferência D1 para Postgres conserva formatos e criadaEm. Publicação a cargo do T00.
 
 ## ✅ Pendências ativas

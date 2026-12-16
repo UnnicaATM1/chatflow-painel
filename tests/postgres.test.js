@@ -26,6 +26,20 @@ async function dois(t) {
   return { ...pg, store };
 }
 
+test('Postgres: criada_em conserva o instante e o deslocamento ao reabrir em outro fuso', async (t) => {
+  const { abrir, executor } = await dois(t);
+  const origem = abrir({ fuso: 'America/Sao_Paulo' });
+  const { reserva: r } = await origem.reservaCriar(pedido('ws_a', 'marcacao'));
+  const instante = '2026-11-21T12:00:00-03:00';
+  assert.equal(r.criadaEm, instante);
+  const linha = await executor.query('SELECT criada_em FROM reservas WHERE empresa_id = $1 AND codigo = $2', ['ws_a', r.id]);
+  assert.equal(linha.rows[0].criada_em, instante);
+  const destino = abrir({ fuso: 'UTC' });
+  assert.equal((await destino.reservaObter('ws_a', r.id)).criadaEm, instante);
+  assert.equal((await destino.reservaListar('ws_a'))[0].criadaEm, instante);
+  assert.equal((await destino.reservaConfirmadasNaJanela('ws_a', 1000, 1090))[0].criadaEm, instante);
+});
+
 test('Postgres: janela semiaberta de confirmadas respeita ignorarId e empresa', async (t) => {
   const { store } = await dois(t);
   const { reserva: r } = await store.reservaCriar(pedido('ws_a', 'janela'));
