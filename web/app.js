@@ -926,6 +926,7 @@
       est && h(NomeEmpresa, { key: est.nome, nome: est.nome, token: p.token, empresa: p.empresa, aoRenomear: p.aoRenomear }),
       est && p.podeMembros && workspaceId && h(MembrosEmpresa, { key: workspaceId, token: p.token, empresa: p.empresa, empresas: p.empresas, workspaceId: workspaceId, ehAdm: p.ehAdm }),
       est && h(RecursosEmpresa, { modulos: est.modulos || SEM_MODULOS, token: p.token, empresa: p.empresa, aoMudar: function () { carregar(); p.aoRenomear(); } }),
+      est && p.ehAdm && window.ChatFlowMia && h(window.ChatFlowMia.Interruptor, { empresa: p.empresa, token: p.token, api: api, aoMudar: p.aoMiaMudar }),
       erro && h('div', { className: 'erro', role: 'alert' }, erro),
       reservasOn && est.ambientes.length === 0 && h(K.EmptyState, null, 'Nenhum ambiente cadastrado. Crie o primeiro abaixo para poder cadastrar mesas e receber reservas.'),
       reservasOn && est.ambientes.map(function (a) {
@@ -1861,7 +1862,7 @@
     var sl = useState(null), empresas = sl[0], setEmpresas = sl[1];
     var sa = useState(null), empresa = sa[0], setEmpresa = sa[1];
     var sb = useState('Workspace'), aba = sb[0], setAba = sb[1];
-    var smi = useState({}), miaPorEmpresa = smi[0], setMiaPorEmpresa = smi[1]; // empresa -> MIA ligada? (aba só aparece quando sim; o ADM sempre vê)
+    var smi = useState({}), miaPorEmpresa = smi[0], setMiaPorEmpresa = smi[1]; // empresa -> MIA ligada? (a aba MIA só aparece nas empresas em que o ADM ligou o módulo)
     var si = useState(null), eu = si[0], setEu = si[1]; // { papel, nome, ... } vindo do servidor; null enquanto carrega
     var sx = useState(false), cfgLiberada = sx[0], setCfgLiberada = sx[1];
     var sam = useState({ ambiente: 'producao' }), amb = sam[0], setAmb = sam[1]; // vindo de GET /api/ambiente
@@ -1921,7 +1922,7 @@
             h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')))));
     }
     var modAtual = (empresas.filter(function (l) { return l.id === empresa; })[0] || {}).modulos || { reservas: true, conhecimento: true };
-    var abas = [].concat(modAtual.reservas ? ['Workspace', 'Mapa de mesas'] : [], ['Configuração', 'Agentes'], modAtual.conhecimento ? ['Conhecimento'] : [], (ehAdm ? ['API'] : []), (papelEu && papelEu !== 'equipe' ? ['Histórico'] : []), (ehAdm ? ['Usuários'] : []), (ehAdm && !PARAMS_ACESSO ? ['Workspaces'] : []), (window.ChatFlowMia && (ehAdm || miaPorEmpresa[empresa]) ? ['MIA'] : []));
+    var abas = [].concat(modAtual.reservas ? ['Workspace', 'Mapa de mesas'] : [], ['Configuração', 'Agentes'], modAtual.conhecimento ? ['Conhecimento'] : [], (ehAdm ? ['API'] : []), (papelEu && papelEu !== 'equipe' ? ['Histórico'] : []), (ehAdm ? ['Usuários'] : []), (ehAdm && !PARAMS_ACESSO ? ['Workspaces'] : []), (window.ChatFlowMia && miaPorEmpresa[empresa] ? ['MIA'] : []));
     var abaAtual = abas.indexOf(aba) >= 0 ? aba : abas[0];
     var tela = abaAtual === 'Workspace' ? Reservas : abaAtual === 'Mapa de mesas' ? Mapa : abaAtual === 'Configuração' ? Configuracao : abaAtual === 'Histórico' ? Historico : abaAtual === 'API' ? ApiEmpresa : abaAtual === 'Usuários' ? Usuarios : abaAtual === 'Workspaces' ? Workspaces : abaAtual === 'Conhecimento' ? Conhecimento : abaAtual === 'MIA' ? Mia : Agentes;
     return comTarja(h('div', null,
@@ -1936,7 +1937,7 @@
           sessaoUsuario && h(MinhaConta, { token: token }),
           h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')),
         h(FormatosEmpresa, { key: empresa, empresa: empresa, token: token },
-          h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })))));
+          h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoMiaMudar: function (ativo) { setMiaPorEmpresa(function (m) { var n = Object.assign({}, m); n[empresa] = ativo; return n; }); }, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })))));
   }
 
   ReactDOM.createRoot(document.getElementById('root')).render(h(App));

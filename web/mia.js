@@ -95,7 +95,7 @@
         .catch(function (e) { setMsg(e.message); });
     }
     return h('section', { className: 'painel k1-stack' },
-      h('h2', null, 'Liberação da MIA'),
+      h('h2', null, 'MIA nesta empresa'),
       h('div', { className: 'rotulo' }, p.estado.ativo ? 'Ligada' : 'Desligada'),
       h('div', { className: 'k1-row' },
         h('label', null, 'Guardar conversas por ', h('select', { className: 'mia-campo', value: ret, onChange: function (e) { setRet(e.target.value); } },
@@ -275,11 +275,24 @@
     if (!estado) return h('div', { className: 'rotulo', role: 'status' }, 'Carregando…');
     var nivel = p.ehAdm ? 'adm' : (p.papel === 'equipe' ? 'equipe' : 'gestor');
     return h('div', { className: 'k1-stack' },
-      p.ehAdm && h(Liberacao, { empresa: p.empresa, token: p.token, api: p.api, estado: estado, aoMudar: function (novo) { setEstado(novo); if (p.aoMudar) p.aoMudar(novo); } }),
       estado.ativo
         ? h(Analise, { empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel })
-        : !p.ehAdm && h(K.EmptyState, null, 'A MIA não está liberada para esta empresa.'));
+        : h(K.EmptyState, null, p.ehAdm ? 'A MIA está desligada nesta empresa. Ligue em Configuração, em "MIA nesta empresa".' : 'A MIA não está liberada para esta empresa.'));
   }
 
-  window.ChatFlowMia = { Tela: Tela };
+  // Interruptor por empresa, usado em Configuração (só ADM). Props: empresa, token, api, aoMudar(ativo).
+  function Interruptor(p) {
+    injetarCss();
+    var se = useState(null), estado = se[0], setEstado = se[1];
+    useEffect(function () {
+      var vivo = true;
+      setEstado(null);
+      p.api(p.token, 'GET', caminho(p.empresa, 'estado')).then(function (r) { if (vivo) setEstado(r); }).catch(function () { if (vivo) setEstado({ ativo: false, retencaoDias: 180 }); });
+      return function () { vivo = false; };
+    }, [p.empresa, p.token]);
+    if (!estado) return h('div', { className: 'rotulo', role: 'status' }, 'Carregando a MIA…');
+    return h(Liberacao, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, estado: estado, aoMudar: function (novo) { setEstado(novo); if (p.aoMudar) p.aoMudar(Boolean(novo.ativo)); } });
+  }
+
+  window.ChatFlowMia = { Tela: Tela, Interruptor: Interruptor };
 })();

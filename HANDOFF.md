@@ -35,7 +35,7 @@ Passaram 432 testes JS, 56 Worker e 57 Worker D1; conferida no navegador local n
 
 ## ✅ Pendências ativas
 
-- [ ] MIA (008): já está no staging (commit `1b396d7`, 22/12/2026; `mia.js` responde 200). O João revisa `_reversa_forward/008-mia-modo-inteligente-analise/questions.md` (6 premissas), liga a MIA numa empresa de teste pela aba MIA, monta o nó HTTP do NicoChat conforme `docs/mia.md` e só então pede a publicação na main (aplicar a 0010 no D1 de produção antes do Worker novo).
+- [ ] MIA (008): o ADM liga em Configuração, "MIA nesta empresa" (a aba MIA só aparece nas empresas com ela ligada). Já está no staging (commit `1b396d7`, 22/12/2026; `mia.js` responde 200). O João revisa `_reversa_forward/008-mia-modo-inteligente-analise/questions.md` (6 premissas), liga a MIA numa empresa de teste pela aba MIA, monta o nó HTTP do NicoChat conforme `docs/mia.md` e só então pede a publicação na main (aplicar a 0010 no D1 de produção antes do Worker novo).
 - [ ] MIA fase 2: Postgres (precisa liberar `db/postgres/migrations/**`), leitura automática da API do NicoChat, classificação por IA, exportação.
 - [ ] Validar no iFrame de teste o formato salvo por empresa e a marcação em uma reserva antiga e outra nova.
 - [ ] Validar no navegador o Mapa em datas passadas e futuras, as ações da mesa e a revalidação do painel após recarregar.
