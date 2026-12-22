@@ -1,7 +1,7 @@
 {
   "schema-version": 1,
   "started-at": "2026-12-22T16:41:56Z",
-  "status": "running",
+  "status": "done",
   "answers": {
     "target": "sync",
     "doubts": "file",
@@ -12,8 +12,8 @@
     {
       "item": "008-mia-modo-inteligente-analise",
       "feature-dir": "_reversa_forward/008-mia-modo-inteligente-analise",
-      "status": "running",
-      "last-stage": "plan+to-do",
+      "status": "done",
+      "last-stage": "sync",
       "note": "Módulo MIA (Modo Inteligente de Análise de conversas), aditivo e liberado por empresa"
     }
   ],
