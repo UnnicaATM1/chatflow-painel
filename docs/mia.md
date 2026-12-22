@@ -6,7 +6,7 @@ Módulo opcional, por empresa. Sem ele ligado, nada muda: as rotas respondem 404
 
 Painel > empresa > **Configuração** > **Recursos desta empresa** > caixinha **MIA, análise de conversas** (só ADM), igual a Reservas e Base de conhecimento. Ligada, aparece a aba **MIA**, onde o ADM ajusta por quanto tempo guardar as conversas (30 a 730 dias, padrão 180) em **Ajustes da MIA**. Desligar mantém os dados até vencerem.
 
-## Como o NicoChat envia os dados
+## Como o ChatFlow envia os dados
 
 Um nó **Requisição HTTP** no fim do fluxo (ao concluir, desistir ou reclamar), com a chave `k1_…` da empresa (aba API) no cabeçalho `Authorization: Bearer <chave>`:
 
@@ -28,7 +28,7 @@ Um nó **Requisição HTTP** no fim do fluxo (ao concluir, desistir ou reclamar)
 ```
 
 - `canal`: whatsapp, instagram, messenger, web ou outro. `desfecho`: concluiu, desistiu, reclamou ou em_andamento.
-- `motivo` (até 120) e `resumo` (até 500) vêm do fluxo ou da IA do NicoChat; o painel não adivinha.
+- `motivo` (até 120) e `resumo` (até 500) vêm do fluxo ou da IA do ChatFlow; o painel não adivinha.
 - Até 50 conversas por envio, corpo até 512 KB. Reenviar o mesmo `id` atualiza a conversa (use para mudar o desfecho depois).
 - Palavras: envie `textos` (até 20 textos de 2000 caracteres; só as palavras são contadas, o texto é descartado na hora) ou `termos` já contados: `[{ "termo": "pizza", "n": 3 }]`.
 - Erro de validação (400) aponta a posição e nada do lote é gravado.
@@ -53,5 +53,5 @@ Um nó **Requisição HTTP** no fim do fluxo (ao concluir, desistir ou reclamar)
 ## Limites desta versão
 
 - Só SQLite, memória e D1 (Worker). No Postgres as rotas respondem 501.
-- Os dados chegam por envio do NicoChat (não há leitura automática da API deles).
-- Classificar desfecho e motivo é tarefa do fluxo/IA do NicoChat.
+- Os dados chegam por envio do ChatFlow (não há leitura automática da API deles).
+- Classificar desfecho e motivo é tarefa do fluxo/IA do ChatFlow.

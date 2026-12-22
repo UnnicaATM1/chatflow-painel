@@ -231,7 +231,7 @@
         h('select', { className: 'mia-campo', value: canal, 'aria-label': 'Filtrar por canal', onChange: function (e) { setCanal(e.target.value); } },
           [h('option', { key: '', value: '' }, 'Todos os canais')].concat(Object.keys(CANAIS).map(function (c) { return h('option', { key: c, value: c }, CANAIS[c]); }))),
         h('span', { className: 'rotulo' }, p.fmt.data(iv.de) + ' a ' + p.fmt.data(iv.ate))),
-      f.total === 0 && h(K.EmptyState, null, 'Ainda não chegaram conversas. Configure o envio no NicoChat (veja docs/mia.md) e os números aparecem aqui.'),
+      f.total === 0 && h(K.EmptyState, null, 'Ainda não chegaram conversas. Configure o envio no ChatFlow (veja docs/mia.md) e os números aparecem aqui.'),
       h('div', { className: 'mia-grade' },
         h(Cartao, { valor: f.total, rotulo: 'Conversas' }),
         h(Cartao, { valor: pct(t.concluiu), rotulo: 'Concluíram o pedido (' + f.concluiu + ')' }),

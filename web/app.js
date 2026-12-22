@@ -830,7 +830,7 @@
     function remover(m) { api(p.token, 'DELETE', base + '/' + encodeURIComponent(m.id)).then(function () { setConfRemover(''); recarregar(); }).catch(function (e) { setMsg(e.message); }); }
     var camadas = p.ehAdm ? ['equipe', 'gestor', 'adm'] : ['equipe', 'gestor'];
     return h('div', { className: 'k1-stack', style: { borderBottom: '1px solid var(--border)', paddingBottom: 16 } },
-      h('div', { className: 'rotulo' }, 'Quem pode entrar pelo NicoChat neste workspace (' + p.workspaceId + ')'),
+      h('div', { className: 'rotulo' }, 'Quem pode entrar pelo ChatFlow neste workspace (' + p.workspaceId + ')'),
       lista && lista.length === 0 && h('div', { className: 'rotulo' }, 'Ninguém cadastrado ainda.'),
       lista && lista.length > 0 && h('table', null,
         h('thead', null, h('tr', null, ['Nome', 'E-mail', 'Camada', 'Empresas', 'Situação', ''].map(function (c, i) { return h('th', { key: i }, c); }))),
@@ -863,7 +863,7 @@
           h('input', { type: 'text', readOnly: true, className: 'mono', value: codigo.codigo, 'aria-label': 'Código do convite', style: { flex: 1 }, onFocus: function (e) { e.target.select(); } }),
           h(K.Button, { onClick: copiar }, 'Copiar'),
           h(K.Button, { variant: 'ghost', onClick: function () { setCodigo(null); setCopiado(''); } }, 'Fechar')),
-        h('span', { style: { fontSize: 12, color: 'var(--ink-muted)' } }, 'Não será mostrado de novo. Passe à pessoa por um canal seguro; ela o digita na tela de acesso do NicoChat ao criar a senha. Vale por 72 horas e só uma vez. Gerar outro código cancela este.'),
+        h('span', { style: { fontSize: 12, color: 'var(--ink-muted)' } }, 'Não será mostrado de novo. Passe à pessoa por um canal seguro; ela o digita na tela de acesso do ChatFlow ao criar a senha. Vale por 72 horas e só uma vez. Gerar outro código cancela este.'),
         copiado && h('span', { className: 'rotulo', role: 'status' }, copiado)),
       h('form', { className: 'k1-row', onSubmit: criar },
         h('input', { type: 'email', value: f.email, placeholder: 'e-mail', 'aria-label': 'E-mail do novo membro', onChange: function (e) { setF(Object.assign({}, f, { email: e.target.value })); } }),
@@ -1085,7 +1085,7 @@
           msg.texto || (estourou.length ? 'Reduza o texto dos campos em vermelho para salvar.' : alterados.length ? alterados.length + ' campo(s) com alteração não salva' : ''))));
   }
 
-  var ROTULO = { mia_ligada: 'MIA ligada', mia_desligada: 'MIA desligada', acao_criada: 'Ação de melhoria criada', acao_concluida: 'Ação de melhoria concluída', acao_reaberta: 'Ação de melhoria reaberta', contato_apagado: 'Contato apagado (LGPD)', criada: 'Criada', editada: 'Editada', cancelada: 'Cancelada', reativada: 'Reativada', desfeita: 'Desfeita', chave_gerada: 'Chave gerada', chave_revogada: 'Chave revogada', excluida: 'Excluída', exclusao_negada: 'Exclusão negada', criado: 'Cadastrado', editado: 'Editado', removido: 'Removido', senha_criada: 'Senha criada', convite_reemitido: 'Código de convite gerado', nicochat_vinculado: 'Vínculo com o NicoChat', senha_redefinida: 'Senha redefinida' };
+  var ROTULO = { mia_ligada: 'MIA ligada', mia_desligada: 'MIA desligada', acao_criada: 'Ação de melhoria criada', acao_concluida: 'Ação de melhoria concluída', acao_reaberta: 'Ação de melhoria reaberta', contato_apagado: 'Contato apagado (LGPD)', criada: 'Criada', editada: 'Editada', cancelada: 'Cancelada', reativada: 'Reativada', desfeita: 'Desfeita', chave_gerada: 'Chave gerada', chave_revogada: 'Chave revogada', excluida: 'Excluída', exclusao_negada: 'Exclusão negada', criado: 'Cadastrado', editado: 'Editado', removido: 'Removido', senha_criada: 'Senha criada', convite_reemitido: 'Código de convite gerado', nicochat_vinculado: 'Vínculo com o ChatFlow', senha_redefinida: 'Senha redefinida' };
   function objeto(e) {
     return e.entidade === 'reserva' ? 'Reserva #' + e.entidadeId : e.entidade === 'mesa' ? 'Mesa ' + e.entidadeId : e.entidade === 'empresa' ? 'Empresa' : e.entidade === 'conhecimento' ? 'Conhecimento #' + e.entidadeId : e.entidade === 'ambiente' ? 'Ambiente ' + e.entidadeId : e.entidade === 'api' ? 'Chave da API' : e.entidade === 'membro' ? 'Membro' : e.entidade === 'mia' ? 'MIA' : e.entidade === 'empresa' ? 'Empresa' : 'Agente · ' + e.entidadeId;
   }
@@ -1569,18 +1569,18 @@
         h('div', { className: 'k1-row' }, h('code', { className: 'mono', style: { fontSize: 12, wordBreak: 'break-all' } }, exemplo), h(K.Button, { variant: 'secondary', onClick: function () { copiar(exemplo); } }, 'Copiar exemplo'))),
 
       h('div', { className: 'k1-stack', style: { borderTop: '1px solid var(--border)', paddingTop: 16 } },
-        h('h2', null, 'Conectar ao NicoChat (fluxo ONE)'),
+        h('h2', null, 'Conectar ao ChatFlow (fluxo ONE)'),
         h('div', { className: 'rotulo' }, 'Uma cópia do fluxo por empresa, cada uma com a chave desta empresa.'),
         h('div', { className: 'k1-stack', style: { background: 'var(--surface-sunken)', border: '1px solid var(--border-strong)', borderRadius: 8, padding: 12 } },
           h('div', null, h('b', null, 'Gatilho: '), 'toda conversa nova do cliente. (Para testar à mão, dá para usar uma mensagem com ', h('code', { className: 'mono' }, '#one'), '.)'),
           h('ol', { style: { margin: 0, paddingLeft: 20, fontSize: 13, color: 'var(--ink-muted)' } },
             h('li', null, 'No início de toda conversa, o fluxo chama one_contexto e recebe o prompt do agente pronto.'),
-            h('li', null, 'A IA do NicoChat responde ao cliente usando esse prompt.'),
+            h('li', null, 'A IA do ChatFlow responde ao cliente usando esse prompt.'),
             mod.conhecimento && h('li', null, 'Se o cliente pergunta preço, horário ou regra, a IA chama one_buscar_conhecimento.'),
             mod.reservas && h('li', null, 'Se quer reservar, a IA chama one_disponibilidade e depois one_reservar (com nome e contato do cliente).'))),
-        h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'Endereço público do ONE (o NicoChat precisa conseguir acessar)'),
+        h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'Endereço público do ONE (o ChatFlow precisa conseguir acessar)'),
           h('input', { type: 'text', value: origem, 'aria-label': 'Endereço público do ONE', style: { maxWidth: 460 }, onChange: function (e) { setOrigem(e.target.value); } })),
-        privado && h('div', { className: 'erro', role: 'alert' }, 'Este endereço só existe neste computador: o NicoChat, que roda na nuvem, não consegue chamá-lo. Use o endereço público do ONE (servidor ou túnel) antes de configurar o fluxo.'),
+        privado && h('div', { className: 'erro', role: 'alert' }, 'Este endereço só existe neste computador: o ChatFlow, que roda na nuvem, não consegue chamá-lo. Use o endereço público do ONE (servidor ou túnel) antes de configurar o fluxo.'),
         h('div', { className: 'k1-row' }, h(K.Button, { variant: 'secondary', onClick: function () { copiar(JSON.stringify(fnico, null, 2)); } }, 'Copiar todas as functions (JSON)'),
           h('span', { className: 'rotulo' }, fnico.length + ' function(s) · coloque a chave desta empresa no lugar de {{CHAVE_API}}')),
         fnico.map(function (fn) {
@@ -1636,8 +1636,8 @@
     }
     function excluir(w) { api(p.token, 'DELETE', '/workspaces/' + encodeURIComponent(w.id)).then(function () { setConfExcluir(''); setMsg('Workspace excluído.'); recarregar(); p.aoMudar(); }).catch(function (e) { setConfExcluir(''); setMsg(e.message); }); }
     return h('section', { className: 'painel k1-stack' },
-      h('h2', null, 'Workspaces do NicoChat'),
-      h('span', { style: { fontSize: 12, color: 'var(--ink-muted)' } }, 'O id é o workspace_id que o NicoChat envia ao abrir o painel no iFrame. Um workspace vale para várias empresas; cada empresa tem a própria chave de API e o próprio canal.'),
+      h('h2', null, 'Workspaces do ChatFlow'),
+      h('span', { style: { fontSize: 12, color: 'var(--ink-muted)' } }, 'O id é o workspace_id que o ChatFlow envia ao abrir o painel no iFrame. Um workspace vale para várias empresas; cada empresa tem a própria chave de API e o próprio canal.'),
       lista && lista.length === 0 && h('div', { className: 'rotulo' }, 'Nenhum workspace ainda. Crie o primeiro abaixo.'),
       lista && lista.map(function (w) {
         return h('div', { key: w.id, className: 'k1-stack', style: { borderBottom: '1px solid var(--border)', paddingBottom: 12 } },
@@ -1650,7 +1650,7 @@
               : h(K.Button, { variant: 'danger', 'aria-label': 'Excluir workspace ' + w.nome, onClick: function () { setConfExcluir(w.id); } }, 'Excluir'))));
       }),
       h('form', { className: 'k1-row', onSubmit: criar },
-        h('input', { type: 'text', className: 'mono', value: f.id, maxLength: 64, placeholder: 'workspace_id (ex.: 119255)', 'aria-label': 'workspace_id do NicoChat', onChange: function (e) { setF(Object.assign({}, f, { id: e.target.value })); setMsg(''); } }),
+        h('input', { type: 'text', className: 'mono', value: f.id, maxLength: 64, placeholder: 'workspace_id (ex.: 119255)', 'aria-label': 'workspace_id do ChatFlow', onChange: function (e) { setF(Object.assign({}, f, { id: e.target.value })); setMsg(''); } }),
         h('input', { type: 'text', value: f.nome, maxLength: 60, placeholder: 'nome do workspace', 'aria-label': 'Nome do workspace', onChange: function (e) { setF(Object.assign({}, f, { nome: e.target.value })); setMsg(''); } }),
         h(K.Button, { type: 'submit', disabled: !idTexto || idRuim || !f.nome.trim() }, '+ Criar workspace')),
       idRuim && h('div', { className: 'erro', role: 'alert' }, 'Use só letras, números, ponto, hífen ou sublinhado, sem espaços (até 64).'),
