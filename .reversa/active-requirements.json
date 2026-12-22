@@ -1,15 +1,10 @@
 {
   "schema-version": 1,
-  "feature-dir": "_reversa_forward/002-usuarios-por-camada",
-  "feature-id": "002",
-  "short-name": "usuarios-por-camada",
-  "started-at": "2026-11-25T12:00:00Z",
-  "current-stage": "coding",
-  "stages-completed": [
-    "requirements",
-    "plan",
-    "to-do",
-    "coding"
-  ],
+  "feature-dir": "_reversa_forward/008-mia-modo-inteligente-analise",
+  "feature-id": "008",
+  "short-name": "mia-modo-inteligente-analise",
+  "started-at": "2026-12-22T16:41:56Z",
+  "current-stage": "requirements",
+  "stages-completed": [],
   "paused-features": []
 }
