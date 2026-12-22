@@ -9,6 +9,7 @@ import { fusoDe, instanteNoFuso, minutosAbsolutos, parede, validarFormatos } fro
 import { limparIdempotencia } from './idempotencia-limpeza.js';
 import { aplicarMigracoesSqlite } from './migracoes.js';
 import { operacoesAcessoSql, idDeWorkspace } from '../acesso.js';
+import { operacoesMiaSql } from '../mia-sql.js';
 import { operacoesUsuariosSqlite } from './usuarios.js';
 
 const MODULOS_PADRAO = { reservas: true, conhecimento: true };
@@ -547,6 +548,9 @@ export function criarRepositorioSqlite({ plat, sink, caminho = ':memory:', idemp
     async tentativasAdminObter() { return { ...(obter('SELECT n, ate FROM tentativas_admin WHERE id = 1') || { n: 0, ate: 0 }) }; },
     ...operacoesUsuariosSqlite({ obter, listar, gravar, transacionar, p }),
     ...operacoesAcessoSql({ obter: (sql, ...params) => obter(sql, ...params) ?? null, listar, gravar: (sql, ...params) => gravar(sql, ...params).changes, p }),
+    // MIA (feature 008): tabelas próprias (0010); vários comandos juntos rodam na transação já aberta pela fila do store.
+    ...operacoesMiaSql({ obter: (sql, ...params) => obter(sql, ...params) ?? null, listar, gravar: (sql, ...params) => gravar(sql, ...params).changes,
+      lote: (comandos) => transacionar(() => comandos.map(([sql, ...params]) => gravar(sql, ...params).changes)) }),
     async tentativasAdminGravar({ n, ate }) {
       gravar('INSERT INTO tentativas_admin (id, n, ate) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET n = excluded.n, ate = excluded.ate', n, ate);
     },

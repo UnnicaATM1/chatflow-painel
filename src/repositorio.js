@@ -10,6 +10,7 @@ import { gerarCodigoReserva, plataformaWeb } from './plataforma.js';
 import { prepararReservaSemeada } from './reservas.js';
 import { FORMATOS_PADRAO, fusoDe, instanteNoFuso, minutosAbsolutos, parede, validarFormatos } from './tempo.js';
 import { credencialDeAcesso, emailDeAcesso, idDeWorkspace, listaDeIds, membroCompleto, membroPublico, papelDeAcesso } from './acesso.js';
+import { criarMiaMemoria } from './mia-memoria.js';
 import { normalizarPapel } from './usuarios.js';
 
 function congelar(o) {
@@ -76,6 +77,7 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
   const nicochat = new Map(); // empresa -> nicochat_workspace_id (coluna de compatibilidade)
   const membros = new Map(); // workspace -> Map(id -> membro { ..., empresas: Set })
   const admEmails = new Set();
+  const mia = criarMiaMemoria(); // MIA (feature 008): dados e operações próprios, sem tocar nos demais
   const tokensSenha = new Map(); // tokenHash -> { workspace, membroId, tipo, expiraEm, usadoEm }
   const sessoesAcesso = new Map(); // tokenHash -> { workspace, membroId, email, papel, criadaEm, expiraEm, reautenticadoEm }
   const tentativasLogin = new Map(); // chave workspace + e-mail -> { n, ate }
@@ -128,6 +130,7 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
   }
   return {
     plat: p,
+    ...mia.ops,
 
     // ---------- empresas ----------
     async empresaObter(id) { return empresas.get(id) || null; },
@@ -579,6 +582,7 @@ export function criarRepositorioMemoria({ plat, sink, idempotenciaTtlMs, idempot
       }
       idempotencia.delete(id);
       nicochat.delete(id);
+      mia.miaEmpresaExcluir(id);
       retirarPermissoes(id);
       return this.historicoAcrescentar(evento);
     },

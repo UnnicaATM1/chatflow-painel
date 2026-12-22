@@ -1,0 +1,159 @@
+// MIA (feature 008): rotas /empresas/:id/mia/*. Devolve a resposta do núcleo ou null quando a rota não é daqui.
+// Nenhuma rota atual muda. Contrato: _reversa_forward/008-mia-modo-inteligente-analise/interfaces/mia-http.md
+// Sem Node aqui. c = mesmo contexto das outras rotas (rotas-usuarios.js), mais reautenticado e exigirReautenticacao.
+import { registrar } from './historico.js';
+import {
+  CANAIS, DESFECHOS, LIMITES, miaPode, validarLote, validarAcesso, validarAcao, periodoDe, somarDias, diaDoInstante,
+  hashContato, contatoFinal, contatoMascarado, motivoCanonico, taxasDoFunil, completarSerie, conversaPublica,
+} from './mia.js';
+
+const NAO_HABILITADO = { erro: 'módulo não habilitado' };
+
+export async function rotasMia(c) {
+  const { req, ctx, store, resp, partes } = c;
+  if (partes[0] !== 'empresas' || partes[2] !== 'mia' || !partes[1]) return null;
+  const empresaId = c.idDe(1);
+  const metodo = req.metodo;
+  const sub = partes[3];
+  const negar = () => c.semPermissao();
+
+  if (typeof store.miaAcessoObter !== 'function') return resp(501, { erro: 'módulo não disponível neste banco' });
+  // Só o estado dispensa a leitura da empresa: a tela o chama a cada troca de empresa (1 ida ao banco). Empresa inexistente recebe 404 nas demais rotas.
+  const existe = async () => Boolean(await store.empresaObter(empresaId, { incluirConhecimento: false }));
+
+  const acesso = await store.miaAcessoObter(empresaId);
+  const ligada = Boolean(acesso?.ativo);
+  const estado = { ativo: ligada, retencaoDias: acesso?.retencaoDias ?? LIMITES.retencaoPadrao, liberadoEm: acesso?.liberadoEm ?? null };
+  const agoraIso = () => new Date(ctx.agora()).toISOString();
+  const hoje = () => diaDoInstante(ctx.agora(), ctx.fuso);
+  const auditar = (acao, entidadeId, antes, depois) => registrar(store, { empresaId, entidade: 'mia', entidadeId, ...c.ator, acao, antes, depois });
+
+  // GET /mia/estado: nunca 404, a tela usa para decidir se mostra a aba. A chave de ingestão não lê nada.
+  if (sub === 'estado' && partes.length === 4 && metodo === 'GET') {
+    if (!miaPode(c.papel, 'ver')) return negar();
+    return resp(200, estado);
+  }
+
+  // PUT /mia/acesso: só o ADM, com reautenticação. Desligar mantém os dados.
+  if (sub === 'acesso' && partes.length === 4 && metodo === 'PUT') {
+    if (!miaPode(c.papel, 'ligar')) return negar();
+    if (!c.reautenticado) return c.exigirReautenticacao();
+    if (!(await existe())) return resp(404, { erro: 'empresa inexistente' });
+    const v = validarAcesso(await c.lerCorpo(req));
+    if (v.erro) return resp(400, { erro: v.erro });
+    const retencaoDias = v.retencaoDias ?? estado.retencaoDias;
+    const salt = acesso?.salt ?? c.plat.aleatorio(18);
+    const novo = await store.miaAcessoDefinir(empresaId, { ativo: v.ativo, retencaoDias, salt, em: agoraIso(), por: c.ator.operador ?? c.papel });
+    await auditar(v.ativo ? 'mia_ligada' : 'mia_desligada', 'acesso', { ativo: ligada, retencaoDias: estado.retencaoDias }, { ativo: novo.ativo, retencaoDias: novo.retencaoDias });
+    return resp(200, { ativo: novo.ativo, retencaoDias: novo.retencaoDias, liberadoEm: novo.liberadoEm });
+  }
+
+  // Daqui em diante, sem o módulo ligado a empresa não tem MIA: 404, como se a rota não existisse.
+  if (!['conversas', 'resumo', 'palavras', 'motivos', 'acoes', 'contatos'].includes(sub)) return null;
+  if (!ligada) return resp(404, NAO_HABILITADO);
+
+  const consulta = new URL(req.url, 'http://x').searchParams;
+  const q = Object.fromEntries(consulta);
+  const periodo = () => {
+    const p = periodoDe({ de: q.de, ate: q.ate }, hoje());
+    if (p.erro) return p;
+    if (q.canal !== undefined && !CANAIS.includes(q.canal)) return { erro: `canal inválido (use ${CANAIS.join(', ')})` };
+    if (q.desfecho !== undefined && !DESFECHOS.includes(q.desfecho)) return { erro: `desfecho inválido (use ${DESFECHOS.join(', ')})` };
+    return { ...p, ...(q.canal ? { canal: q.canal } : {}), ...(q.desfecho ? { desfecho: q.desfecho } : {}) };
+  };
+
+  // POST /mia/conversas: recebe o lote, guarda só o que a análise precisa (contato vira hash + 4 dígitos, texto cru é descartado).
+  if (sub === 'conversas' && partes.length === 4 && metodo === 'POST') {
+    if (!miaPode(c.papel, 'enviar')) return negar();
+    const v = validarLote(await c.lerCorpo(req), ctx.fuso);
+    if (v.erro) return resp(400, { erro: v.erro });
+    const conversas = [];
+    for (const conv of v.conversas) {
+      const { contato, ...resto } = conv;
+      conversas.push({ ...resto, contatoHash: await hashContato(c.plat, acesso.salt, contato), contatoFinal: contatoFinal(contato) });
+    }
+    const r = await store.miaIngerir(empresaId, conversas, agoraIso());
+    // Retenção oportunista: cada envio apaga um pouco do que já venceu, sem tarefa agendada.
+    await store.miaRetencaoAplicar(empresaId, somarDias(hoje(), -estado.retencaoDias));
+    return resp(200, { recebidas: conversas.length, ...r });
+  }
+
+  // GET /mia/conversas: lista com resumo. A Equipe vê só números, nunca o texto das conversas.
+  if (sub === 'conversas' && partes.length === 4 && metodo === 'GET') {
+    if (!miaPode(c.papel, 'conversas')) return negar();
+    const p = periodo();
+    if (p.erro) return resp(400, { erro: p.erro });
+    if (q.motivo) p.motivo = motivoCanonico(String(q.motivo)).slice(0, LIMITES.motivoMax);
+    const pagina = Math.max(1, Number.parseInt(q.pagina ?? '1', 10) || 1);
+    const r = await store.miaConversasListar(empresaId, p, { limite: LIMITES.paginaConversas, deslocamento: (pagina - 1) * LIMITES.paginaConversas });
+    return resp(200, { pagina, porPagina: LIMITES.paginaConversas, total: r.total, itens: r.itens.map(conversaPublica) });
+  }
+
+  if (sub === 'resumo' && partes.length === 4 && metodo === 'GET') {
+    if (!miaPode(c.papel, 'ver')) return negar();
+    const p = periodo();
+    if (p.erro) return resp(400, { erro: p.erro });
+    const base = { de: p.de, ate: p.ate, ...(p.canal ? { canal: p.canal } : {}) };
+    const [funil, canais, usuarios, serie, acoes] = await Promise.all([
+      store.miaFunil(empresaId, base), store.miaCanais(empresaId, base), store.miaUsuarios(empresaId, base),
+      store.miaSerie(empresaId, base), store.miaAcaoContagem(empresaId),
+    ]);
+    return resp(200, {
+      periodo: { de: p.de, ate: p.ate }, funil, taxas: taxasDoFunil(funil), canais,
+      usuarios: { distintos: usuarios.distintos, novos: usuarios.novos, recorrentes: usuarios.recorrentes,
+        ranking: usuarios.ranking.map((u) => ({ contato: contatoMascarado(u.contatoFinal), conversas: u.conversas, mensagens: u.mensagens })) },
+      serie: completarSerie(serie, p.de, p.ate), acoes,
+    });
+  }
+
+  if (sub === 'palavras' && partes.length === 4 && metodo === 'GET') {
+    if (!miaPode(c.papel, 'ver')) return negar();
+    const p = periodo();
+    if (p.erro) return resp(400, { erro: p.erro });
+    const limite = Math.min(LIMITES.palavrasMax, Math.max(1, Number.parseInt(q.limite ?? String(LIMITES.palavrasPadrao), 10) || LIMITES.palavrasPadrao));
+    return resp(200, { palavras: await store.miaPalavras(empresaId, p, limite) });
+  }
+
+  if (sub === 'motivos' && partes.length === 4 && metodo === 'GET') {
+    if (!miaPode(c.papel, 'ver')) return negar();
+    if (!['desistiu', 'reclamou'].includes(q.tipo)) return resp(400, { erro: 'tipo deve ser desistiu ou reclamou' });
+    const p = periodoDe({ de: q.de, ate: q.ate }, hoje());
+    if (p.erro) return resp(400, { erro: p.erro });
+    return resp(200, { motivos: await store.miaMotivos(empresaId, p, q.tipo) });
+  }
+
+  // Ações de melhoria: o texto é livre e interno, por isso a Equipe só vê a contagem (em /resumo).
+  if (sub === 'acoes') {
+    if (!miaPode(c.papel, 'acoes')) return negar();
+    if (partes.length === 4 && metodo === 'GET') return resp(200, { acoes: await store.miaAcaoListar(empresaId) });
+    if (partes.length === 4 && metodo === 'POST') {
+      const v = validarAcao(await c.lerCorpo(req));
+      if (v.erro) return resp(400, { erro: v.erro });
+      const a = await store.miaAcaoCriar(empresaId, { id: c.plat.uuid(), ...v, criadaEm: agoraIso() });
+      await auditar('acao_criada', a.id, null, { descricao: a.descricao, motivo: a.motivo });
+      return resp(201, a);
+    }
+    if (partes.length === 5 && metodo === 'PATCH') {
+      const v = validarAcao(await c.lerCorpo(req), { parcial: true });
+      if (v.erro) return resp(400, { erro: v.erro });
+      const id = c.idDe(4);
+      const a = await store.miaAcaoAtualizar(empresaId, id, { ...v, concluidaEm: agoraIso() });
+      if (!a) return resp(404, { erro: 'ação inexistente' });
+      if (v.status) await auditar(v.status === 'feita' ? 'acao_concluida' : 'acao_reaberta', id, null, { status: a.status });
+      return resp(200, a);
+    }
+    return null;
+  }
+
+  // POST /mia/contatos/apagar { contato }: direito de exclusão (LGPD). Apaga todas as conversas daquele contato.
+  if (sub === 'contatos' && partes[4] === 'apagar' && partes.length === 5 && metodo === 'POST') {
+    if (!miaPode(c.papel, 'apagarContato')) return negar();
+    const corpo = await c.lerCorpo(req);
+    if (typeof corpo?.contato !== 'string' && typeof corpo?.contato !== 'number') return resp(400, { erro: 'contato obrigatório' });
+    const apagadas = await store.miaContatoApagar(empresaId, await hashContato(c.plat, acesso.salt, String(corpo.contato)));
+    // O registro guarda só o final do contato, nunca o número inteiro.
+    await auditar('contato_apagado', 'contato', null, { contato: contatoMascarado(contatoFinal(String(corpo.contato))), apagadas });
+    return resp(200, { apagadas });
+  }
+  return null;
+}

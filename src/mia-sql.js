@@ -1,0 +1,156 @@
+// MIA (feature 008): operações de banco em SQL, compartilhadas por SQLite e D1 (mesmo dialeto, tabelas de db/migrations/0010).
+// Sem Node. Recebe os mesmos ajudantes que `operacoesAcessoSql` (obter, listar, gravar) mais `lote`, que roda vários comandos
+// juntos (D1: db.batch; SQLite: transação). Toda consulta é filtrada por empresa e usa a janela de dias (de, ate) em `dia`.
+// A versão em memória (src/mia-memoria.js) tem os mesmos efeitos e a mesma ordenação, e os testes rodam o mesmo contrato nas duas.
+import { LIMITES } from './mia.js';
+
+// WHERE comum: empresa, janela de dias e, se vier, canal e desfecho. `c` é o apelido de mia_conversas.
+function filtro(empresa, { de, ate: fim, canal, desfecho, motivo }) {
+  const onde = ['c.empresa_id = ?', 'c.dia >= ?', 'c.dia <= ?'];
+  const args = [empresa, de, fim];
+  if (canal) { onde.push('c.canal = ?'); args.push(canal); }
+  if (desfecho) { onde.push('c.desfecho = ?'); args.push(desfecho); }
+  if (motivo) { onde.push('c.motivo = ?'); args.push(motivo); }
+  return { onde: onde.join(' AND '), args };
+}
+
+const acessoDe = (l) => l && ({ ativo: Boolean(l.ativo), retencaoDias: l.retencao_dias, salt: l.salt, liberadoEm: l.liberado_em ?? null, liberadoPor: l.liberado_por ?? null });
+const acaoDe = (l) => l && ({ id: l.id, motivo: l.motivo ?? null, descricao: l.descricao, responsavel: l.responsavel ?? null, status: l.status,
+  criadaEm: l.criada_em, concluidaEm: l.concluida_em ?? null });
+const conversaDe = (l) => ({ id: l.conversa_id, canal: l.canal, inicio: l.inicio, fim: l.fim ?? null, dia: l.dia, mensagens: l.mensagens,
+  desfecho: l.desfecho, motivo: l.motivo ?? null, resumo: l.resumo ?? null, contatoFinal: l.contato_final ?? '' });
+
+const COLUNAS_ACAO = 'id, motivo, descricao, responsavel, status, criada_em, concluida_em';
+
+export function operacoesMiaSql({ obter, listar, gravar, lote }) {
+  // Sem `this`: o store do SQLite chama cada operação solta, dentro da fila.
+  const acessoObter = async (empresa) =>
+    acessoDe(await obter('SELECT ativo, retencao_dias, salt, liberado_em, liberado_por FROM mia_acesso WHERE empresa_id = ?', empresa));
+  return {
+    miaAcessoObter: acessoObter,
+    async miaAcessoDefinir(empresa, { ativo, retencaoDias, salt, em, por }) {
+      await gravar(`INSERT INTO mia_acesso (empresa_id, ativo, retencao_dias, salt, liberado_em, liberado_por) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (empresa_id) DO UPDATE SET ativo = excluded.ativo, retencao_dias = excluded.retencao_dias,
+          liberado_em = excluded.liberado_em, liberado_por = excluded.liberado_por`,
+      empresa, ativo ? 1 : 0, retencaoDias, salt, em, por);
+      return acessoObter(empresa);
+    },
+
+    // conversas: já validadas e com `contatoHash` e `contatoFinal` no lugar do contato bruto. Reenviar a mesma id atualiza.
+    async miaIngerir(empresa, conversas, agoraIso) {
+      const ids = conversas.map((c) => c.id);
+      const existentes = new Set((await listar(`SELECT conversa_id FROM mia_conversas WHERE empresa_id = ?
+        AND conversa_id IN (${ids.map(() => '?').join(', ')})`, empresa, ...ids)).map((l) => l.conversa_id));
+      const comandos = [];
+      for (const c of conversas) {
+        comandos.push([`INSERT INTO mia_conversas (empresa_id, conversa_id, canal, inicio, fim, dia, mensagens, desfecho, motivo, resumo,
+            contato_hash, contato_final, atualizada_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (empresa_id, conversa_id) DO UPDATE SET canal = excluded.canal, inicio = excluded.inicio, fim = excluded.fim,
+            dia = excluded.dia, mensagens = excluded.mensagens, desfecho = excluded.desfecho, motivo = excluded.motivo,
+            resumo = excluded.resumo, contato_hash = excluded.contato_hash, contato_final = excluded.contato_final,
+            atualizada_em = excluded.atualizada_em`,
+        empresa, c.id, c.canal, c.inicio, c.fim, c.dia, c.mensagens, c.desfecho, c.motivo, c.resumo, c.contatoHash, c.contatoFinal, agoraIso]);
+        comandos.push(['DELETE FROM mia_termos WHERE empresa_id = ? AND conversa_id = ?', empresa, c.id]);
+        // 20 termos por instrução: o D1 aceita no máximo 100 valores por comando (20 x 4 = 80).
+        for (let i = 0; i < c.termos.length; i += 20) {
+          const parte = c.termos.slice(i, i + 20);
+          comandos.push([`INSERT INTO mia_termos (empresa_id, conversa_id, termo, n) VALUES ${parte.map(() => '(?, ?, ?, ?)').join(', ')}`,
+            ...parte.flatMap((t) => [empresa, c.id, t.termo, t.n])]);
+        }
+      }
+      await lote(comandos);
+      return { criadas: conversas.length - existentes.size, atualizadas: existentes.size };
+    },
+
+    // Apaga até `maximo` conversas mais velhas que o dia limite (retenção). Devolve quantas.
+    async miaRetencaoAplicar(empresa, diaLimite, maximo = LIMITES.retencaoPorChamada) {
+      const velhas = `SELECT conversa_id FROM mia_conversas WHERE empresa_id = ? AND dia < ? ORDER BY dia, conversa_id LIMIT ?`;
+      const r = await lote([
+        [`DELETE FROM mia_termos WHERE empresa_id = ? AND conversa_id IN (${velhas})`, empresa, empresa, diaLimite, maximo],
+        [`DELETE FROM mia_conversas WHERE empresa_id = ? AND conversa_id IN (${velhas})`, empresa, empresa, diaLimite, maximo],
+      ]);
+      return r[1];
+    },
+    async miaContatoApagar(empresa, contatoHash) {
+      const dele = 'SELECT conversa_id FROM mia_conversas WHERE empresa_id = ? AND contato_hash = ?';
+      const r = await lote([
+        [`DELETE FROM mia_termos WHERE empresa_id = ? AND conversa_id IN (${dele})`, empresa, empresa, contatoHash],
+        ['DELETE FROM mia_conversas WHERE empresa_id = ? AND contato_hash = ?', empresa, contatoHash],
+      ]);
+      return r[1];
+    },
+
+    async miaFunil(empresa, periodo) {
+      const f = filtro(empresa, periodo);
+      const linhas = await listar(`SELECT c.desfecho, COUNT(*) AS n FROM mia_conversas c WHERE ${f.onde} GROUP BY c.desfecho`, ...f.args);
+      const por = Object.fromEntries(linhas.map((l) => [l.desfecho, l.n]));
+      const funil = { concluiu: por.concluiu ?? 0, desistiu: por.desistiu ?? 0, reclamou: por.reclamou ?? 0, emAndamento: por.em_andamento ?? 0 };
+      return { total: funil.concluiu + funil.desistiu + funil.reclamou + funil.emAndamento, ...funil };
+    },
+    async miaCanais(empresa, periodo) {
+      const f = filtro(empresa, periodo);
+      return (await listar(`SELECT c.canal, COUNT(*) AS total FROM mia_conversas c WHERE ${f.onde} GROUP BY c.canal ORDER BY total DESC, c.canal`, ...f.args))
+        .map((l) => ({ canal: l.canal, total: l.total }));
+    },
+    async miaSerie(empresa, periodo) {
+      const f = filtro(empresa, periodo);
+      return (await listar(`SELECT c.dia, COUNT(*) AS conversas, COALESCE(SUM(c.mensagens), 0) AS mensagens FROM mia_conversas c
+        WHERE ${f.onde} GROUP BY c.dia ORDER BY c.dia`, ...f.args)).map((l) => ({ dia: l.dia, conversas: l.conversas, mensagens: l.mensagens }));
+    },
+    // novos = contatos cuja primeira conversa de toda a base cai no período; recorrentes = os demais que falaram no período.
+    async miaUsuarios(empresa, periodo) {
+      const f = filtro(empresa, periodo);
+      const base = `SELECT c.contato_hash, COUNT(*) AS conversas, COALESCE(SUM(c.mensagens), 0) AS mensagens, MAX(c.contato_final) AS final,
+        (SELECT MIN(p.dia) FROM mia_conversas p WHERE p.empresa_id = c.empresa_id AND p.contato_hash = c.contato_hash) AS primeira
+        FROM mia_conversas c WHERE ${f.onde} GROUP BY c.contato_hash`;
+      const resumo = await obter(`SELECT COUNT(*) AS distintos, COALESCE(SUM(CASE WHEN primeira >= ? THEN 1 ELSE 0 END), 0) AS novos FROM (${base})`,
+        periodo.de, ...f.args);
+      const ranking = await listar(`${base} ORDER BY conversas DESC, mensagens DESC, c.contato_hash LIMIT ?`, ...f.args, LIMITES.rankingUsuarios);
+      return { distintos: resumo.distintos, novos: resumo.novos, recorrentes: resumo.distintos - resumo.novos,
+        ranking: ranking.map((l) => ({ contatoFinal: l.final ?? '', conversas: l.conversas, mensagens: l.mensagens })) };
+    },
+    async miaPalavras(empresa, periodo, limite = LIMITES.palavrasPadrao) {
+      const f = filtro(empresa, periodo);
+      return (await listar(`SELECT t.termo, SUM(t.n) AS total FROM mia_termos t
+        JOIN mia_conversas c ON c.empresa_id = t.empresa_id AND c.conversa_id = t.conversa_id
+        WHERE ${f.onde} GROUP BY t.termo ORDER BY total DESC, t.termo LIMIT ?`, ...f.args, limite)).map((l) => ({ termo: l.termo, total: l.total }));
+    },
+    // Ranking de motivos de um desfecho (desistiu ou reclamou). O motivo já vem na forma canônica (motivoCanonico).
+    async miaMotivos(empresa, periodo, desfecho) {
+      const f = filtro(empresa, { ...periodo, desfecho });
+      return (await listar(`SELECT c.motivo AS motivo, COUNT(*) AS total FROM mia_conversas c WHERE ${f.onde} AND c.motivo IS NOT NULL
+        GROUP BY c.motivo ORDER BY total DESC, c.motivo LIMIT 50`, ...f.args)).map((l) => ({ motivo: l.motivo, total: l.total }));
+    },
+    async miaConversasListar(empresa, periodo, { limite = LIMITES.paginaConversas, deslocamento = 0 } = {}) {
+      const f = filtro(empresa, periodo);
+      const { n } = await obter(`SELECT COUNT(*) AS n FROM mia_conversas c WHERE ${f.onde}`, ...f.args);
+      const linhas = await listar(`SELECT c.conversa_id, c.canal, c.inicio, c.fim, c.dia, c.mensagens, c.desfecho, c.motivo, c.resumo, c.contato_final
+        FROM mia_conversas c WHERE ${f.onde} ORDER BY c.inicio DESC, c.conversa_id LIMIT ? OFFSET ?`, ...f.args, limite, deslocamento);
+      return { total: n, itens: linhas.map(conversaDe) };
+    },
+
+    async miaAcaoCriar(empresa, { id, motivo, descricao, responsavel, criadaEm }) {
+      await gravar(`INSERT INTO mia_acoes (id, empresa_id, motivo, descricao, responsavel, status, criada_em) VALUES (?, ?, ?, ?, ?, 'aberta', ?)`,
+        id, empresa, motivo ?? null, descricao, responsavel ?? null, criadaEm);
+      return acaoDe(await obter(`SELECT ${COLUNAS_ACAO} FROM mia_acoes WHERE empresa_id = ? AND id = ?`, empresa, id));
+    },
+    async miaAcaoListar(empresa) {
+      return (await listar(`SELECT ${COLUNAS_ACAO} FROM mia_acoes WHERE empresa_id = ? ORDER BY CASE status WHEN 'aberta' THEN 0 ELSE 1 END, criada_em DESC, id`, empresa)).map(acaoDe);
+    },
+    async miaAcaoAtualizar(empresa, id, { descricao, motivo, responsavel, status, concluidaEm }) {
+      const atual = acaoDe(await obter(`SELECT ${COLUNAS_ACAO} FROM mia_acoes WHERE empresa_id = ? AND id = ?`, empresa, id));
+      if (!atual) return null;
+      const novo = { descricao: descricao ?? atual.descricao, motivo: motivo !== undefined ? motivo : atual.motivo,
+        responsavel: responsavel !== undefined ? responsavel : atual.responsavel, status: status ?? atual.status };
+      const concluida = novo.status === 'feita' ? (atual.status === 'feita' ? atual.concluidaEm : concluidaEm) : null;
+      await gravar(`UPDATE mia_acoes SET descricao = ?, motivo = ?, responsavel = ?, status = ?, concluida_em = ? WHERE empresa_id = ? AND id = ?`,
+        novo.descricao, novo.motivo, novo.responsavel, novo.status, concluida, empresa, id);
+      return { ...atual, ...novo, concluidaEm: concluida };
+    },
+    async miaAcaoContagem(empresa) {
+      const l = await listar('SELECT status, COUNT(*) AS n FROM mia_acoes WHERE empresa_id = ? GROUP BY status', empresa);
+      const por = Object.fromEntries(l.map((x) => [x.status, x.n]));
+      return { abertas: por.aberta ?? 0, feitas: por.feita ?? 0 };
+    },
+  };
+}

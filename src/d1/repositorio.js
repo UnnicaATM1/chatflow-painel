@@ -3,6 +3,7 @@ import { IDEMPOTENCIA_MAX_PADRAO, IDEMPOTENCIA_TTL_PADRAO_MS } from '../reposito
 import { prepararReservaSemeada } from '../reservas.js';
 import { FORMATOS_PADRAO, fusoDe, instanteNoFuso, minutosAbsolutos, parede, validarFormatos } from '../tempo.js';
 import { operacoesAcessoSql, idDeWorkspace } from '../acesso.js';
+import { operacoesMiaSql } from '../mia-sql.js';
 import { operacoesUsuariosD1 } from './usuarios.js';
 
 const MODULOS = { reservas: true, conhecimento: true };
@@ -535,7 +536,13 @@ export function criarStoreD1(env, { plat = plataformaWeb(), sink, fuso = env.CHA
       obter: (sql, ...args) => preparar(sql, ...args).first(), listar,
       gravar: async (sql, ...args) => (await preparar(sql, ...args).run()).meta.changes, p: plat,
     });
-    const store = { plat, ...leituras, ...operacoesUsuariosD1(db, plat), ...acesso, transacao };
+    // MIA (feature 008): tabelas próprias (0010), fora da revisão global como o acesso. Vários comandos vão num db.batch (atômico).
+    const mia = operacoesMiaSql({
+      obter: (sql, ...args) => preparar(sql, ...args).first(), listar,
+      gravar: async (sql, ...args) => (await preparar(sql, ...args).run()).meta.changes,
+      lote: async (comandos) => (await db.batch(comandos.map(([sql, ...args]) => preparar(sql, ...args)))).map((r) => r.meta.changes),
+    });
+    const store = { plat, ...leituras, ...operacoesUsuariosD1(db, plat), ...acesso, ...mia, transacao };
     for (const nome of Object.keys(escritas)) {
       store[nome] = (...args) => transacao((interno) => interno[nome](...args));
     }

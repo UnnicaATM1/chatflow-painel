@@ -19,6 +19,7 @@ import { conferirSenha, ehAdm } from './usuarios.js';
 import { podeFazer } from './permissoes.js';
 import { rotaLogin, rotasSessao } from './rotas-sessao.js';
 import { rotasUsuarios } from './rotas-usuarios.js';
+import { rotasMia } from './rotas-mia.js';
 import { rotasAcessoPublicas, rotasAcessoAutenticadas, PREFIXO_SESSAO_ACESSO, COOKIE_ACESSO } from './rotas-acesso.js';
 import { mailerNulo } from './mailer.js';
 
@@ -466,9 +467,9 @@ export async function tratar(req, ctx) {
       return resp(403, { erro: 'esta chave só acessa a própria empresa' });
     }
 
-    Object.assign(rota, { auth, papel, partes, idDe, doUsuario, pode, senhaDoUsuarioConfere, ator: quem(req, papel, auth) });
+    Object.assign(rota, { auth, papel, partes, idDe, doUsuario, pode, senhaDoUsuarioConfere, reautenticado, exigirReautenticacao, ator: quem(req, papel, auth) });
     // Sessão do usuário e gestão de usuários (src/rotas-sessao.js e src/rotas-usuarios.js)
-    const respSessao = (await rotasSessao(rota)) || (await rotasUsuarios(rota)) || (await rotasAcessoAutenticadas(rota));
+    const respSessao = (await rotasSessao(rota)) || (await rotasUsuarios(rota)) || (await rotasAcessoAutenticadas(rota)) || (await rotasMia(rota)); // MIA: módulo opcional, só /empresas/:id/mia/*
     if (respSessao) return respSessao;
     // GET /historico/excluidas: resumo das empresas excluídas (o instantâneo completo fica gravado no histórico)
     if (partes[0] === 'historico' && partes[1] === 'excluidas' && partes.length === 2 && req.metodo === 'GET') {
