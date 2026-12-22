@@ -1,10 +1,10 @@
 # MIA: Modo Inteligente de Análise de conversas
 
-Módulo opcional, por empresa. Sem ele ligado, nada muda: as rotas respondem 404 e a aba não aparece (o ADM sempre vê a aba para poder ligar).
+Módulo opcional, por empresa. Sem ele ligado, nada muda: as rotas respondem 404 e a aba MIA não aparece, nem para o ADM.
 
 ## Ligar
 
-Painel > empresa > aba **MIA** (só ADM) > **Ligar MIA**. Escolha por quanto tempo guardar as conversas (30 a 730 dias, padrão 180). Desligar mantém os dados até vencerem.
+Painel > empresa > **Configuração** > **Recursos desta empresa** > caixinha **MIA, análise de conversas** (só ADM), igual a Reservas e Base de conhecimento. Ligada, aparece a aba **MIA**, onde o ADM ajusta por quanto tempo guardar as conversas (30 a 730 dias, padrão 180) em **Ajustes da MIA**. Desligar mantém os dados até vencerem.
 
 ## Como o NicoChat envia os dados
 
