@@ -84,26 +84,24 @@
 
   function Selo(p) { return h('span', { className: 'mia-selo ' + p.desfecho }, DESFECHOS[p.desfecho] || p.desfecho); }
 
-  // Painel do ADM: liga e desliga o módulo da empresa (pede a senha se a sessão exigir, como nas outras telas sensíveis).
-  function Liberacao(p) {
+  // Ajustes da MIA (só ADM), dentro da aba MIA: por quantos dias guardar as conversas. Ligar e desligar fica em Configuração.
+  function AjustesMia(p) {
     var sr = useState(String(p.estado.retencaoDias || 180)), ret = sr[0], setRet = sr[1];
     var sm = useState(''), msg = sm[0], setMsg = sm[1];
-    function salvar(ativo) {
+    function salvar() {
       setMsg('');
-      p.api(p.token, 'PUT', caminho(p.empresa, 'acesso'), { ativo: ativo, retencaoDias: Number(ret) })
-        .then(function (r) { p.aoMudar(r); setMsg(ativo ? 'MIA ligada para esta empresa.' : 'MIA desligada. Os dados ficam guardados até vencerem.'); })
+      p.api(p.token, 'PUT', caminho(p.empresa, 'acesso'), { ativo: true, retencaoDias: Number(ret) })
+        .then(function (r) { p.aoMudar(r); setMsg('Salvo.'); })
         .catch(function (e) { setMsg(e.message); });
     }
     return h('section', { className: 'painel k1-stack' },
-      h('h2', null, 'MIA nesta empresa'),
-      h('div', { className: 'rotulo' }, p.estado.ativo ? 'Ligada' : 'Desligada'),
+      h('h2', null, 'Ajustes da MIA'),
       h('div', { className: 'k1-row' },
-        h('label', null, 'Guardar conversas por ', h('select', { className: 'mia-campo', value: ret, onChange: function (e) { setRet(e.target.value); } },
+        h('label', null, 'Guardar conversas por ', h('select', { className: 'mia-campo', value: ret, onChange: function (e) { setRet(e.target.value); setMsg(''); } },
           [30, 60, 90, 180, 365, 730].map(function (d) { return h('option', { key: d, value: String(d) }, d + ' dias'); }))),
-        h(K.Button, { variant: 'primary', onClick: function () { salvar(true); } }, p.estado.ativo ? 'Salvar' : 'Ligar MIA'),
-        p.estado.ativo && h(K.Button, { variant: 'secondary', onClick: function () { salvar(false); } }, 'Desligar')),
-      h('div', { className: 'rotulo' }, 'O módulo só existe para as empresas em que você ligar. Telefones nunca são guardados inteiros.'),
-      msg && h('div', { role: 'status', className: /ligada|desligada/i.test(msg) ? 'rotulo' : 'erro' }, msg));
+        h(K.Button, { variant: 'primary', onClick: salvar }, 'Salvar')),
+      h('div', { className: 'rotulo' }, 'Conversas mais antigas são apagadas sozinhas. Telefones nunca são guardados inteiros. Para desligar a MIA, use Configuração.'),
+      msg && h('div', { role: 'status', className: msg === 'Salvo.' ? 'rotulo' : 'erro' }, msg));
   }
 
   function Acoes(p) {
@@ -275,23 +273,34 @@
     if (!estado) return h('div', { className: 'rotulo', role: 'status' }, 'Carregando…');
     var nivel = p.ehAdm ? 'adm' : (p.papel === 'equipe' ? 'equipe' : 'gestor');
     return h('div', { className: 'k1-stack' },
+      p.ehAdm && estado.ativo && h(AjustesMia, { empresa: p.empresa, token: p.token, api: p.api, estado: estado, aoMudar: function (novo) { setEstado(novo); } }),
       estado.ativo
         ? h(Analise, { empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel })
         : h(K.EmptyState, null, p.ehAdm ? 'A MIA está desligada nesta empresa. Ligue em Configuração, em "MIA nesta empresa".' : 'A MIA não está liberada para esta empresa.'));
   }
 
-  // Interruptor por empresa, usado em Configuração (só ADM). Props: empresa, token, api, aoMudar(ativo).
+  // Caixinha "MIA" em Configuração > Recursos desta empresa (só ADM), no mesmo formato de Reservas e Base de conhecimento.
+  // Props: empresa, token, api, aoMudar(ativo).
   function Interruptor(p) {
-    injetarCss();
     var se = useState(null), estado = se[0], setEstado = se[1];
+    var sm = useState(''), msg = sm[0], setMsg = sm[1];
     useEffect(function () {
       var vivo = true;
-      setEstado(null);
+      setEstado(null); setMsg('');
       p.api(p.token, 'GET', caminho(p.empresa, 'estado')).then(function (r) { if (vivo) setEstado(r); }).catch(function () { if (vivo) setEstado({ ativo: false, retencaoDias: 180 }); });
       return function () { vivo = false; };
     }, [p.empresa, p.token]);
-    if (!estado) return h('div', { className: 'rotulo', role: 'status' }, 'Carregando a MIA…');
-    return h(Liberacao, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, estado: estado, aoMudar: function (novo) { setEstado(novo); if (p.aoMudar) p.aoMudar(Boolean(novo.ativo)); } });
+    function mudar(ativo) {
+      setMsg('Salvando…');
+      p.api(p.token, 'PUT', caminho(p.empresa, 'acesso'), { ativo: ativo, retencaoDias: Number(estado.retencaoDias) || 180 })
+        .then(function (r) { setEstado(r); setMsg(ativo ? 'MIA ligada para esta empresa.' : 'MIA desligada. Os dados ficam guardados até vencerem.'); if (p.aoMudar) p.aoMudar(Boolean(r.ativo)); })
+        .catch(function (e) { setMsg(e.message); });
+    }
+    return h('div', { className: 'k1-stack' },
+      h('label', { className: 'k1-row', style: { alignItems: 'flex-start', gap: 10, flexWrap: 'nowrap' } },
+        h('input', { type: 'checkbox', checked: Boolean(estado && estado.ativo), disabled: !estado, style: { marginTop: 4 }, onChange: function (e) { mudar(e.target.checked); } }),
+        h('span', null, h('b', null, 'MIA, análise de conversas'), h('br'), h('span', { style: { color: 'var(--ink-muted)', fontSize: 13 } }, 'Dashboards, palavras mais faladas, funil e motivos de desistência e reclamação, com ações de melhoria. Ligada, aparece a aba MIA, onde ficam os ajustes.'))),
+      msg && h('div', { className: /ligada|desligada|Salvando/i.test(msg) ? 'rotulo' : 'erro', role: 'status' }, msg));
   }
 
   window.ChatFlowMia = { Tela: Tela, Interruptor: Interruptor };

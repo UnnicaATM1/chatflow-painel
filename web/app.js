@@ -782,6 +782,7 @@
       h('div', { className: 'rotulo' }, 'Recursos desta empresa'),
       opcao('reservas', 'Reservas e mapa de mesas', 'Para negócios com mesas. Desligado, somem as abas Reservas e Mapa de mesas e a API deixa de oferecer disponibilidade e reservas.'),
       opcao('conhecimento', 'Base de conhecimento', 'Tabelas de preços, textos e documentos que o sistema de conversa lê pela API.'),
+      p.ehAdm && window.ChatFlowMia && h(window.ChatFlowMia.Interruptor, { empresa: p.empresa, token: p.token, api: api, aoMudar: p.aoMiaMudar }),
       h('div', { style: { color: 'var(--ink-muted)', fontSize: 12 } }, 'Desligar um recurso não apaga nada: os dados ficam guardados e voltam quando ele for ligado de novo.'),
       msg && h('div', { className: msg === 'Salvo.' || msg === 'Salvando…' ? 'rotulo' : 'erro', role: 'status' }, msg));
   }
@@ -925,8 +926,7 @@
       h(ConfigurarFormatos),
       est && h(NomeEmpresa, { key: est.nome, nome: est.nome, token: p.token, empresa: p.empresa, aoRenomear: p.aoRenomear }),
       est && p.podeMembros && workspaceId && h(MembrosEmpresa, { key: workspaceId, token: p.token, empresa: p.empresa, empresas: p.empresas, workspaceId: workspaceId, ehAdm: p.ehAdm }),
-      est && h(RecursosEmpresa, { modulos: est.modulos || SEM_MODULOS, token: p.token, empresa: p.empresa, aoMudar: function () { carregar(); p.aoRenomear(); } }),
-      est && p.ehAdm && window.ChatFlowMia && h(window.ChatFlowMia.Interruptor, { empresa: p.empresa, token: p.token, api: api, aoMudar: p.aoMiaMudar }),
+      est && h(RecursosEmpresa, { modulos: est.modulos || SEM_MODULOS, token: p.token, empresa: p.empresa, ehAdm: p.ehAdm, aoMiaMudar: p.aoMiaMudar, aoMudar: function () { carregar(); p.aoRenomear(); } }),
       erro && h('div', { className: 'erro', role: 'alert' }, erro),
       reservasOn && est.ambientes.length === 0 && h(K.EmptyState, null, 'Nenhum ambiente cadastrado. Crie o primeiro abaixo para poder cadastrar mesas e receber reservas.'),
       reservasOn && est.ambientes.map(function (a) {
