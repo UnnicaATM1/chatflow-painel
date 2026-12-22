@@ -13,6 +13,7 @@ const WEB_DIR = fileURLToPath(new URL('../../web', import.meta.url));
 const ESTATICOS = {
   'index.html': 'text/html; charset=utf-8',
   'app.js': 'text/javascript; charset=utf-8',
+  'mia.js': 'text/javascript; charset=utf-8',
   'config.js': 'text/javascript; charset=utf-8',
   'bundle.js': 'text/javascript; charset=utf-8',
   'bundle.css': 'text/css; charset=utf-8',

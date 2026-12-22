@@ -1084,9 +1084,9 @@
           msg.texto || (estourou.length ? 'Reduza o texto dos campos em vermelho para salvar.' : alterados.length ? alterados.length + ' campo(s) com alteração não salva' : ''))));
   }
 
-  var ROTULO = { criada: 'Criada', editada: 'Editada', cancelada: 'Cancelada', reativada: 'Reativada', desfeita: 'Desfeita', chave_gerada: 'Chave gerada', chave_revogada: 'Chave revogada', excluida: 'Excluída', exclusao_negada: 'Exclusão negada', criado: 'Cadastrado', editado: 'Editado', removido: 'Removido', senha_criada: 'Senha criada', convite_reemitido: 'Código de convite gerado', nicochat_vinculado: 'Vínculo com o NicoChat', senha_redefinida: 'Senha redefinida' };
+  var ROTULO = { mia_ligada: 'MIA ligada', mia_desligada: 'MIA desligada', acao_criada: 'Ação de melhoria criada', acao_concluida: 'Ação de melhoria concluída', acao_reaberta: 'Ação de melhoria reaberta', contato_apagado: 'Contato apagado (LGPD)', criada: 'Criada', editada: 'Editada', cancelada: 'Cancelada', reativada: 'Reativada', desfeita: 'Desfeita', chave_gerada: 'Chave gerada', chave_revogada: 'Chave revogada', excluida: 'Excluída', exclusao_negada: 'Exclusão negada', criado: 'Cadastrado', editado: 'Editado', removido: 'Removido', senha_criada: 'Senha criada', convite_reemitido: 'Código de convite gerado', nicochat_vinculado: 'Vínculo com o NicoChat', senha_redefinida: 'Senha redefinida' };
   function objeto(e) {
-    return e.entidade === 'reserva' ? 'Reserva #' + e.entidadeId : e.entidade === 'mesa' ? 'Mesa ' + e.entidadeId : e.entidade === 'empresa' ? 'Empresa' : e.entidade === 'conhecimento' ? 'Conhecimento #' + e.entidadeId : e.entidade === 'ambiente' ? 'Ambiente ' + e.entidadeId : e.entidade === 'api' ? 'Chave da API' : e.entidade === 'membro' ? 'Membro' : e.entidade === 'empresa' ? 'Empresa' : 'Agente · ' + e.entidadeId;
+    return e.entidade === 'reserva' ? 'Reserva #' + e.entidadeId : e.entidade === 'mesa' ? 'Mesa ' + e.entidadeId : e.entidade === 'empresa' ? 'Empresa' : e.entidade === 'conhecimento' ? 'Conhecimento #' + e.entidadeId : e.entidade === 'ambiente' ? 'Ambiente ' + e.entidadeId : e.entidade === 'api' ? 'Chave da API' : e.entidade === 'membro' ? 'Membro' : e.entidade === 'mia' ? 'MIA' : e.entidade === 'empresa' ? 'Empresa' : 'Agente · ' + e.entidadeId;
   }
   var PAPEL = { chat: 'Chat do agente', cliente: 'Equipe da empresa', integracao: 'Equipe de integração', equipe: 'Equipe', gestor: 'Gestor', adm: 'ADM', admin: 'Gestor', superadmin: 'ADM' };
   function mudancas(e, fmt) {
@@ -1101,6 +1101,12 @@
       return s && s.length > 80 ? s.slice(0, 77) + '…"' : s;
     }
     return ks.map(function (k) { return k + ': ' + (e.antes && k in e.antes ? curto(k, e.antes[k]) : '—') + ' → ' + curto(k, e.depois[k]); }).join(' · ');
+  }
+
+  // MIA (feature 008): tela opcional em web/mia.js. A ponte entrega a api() e o formatador de datas da empresa.
+  function Mia(p) {
+    var fmt = R.useContext(Formato);
+    return h(window.ChatFlowMia.Tela, { empresa: p.empresa, token: p.token, api: api, fmt: fmt, ehAdm: p.ehAdm, papel: p.papel });
   }
 
   function Historico(p) {
@@ -1855,6 +1861,7 @@
     var sl = useState(null), empresas = sl[0], setEmpresas = sl[1];
     var sa = useState(null), empresa = sa[0], setEmpresa = sa[1];
     var sb = useState('Workspace'), aba = sb[0], setAba = sb[1];
+    var smi = useState({}), miaPorEmpresa = smi[0], setMiaPorEmpresa = smi[1]; // empresa -> MIA ligada? (aba só aparece quando sim; o ADM sempre vê)
     var si = useState(null), eu = si[0], setEu = si[1]; // { papel, nome, ... } vindo do servidor; null enquanto carrega
     var sx = useState(false), cfgLiberada = sx[0], setCfgLiberada = sx[1];
     var sam = useState({ ambiente: 'producao' }), amb = sam[0], setAmb = sam[1]; // vindo de GET /api/ambiente
@@ -1873,6 +1880,13 @@
     }, [token]);
     var papelEu = eu ? eu.papel : null;
     var ehAdm = papelEu === 'adm' || papelEu === 'integracao';
+    useEffect(function () {
+      if (!token || !empresa || !eu || !window.ChatFlowMia) return;
+      var vivo = true;
+      api(token, 'GET', '/empresas/' + encodeURIComponent(empresa) + '/mia/estado')
+        .then(function (r) { if (vivo) setMiaPorEmpresa(function (m) { var n = Object.assign({}, m); n[empresa] = Boolean(r.ativo); return n; }); }).catch(function () {});
+      return function () { vivo = false; };
+    }, [token, empresa, eu]);
     var sessaoUsuario = Boolean(eu && eu.id);
     useEffect(function () {
       if (!token) return;
@@ -1907,9 +1921,9 @@
             h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')))));
     }
     var modAtual = (empresas.filter(function (l) { return l.id === empresa; })[0] || {}).modulos || { reservas: true, conhecimento: true };
-    var abas = [].concat(modAtual.reservas ? ['Workspace', 'Mapa de mesas'] : [], ['Configuração', 'Agentes'], modAtual.conhecimento ? ['Conhecimento'] : [], (ehAdm ? ['API'] : []), (papelEu && papelEu !== 'equipe' ? ['Histórico'] : []), (ehAdm ? ['Usuários'] : []), (ehAdm && !PARAMS_ACESSO ? ['Workspaces'] : []));
+    var abas = [].concat(modAtual.reservas ? ['Workspace', 'Mapa de mesas'] : [], ['Configuração', 'Agentes'], modAtual.conhecimento ? ['Conhecimento'] : [], (ehAdm ? ['API'] : []), (papelEu && papelEu !== 'equipe' ? ['Histórico'] : []), (ehAdm ? ['Usuários'] : []), (ehAdm && !PARAMS_ACESSO ? ['Workspaces'] : []), (window.ChatFlowMia && (ehAdm || miaPorEmpresa[empresa]) ? ['MIA'] : []));
     var abaAtual = abas.indexOf(aba) >= 0 ? aba : abas[0];
-    var tela = abaAtual === 'Workspace' ? Reservas : abaAtual === 'Mapa de mesas' ? Mapa : abaAtual === 'Configuração' ? Configuracao : abaAtual === 'Histórico' ? Historico : abaAtual === 'API' ? ApiEmpresa : abaAtual === 'Usuários' ? Usuarios : abaAtual === 'Workspaces' ? Workspaces : abaAtual === 'Conhecimento' ? Conhecimento : Agentes;
+    var tela = abaAtual === 'Workspace' ? Reservas : abaAtual === 'Mapa de mesas' ? Mapa : abaAtual === 'Configuração' ? Configuracao : abaAtual === 'Histórico' ? Historico : abaAtual === 'API' ? ApiEmpresa : abaAtual === 'Usuários' ? Usuarios : abaAtual === 'Workspaces' ? Workspaces : abaAtual === 'Conhecimento' ? Conhecimento : abaAtual === 'MIA' ? Mia : Agentes;
     return comTarja(h('div', null,
       h(TopoComTema, { logoSrc: 'logo-chatflow.png', brandSub: 'Painel', unit: nome, modules: modAtual.reservas ? ['Atendimento', 'Estrutura de Negócio'] : ['Atendimento'], active: modAtual.reservas && ['Workspace', 'Mapa de mesas', 'Configuração'].indexOf(abaAtual) >= 0 ? 'Estrutura de Negócio' : 'Atendimento', user: (eu && eu.nome) || lerOperador() || 'Equipe', initials: ((eu && eu.nome) || lerOperador() || 'EQ').slice(0, 2).toUpperCase() }),
       h(K.Tabs, { items: abas, value: abaAtual, onChange: setAba }),

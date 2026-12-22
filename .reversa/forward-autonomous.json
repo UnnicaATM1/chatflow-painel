@@ -1,0 +1,24 @@
+{
+  "schema-version": 1,
+  "started-at": "2026-12-22T16:41:56Z",
+  "status": "running",
+  "answers": {
+    "target": "sync",
+    "doubts": "file",
+    "optional-stages": false,
+    "on-failure": "stop"
+  },
+  "queue": [
+    {
+      "item": "008-mia-modo-inteligente-analise",
+      "feature-dir": "_reversa_forward/008-mia-modo-inteligente-analise",
+      "status": "running",
+      "last-stage": "plan+to-do",
+      "note": "Módulo MIA (Modo Inteligente de Análise de conversas), aditivo e liberado por empresa"
+    }
+  ],
+  "warnings": [
+    "Trabalho na worktree chatflow-task013, branch feature-008-mia (a pasta Chat Flow Painel está desatualizada). A política de edição lida é a de Chat Flow Painel/.reversa/reversa-config.json (a worktree não tem cópia e eu não a crio).",
+    "db/postgres/migrations/** não está em allowedPaths: migração Postgres da MIA fica bloqueada até o usuário liberar o glob."
+  ]
+}

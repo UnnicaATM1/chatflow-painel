@@ -1,0 +1,285 @@
+'use strict';
+
+// MIA (feature 008): tela de análise de conversas. Carregada antes de app.js; expõe window.ChatFlowMia.Tela.
+// Só aparece para quem tem o módulo liberado (o ADM sempre vê a aba, para ligar). Nenhum texto de conversa é montado como HTML:
+// tudo passa pelo React (escapado). Gráficos em SVG usando as variáveis do tema (claro e escuro).
+(function () {
+  var R = window.React, h = R.createElement, K = window.ChatFlow;
+  var useState = R.useState, useEffect = R.useEffect;
+
+  var CSS = [
+    '.mia-grade { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }',
+    '.mia-duas { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }',
+    '.mia-kpi { background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--radius-xl); padding: var(--space-3); }',
+    '.mia-kpi b { display: block; font-size: 28px; line-height: 34px; color: var(--ink); }',
+    '.mia-kpi span { font-size: 12px; color: var(--ink-muted); }',
+    '.mia-barra { display: grid; grid-template-columns: minmax(80px, 38%) 1fr auto; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; }',
+    '.mia-barra .trilho { background: var(--surface-sunken); border-radius: 6px; height: 12px; overflow: hidden; }',
+    '.mia-barra .preenche { height: 12px; border-radius: 6px; background: var(--brand-500); }',
+    '.mia-barra.acento .preenche { background: var(--accent-500); }',
+    '.mia-barra.perigo .preenche { background: var(--danger); }',
+    '.mia-barra .nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }',
+    '.mia-tabela { width: 100%; border-collapse: collapse; font-size: 13px; }',
+    '.mia-tabela th, .mia-tabela td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }',
+    '.mia-campo { background: var(--surface-card); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 8px; font: inherit; }',
+    '.mia-selo { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 12px; background: var(--surface-sunken); color: var(--ink); border: 1px solid var(--border); }',
+    '.mia-selo.concluiu { color: var(--col-encerrado-fg); background: var(--col-encerrado-bg); }',
+    '.mia-selo.desistiu { color: var(--col-pendente-fg); background: var(--col-pendente-bg); }',
+    '.mia-selo.reclamou { color: var(--danger); }',
+    '.mia-selo.em_andamento { color: var(--col-andamento-fg); background: var(--col-andamento-bg); }',
+  ].join('\n');
+  function injetarCss() {
+    if (document.getElementById('mia-css')) return;
+    var s = document.createElement('style'); s.id = 'mia-css'; s.textContent = CSS; document.head.appendChild(s);
+  }
+
+  var DESFECHOS = { concluiu: 'Concluiu', desistiu: 'Desistiu', reclamou: 'Reclamou', em_andamento: 'Em andamento' };
+  var CANAIS = { whatsapp: 'WhatsApp', instagram: 'Instagram', messenger: 'Messenger', web: 'Site', outro: 'Outro' };
+  var PERIODOS = [['7 dias', 7], ['30 dias', 30], ['90 dias', 90]];
+  var rotuloCanal = function (c) { return CANAIS[c] || c; };
+
+  function dois(n) { return String(n).padStart(2, '0'); }
+  function dataIso(d) { return d.getFullYear() + '-' + dois(d.getMonth() + 1) + '-' + dois(d.getDate()); }
+  function intervalo(dias) {
+    var fim = new Date(); var ini = new Date(); ini.setDate(ini.getDate() - (dias - 1));
+    return { de: dataIso(ini), ate: dataIso(fim) };
+  }
+  function pct(n) { return String(n).replace('.', ',') + '%'; }
+  function caminho(empresa, rota, params) {
+    var q = Object.keys(params || {}).filter(function (k) { return params[k] !== undefined && params[k] !== ''; })
+      .map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]); }).join('&');
+    return '/empresas/' + encodeURIComponent(empresa) + '/mia/' + rota + (q ? '?' + q : '');
+  }
+
+  function Cartao(p) { return h('div', { className: 'mia-kpi' }, h('b', null, p.valor), h('span', null, p.rotulo)); }
+
+  // Lista de barras horizontais (palavras, canais, motivos). itens: [{ nome, valor }]
+  function Barras(p) {
+    var max = Math.max.apply(null, [1].concat(p.itens.map(function (i) { return i.valor; })));
+    if (!p.itens.length) return h(K.EmptyState, null, p.vazio || 'Sem dados no período.');
+    return h('div', { role: 'list' }, p.itens.map(function (i) {
+      return h('div', { key: i.nome, role: 'listitem', className: 'mia-barra ' + (p.tom || '') },
+        h('span', { className: 'nome', title: i.nome }, i.nome),
+        h('span', { className: 'trilho' }, h('span', { className: 'preenche', style: { display: 'block', width: Math.max(2, Math.round((i.valor / max) * 100)) + '%' } })),
+        h('span', { className: 'mono' }, i.valor));
+    }));
+  }
+
+  // Conversas por dia (barras em SVG).
+  function Serie(p) {
+    var dados = p.dados, W = 640, H = 140, base = H - 22;
+    var max = Math.max.apply(null, [1].concat(dados.map(function (d) { return d.conversas; })));
+    var largura = W / Math.max(dados.length, 1);
+    var passo = Math.max(1, Math.ceil(dados.length / 8));
+    if (!dados.some(function (d) { return d.conversas > 0; })) return h(K.EmptyState, null, 'Nenhuma conversa no período.');
+    return h('svg', { viewBox: '0 0 ' + W + ' ' + H, width: '100%', role: 'img', 'aria-label': 'Conversas por dia', style: { maxHeight: 180 } },
+      h('line', { x1: 0, x2: W, y1: base, y2: base, stroke: 'var(--border-strong)' }),
+      dados.map(function (d, i) {
+        var alt = Math.round((d.conversas / max) * (base - 8));
+        return h('g', { key: d.dia },
+          h('rect', { x: i * largura + 1, y: base - alt, width: Math.max(largura - 2, 1), height: alt, rx: 2, fill: 'var(--brand-500)' }, h('title', null, p.fmt.data(d.dia) + ': ' + d.conversas + ' conversas, ' + d.mensagens + ' mensagens')),
+          i % passo === 0 && h('text', { x: i * largura + largura / 2, y: H - 6, textAnchor: 'middle', fontSize: 10, fill: 'var(--ink-muted)' }, d.dia.slice(8) + '/' + d.dia.slice(5, 7)));
+      }));
+  }
+
+  function Selo(p) { return h('span', { className: 'mia-selo ' + p.desfecho }, DESFECHOS[p.desfecho] || p.desfecho); }
+
+  // Painel do ADM: liga e desliga o módulo da empresa (pede a senha se a sessão exigir, como nas outras telas sensíveis).
+  function Liberacao(p) {
+    var sr = useState(String(p.estado.retencaoDias || 180)), ret = sr[0], setRet = sr[1];
+    var sm = useState(''), msg = sm[0], setMsg = sm[1];
+    function salvar(ativo) {
+      setMsg('');
+      p.api(p.token, 'PUT', caminho(p.empresa, 'acesso'), { ativo: ativo, retencaoDias: Number(ret) })
+        .then(function (r) { p.aoMudar(r); setMsg(ativo ? 'MIA ligada para esta empresa.' : 'MIA desligada. Os dados ficam guardados até vencerem.'); })
+        .catch(function (e) { setMsg(e.message); });
+    }
+    return h('section', { className: 'painel k1-stack' },
+      h('h2', null, 'Liberação da MIA'),
+      h('div', { className: 'rotulo' }, p.estado.ativo ? 'Ligada' : 'Desligada'),
+      h('div', { className: 'k1-row' },
+        h('label', null, 'Guardar conversas por ', h('select', { className: 'mia-campo', value: ret, onChange: function (e) { setRet(e.target.value); } },
+          [30, 60, 90, 180, 365, 730].map(function (d) { return h('option', { key: d, value: String(d) }, d + ' dias'); }))),
+        h(K.Button, { variant: 'primary', onClick: function () { salvar(true); } }, p.estado.ativo ? 'Salvar' : 'Ligar MIA'),
+        p.estado.ativo && h(K.Button, { variant: 'secondary', onClick: function () { salvar(false); } }, 'Desligar')),
+      h('div', { className: 'rotulo' }, 'O módulo só existe para as empresas em que você ligar. Telefones nunca são guardados inteiros.'),
+      msg && h('div', { role: 'status', className: /ligada|desligada/i.test(msg) ? 'rotulo' : 'erro' }, msg));
+  }
+
+  function Acoes(p) {
+    var sl = useState(null), lista = sl[0], setLista = sl[1];
+    var st = useState(p.sugestao || ''), texto = st[0], setTexto = st[1];
+    var sm = useState(''), msg = sm[0], setMsg = sm[1];
+    var sr = useState(0), recarga = sr[0], setRecarga = sr[1];
+    useEffect(function () { setTexto(p.sugestao || ''); }, [p.sugestao]);
+    useEffect(function () {
+      var vivo = true;
+      p.api(p.token, 'GET', caminho(p.empresa, 'acoes')).then(function (r) { if (vivo) setLista(r.acoes); }).catch(function (e) { if (vivo) setMsg(e.message); });
+      return function () { vivo = false; };
+    }, [p.empresa, p.token, recarga]);
+    function criar() {
+      if (!texto.trim()) return;
+      p.api(p.token, 'POST', caminho(p.empresa, 'acoes'), { descricao: texto, motivo: p.motivo || undefined })
+        .then(function () { setTexto(''); setMsg(''); setRecarga(recarga + 1); p.aoMudar(); }).catch(function (e) { setMsg(e.message); });
+    }
+    function alternar(a) {
+      p.api(p.token, 'PATCH', caminho(p.empresa, 'acoes/' + encodeURIComponent(a.id)), { status: a.status === 'feita' ? 'aberta' : 'feita' })
+        .then(function () { setRecarga(recarga + 1); p.aoMudar(); }).catch(function (e) { setMsg(e.message); });
+    }
+    return h('section', { className: 'painel k1-stack' },
+      h('h2', null, 'Ações de melhoria'),
+      h('div', { className: 'k1-row' },
+        h('input', { className: 'mia-campo', style: { flex: '1 1 280px' }, maxLength: 500, placeholder: 'O que vamos melhorar no atendimento?', value: texto, 'aria-label': 'Nova ação de melhoria', onChange: function (e) { setTexto(e.target.value); } }),
+        h(K.Button, { variant: 'primary', onClick: criar }, 'Criar ação')),
+      p.motivo && h('div', { className: 'rotulo' }, 'Ligada ao motivo: ' + p.motivo),
+      msg && h('div', { role: 'status', className: 'erro' }, msg),
+      lista && lista.length === 0 && h(K.EmptyState, null, 'Nenhuma ação criada ainda. Escolha um motivo acima para começar.'),
+      lista && lista.length > 0 && h('table', { className: 'mia-tabela' },
+        h('tbody', null, lista.map(function (a) {
+          return h('tr', { key: a.id },
+            h('td', { style: { width: 28 } }, h('input', { type: 'checkbox', checked: a.status === 'feita', 'aria-label': 'Marcar como feita', onChange: function () { alternar(a); } })),
+            h('td', { style: a.status === 'feita' ? { textDecoration: 'line-through', color: 'var(--ink-muted)' } : null }, a.descricao),
+            h('td', { className: 'rotulo' }, a.motivo || ''));
+        }))));
+  }
+
+  function Conversas(p) {
+    var sl = useState(null), r = sl[0], setR = sl[1];
+    var sp = useState(1), pagina = sp[0], setPagina = sp[1];
+    var sf = useState(''), filtro = sf[0], setFiltro = sf[1];
+    useEffect(function () { setPagina(1); }, [p.de, p.ate, p.canal, filtro, p.empresa]);
+    useEffect(function () {
+      var vivo = true;
+      p.api(p.token, 'GET', caminho(p.empresa, 'conversas', { de: p.de, ate: p.ate, canal: p.canal, desfecho: filtro, pagina: pagina }))
+        .then(function (x) { if (vivo) setR(x); }).catch(function () { if (vivo) setR({ total: 0, itens: [], porPagina: 50 }); });
+      return function () { vivo = false; };
+    }, [p.empresa, p.token, p.de, p.ate, p.canal, filtro, pagina]);
+    var paginas = r ? Math.max(1, Math.ceil(r.total / r.porPagina)) : 1;
+    return h('section', { className: 'painel k1-stack' },
+      h('div', { className: 'k1-row' }, h('h2', { style: { margin: 0 } }, 'Histórico das conversas'),
+        h('select', { className: 'mia-campo', value: filtro, 'aria-label': 'Filtrar por resultado', onChange: function (e) { setFiltro(e.target.value); } },
+          [h('option', { key: '', value: '' }, 'Todos os resultados')].concat(Object.keys(DESFECHOS).map(function (d) { return h('option', { key: d, value: d }, DESFECHOS[d]); })))),
+      r && r.itens.length === 0 && h(K.EmptyState, null, 'Nenhuma conversa neste filtro.'),
+      r && r.itens.length > 0 && h('div', { style: { overflowX: 'auto' } }, h('table', { className: 'mia-tabela' },
+        h('thead', null, h('tr', null, ['Quando', 'Canal', 'Contato', 'Msgs', 'Resultado', 'Motivo e resumo'].map(function (c) { return h('th', { key: c }, c); }))),
+        h('tbody', null, r.itens.map(function (c) {
+          return h('tr', { key: c.id },
+            h('td', { className: 'mono' }, p.fmt.instante(c.inicio)), h('td', null, rotuloCanal(c.canal)), h('td', { className: 'mono' }, c.contato),
+            h('td', { className: 'mono' }, c.mensagens), h('td', null, h(Selo, { desfecho: c.desfecho })),
+            h('td', null, (c.motivo ? c.motivo + (c.resumo ? ' · ' : '') : '') + (c.resumo || '')));
+        })))),
+      r && paginas > 1 && h('div', { className: 'k1-row' },
+        h(K.Button, { variant: 'ghost', disabled: pagina <= 1, onClick: function () { setPagina(pagina - 1); } }, 'Anterior'),
+        h('span', { className: 'rotulo' }, 'Página ' + pagina + ' de ' + paginas),
+        h(K.Button, { variant: 'ghost', disabled: pagina >= paginas, onClick: function () { setPagina(pagina + 1); } }, 'Próxima')));
+  }
+
+  function ApagarContato(p) {
+    var sc = useState(''), contato = sc[0], setContato = sc[1];
+    var sm = useState(''), msg = sm[0], setMsg = sm[1];
+    var sy = useState(false), certeza = sy[0], setCerteza = sy[1];
+    function apagar() {
+      if (!contato.trim()) return;
+      if (!certeza) { setCerteza(true); return; } // segundo clique confirma (sem janela do navegador)
+      setCerteza(false);
+      p.api(p.token, 'POST', caminho(p.empresa, 'contatos/apagar'), { contato: contato })
+        .then(function (r) { setMsg(r.apagadas + ' conversa(s) apagada(s).'); setContato(''); p.aoMudar(); }).catch(function (e) { setMsg(e.message); });
+    }
+    return h('section', { className: 'painel k1-stack' },
+      h('h2', null, 'Apagar dados de um contato'),
+      h('div', { className: 'rotulo' }, 'Se uma pessoa pedir a exclusão dos dados dela (LGPD), digite o telefone como foi enviado.'),
+      h('div', { className: 'k1-row' },
+        h('input', { className: 'mia-campo', value: contato, placeholder: '+55 11 90000-0000', autoComplete: 'off', 'aria-label': 'Contato a apagar', onChange: function (e) { setContato(e.target.value); setCerteza(false); } }),
+        h(K.Button, { variant: 'secondary', onClick: apagar }, certeza ? 'Confirmar: apagar para sempre' : 'Apagar')),
+      msg && h('div', { role: 'status', className: 'rotulo' }, msg));
+  }
+
+  function Analise(p) {
+    var sper = useState(30), dias = sper[0], setDias = sper[1];
+    var scan = useState(''), canal = scan[0], setCanal = scan[1];
+    var sd = useState(null), dados = sd[0], setDados = sd[1];
+    var sm = useState(''), erro = sm[0], setErro = sm[1];
+    var sv = useState(0), versao = sv[0], setVersao = sv[1];
+    var smo = useState(''), motivoSel = smo[0], setMotivoSel = smo[1];
+    var iv = intervalo(dias);
+    useEffect(function () {
+      var vivo = true;
+      var par = { de: iv.de, ate: iv.ate, canal: canal };
+      setErro('');
+      Promise.all([
+        p.api(p.token, 'GET', caminho(p.empresa, 'resumo', par)),
+        p.api(p.token, 'GET', caminho(p.empresa, 'palavras', par)),
+        p.api(p.token, 'GET', caminho(p.empresa, 'motivos', { tipo: 'desistiu', de: iv.de, ate: iv.ate })),
+        p.api(p.token, 'GET', caminho(p.empresa, 'motivos', { tipo: 'reclamou', de: iv.de, ate: iv.ate })),
+      ]).then(function (r) { if (vivo) setDados({ resumo: r[0], palavras: r[1].palavras, desistiu: r[2].motivos, reclamou: r[3].motivos }); })
+        .catch(function (e) { if (vivo) setErro(e.message); });
+      return function () { vivo = false; };
+    }, [p.empresa, p.token, dias, canal, versao]);
+    var gestor = p.nivel !== 'equipe';
+    if (erro) return h('div', { role: 'alert', className: 'erro' }, erro);
+    if (!dados) return h('div', { className: 'rotulo', role: 'status' }, 'Carregando análise…');
+    var r = dados.resumo, f = r.funil, t = r.taxas;
+    var motivoLista = function (lista, tom) {
+      return h(Barras, { tom: tom, vazio: 'Nenhum motivo informado no período.', itens: lista.map(function (m) { return { nome: m.motivo, valor: m.total }; }) });
+    };
+    function porMotivo(lista) {
+      return gestor && lista.length > 0 && h('div', { className: 'k1-row' }, lista.slice(0, 5).map(function (m) {
+        return h(K.Button, { key: m.motivo, variant: 'ghost', onClick: function () { setMotivoSel(m.motivo); } }, 'Agir sobre: ' + m.motivo);
+      }));
+    }
+    return h('div', { className: 'k1-stack' },
+      h('div', { className: 'k1-row' },
+        h(K.Segmented, { items: PERIODOS.map(function (x) { return x[0]; }), value: PERIODOS.filter(function (x) { return x[1] === dias; })[0][0], onChange: function (n) { setDias(PERIODOS.filter(function (x) { return x[0] === n; })[0][1]); } }),
+        h('select', { className: 'mia-campo', value: canal, 'aria-label': 'Filtrar por canal', onChange: function (e) { setCanal(e.target.value); } },
+          [h('option', { key: '', value: '' }, 'Todos os canais')].concat(Object.keys(CANAIS).map(function (c) { return h('option', { key: c, value: c }, CANAIS[c]); }))),
+        h('span', { className: 'rotulo' }, p.fmt.data(iv.de) + ' a ' + p.fmt.data(iv.ate))),
+      f.total === 0 && h(K.EmptyState, null, 'Ainda não chegaram conversas. Configure o envio no NicoChat (veja docs/mia.md) e os números aparecem aqui.'),
+      h('div', { className: 'mia-grade' },
+        h(Cartao, { valor: f.total, rotulo: 'Conversas' }),
+        h(Cartao, { valor: pct(t.concluiu), rotulo: 'Concluíram o pedido (' + f.concluiu + ')' }),
+        h(Cartao, { valor: pct(t.desistiu), rotulo: 'Desistiram (' + f.desistiu + ')' }),
+        h(Cartao, { valor: pct(t.reclamou), rotulo: 'Reclamaram (' + f.reclamou + ')' }),
+        h(Cartao, { valor: r.usuarios.distintos, rotulo: 'Pessoas diferentes (' + r.usuarios.novos + ' novas, ' + r.usuarios.recorrentes + ' voltaram)' })),
+      h('section', { className: 'painel k1-stack' }, h('h2', null, 'Conversas por dia'), h(Serie, { dados: r.serie, fmt: p.fmt })),
+      h('div', { className: 'mia-duas' },
+        h('section', { className: 'painel k1-stack' }, h('h2', null, 'Funil'),
+          h(Barras, { itens: [{ nome: 'Entraram', valor: f.total }, { nome: 'Concluíram', valor: f.concluiu }, { nome: 'Em andamento', valor: f.emAndamento }, { nome: 'Desistiram', valor: f.desistiu }, { nome: 'Reclamaram', valor: f.reclamou }] })),
+        h('section', { className: 'painel k1-stack' }, h('h2', null, 'Canais'),
+          h(Barras, { tom: 'acento', itens: r.canais.map(function (c) { return { nome: rotuloCanal(c.canal), valor: c.total }; }) }))),
+      h('div', { className: 'mia-duas' },
+        h('section', { className: 'painel k1-stack' }, h('h2', null, 'Palavras mais faladas'),
+          h(Barras, { itens: dados.palavras.slice(0, 15).map(function (x) { return { nome: x.termo, valor: x.total }; }), vazio: 'Sem palavras no período.' })),
+        h('section', { className: 'painel k1-stack' }, h('h2', null, 'Quem mais conversou'),
+          r.usuarios.ranking.length === 0 ? h(K.EmptyState, null, 'Sem contatos no período.') : h('table', { className: 'mia-tabela' },
+            h('thead', null, h('tr', null, ['Contato', 'Conversas', 'Mensagens'].map(function (c) { return h('th', { key: c }, c); }))),
+            h('tbody', null, r.usuarios.ranking.map(function (u, i) { return h('tr', { key: i }, h('td', { className: 'mono' }, u.contato), h('td', { className: 'mono' }, u.conversas), h('td', { className: 'mono' }, u.mensagens)); }))))),
+      h('div', { className: 'mia-duas' },
+        h('section', { className: 'painel k1-stack' }, h('h2', null, 'Por que desistiram'), motivoLista(dados.desistiu, 'perigo'), porMotivo(dados.desistiu)),
+        h('section', { className: 'painel k1-stack' }, h('h2', null, 'Do que reclamaram'), motivoLista(dados.reclamou, 'perigo'), porMotivo(dados.reclamou))),
+      gestor && h(Acoes, { key: 'a' + motivoSel, empresa: p.empresa, token: p.token, api: p.api, motivo: motivoSel, sugestao: motivoSel ? 'Melhorar: ' + motivoSel : '', aoMudar: function () { setVersao(versao + 1); } }),
+      !gestor && h('section', { className: 'painel' }, h('div', { className: 'rotulo' }, 'Ações de melhoria: ' + r.acoes.abertas + ' abertas, ' + r.acoes.feitas + ' feitas')),
+      gestor && h(Conversas, { empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, de: iv.de, ate: iv.ate, canal: canal }),
+      gestor && h(ApagarContato, { empresa: p.empresa, token: p.token, api: p.api, aoMudar: function () { setVersao(versao + 1); } }));
+  }
+
+  // Props: empresa, token, api(token, metodo, caminho, corpo), fmt (formatos de data), ehAdm, papel.
+  function Tela(p) {
+    injetarCss();
+    var se = useState(null), estado = se[0], setEstado = se[1];
+    useEffect(function () {
+      var vivo = true;
+      setEstado(null);
+      p.api(p.token, 'GET', caminho(p.empresa, 'estado')).then(function (r) { if (vivo) setEstado(r); }).catch(function () { if (vivo) setEstado({ ativo: false, retencaoDias: 180 }); });
+      return function () { vivo = false; };
+    }, [p.empresa, p.token]);
+    if (!estado) return h('div', { className: 'rotulo', role: 'status' }, 'Carregando…');
+    var nivel = p.ehAdm ? 'adm' : (p.papel === 'equipe' ? 'equipe' : 'gestor');
+    return h('div', { className: 'k1-stack' },
+      p.ehAdm && h(Liberacao, { empresa: p.empresa, token: p.token, api: p.api, estado: estado, aoMudar: function (novo) { setEstado(novo); if (p.aoMudar) p.aoMudar(novo); } }),
+      estado.ativo
+        ? h(Analise, { empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel })
+        : !p.ehAdm && h(K.EmptyState, null, 'A MIA não está liberada para esta empresa.'));
+  }
+
+  window.ChatFlowMia = { Tela: Tela };
+})();

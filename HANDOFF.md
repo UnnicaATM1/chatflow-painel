@@ -14,6 +14,7 @@ worker-sites: 97%
 usuarios-camadas: 92%
 cardapio-link: 85%
 reversa-docs: 90%
+mia-analise: 85%
 geral: 85%
 <!-- STATUS_END -->
 
@@ -29,12 +30,13 @@ Regras deste bloco, sempre seguir:
 
 ## 📍 Onde paramos
 
-TASK-021 local em chatflow-task013. Banco e API em d39a16e e b428135, contexto e painel em b1b5664 e f97cd5a. O Chrome foi validado com dados simulados.
-A 0009 só foi aplicada em testes locais. Passaram 400 testes JS, 56 Worker, 57 Worker D1 e 36 Rust. O diferencial comparou 200 requisições sem diferenças.
-A transferência D1 para Postgres conserva formatos e criadaEm. Publicação a cargo do T00.
+Feature 008 (MIA, módulo de análise de conversas) pronta na branch local `feature-008-mia` da worktree chatflow-task013, sem push. Migração 0010 (tabelas `mia_*`), rotas `/empresas/:id/mia/*`, stores memória/SQLite/D1 e aba MIA (`web/mia.js`) só para ADM ou empresas com o módulo ligado.
+Passaram 432 testes JS, 56 Worker e 57 Worker D1; conferida no navegador local nos temas claro e escuro. Rust e Postgres não foram tocados (MIA responde 501 no Postgres). Guia: `docs/mia.md`.
 
 ## ✅ Pendências ativas
 
+- [ ] MIA (008): o João revisa `_reversa_forward/008-mia-modo-inteligente-analise/questions.md` (6 premissas), autoriza publicar no staging (aplicar a 0010 no D1 antes do Worker novo) e depois monta o nó HTTP do NicoChat conforme `docs/mia.md`.
+- [ ] MIA fase 2: Postgres (precisa liberar `db/postgres/migrations/**`), leitura automática da API do NicoChat, classificação por IA, exportação.
 - [ ] Validar no iFrame de teste o formato salvo por empresa e a marcação em uma reserva antiga e outra nova.
 - [ ] Validar no navegador o Mapa em datas passadas e futuras, as ações da mesa e a revalidação do painel após recarregar.
 - [ ] Reativar a reserva F325E7X7 (R54, 13/12 20:15) na aba Reservas e conferir no Histórico as mudanças de teste (F325E7X7, D27GG6YD).

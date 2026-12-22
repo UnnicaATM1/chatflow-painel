@@ -17,7 +17,7 @@ Empresa fora do escopo do usuário: 403, como hoje. Empresa sem MIA ligada: 404 
 
 - `GET /mia/estado` → `200 { ativo, retencaoDias, liberadoEm }`. Nunca 404 (a tela usa para decidir se mostra a aba). Equipe, Gestor e ADM.
 - `PUT /mia/acesso` `{ ativo: boolean, retencaoDias?: 30..730 }` → `200` com o estado. Só ADM, exige reautenticação. Primeira ligação gera o sal. Desligar mantém os dados.
-- `POST /mia/conversas` `{ conversas: [ ... ] }` (1 a 100) → `200 { recebidas, criadas, atualizadas }`. Cada conversa:
+- `POST /mia/conversas` `{ conversas: [ ... ] }` (1 a 50) → `200 { recebidas, criadas, atualizadas }`. Cada conversa:
   - `id` (texto, 1 a 80), `canal` (`whatsapp|instagram|messenger|web|outro`), `inicio` (ISO), `fim?` (ISO), `mensagens` (inteiro 0 a 100000)
   - `desfecho` (`concluiu|desistiu|reclamou|em_andamento`), `motivo?` (até 120), `resumo?` (até 500)
   - `contato` (texto, obrigatório; telefone ou id; nunca é gravado inteiro)
