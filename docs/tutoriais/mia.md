@@ -11,7 +11,9 @@ Alguns textos aparecem em letras maiúsculas na tela. Aqui eles estão em letras
 | Parte da tela | Equipe | Gestor | ADM |
 | --- | --- | --- | --- |
 | Números, gráficos, palavras, motivos e ranking de contatos | Sim | Sim | Sim |
-| Buscar conversas do canal quando a busca está ligada | Não | Sim | Sim |
+| Criar, editar, desligar e excluir perguntas | Não | Sim | Sim |
+| Ver contagens e gráficos das respostas | Sim | Sim | Sim |
+| Ler as últimas respostas de texto curto | Não | Sim | Sim |
 | Criar e concluir ações de melhoria | Não, vê só a contagem | Sim | Sim |
 | **Histórico das conversas**, com motivo e resumo | Não | Sim | Sim |
 | **Apagar dados de um contato** | Não | Sim | Sim |
@@ -27,6 +29,31 @@ Alguns textos aparecem em letras maiúsculas na tela. Aqui eles estão em letras
 4. Se quiser ver um canal só, troque **Todos os canais** por **WhatsApp**, **Instagram**, **Messenger**, **Site** ou **Outro**.
 
 O filtro de canal não muda **Por que desistiram** nem **Do que reclamaram**. Esses dois quadros sempre somam todos os canais.
+
+## Escolher o que a MIA deve analisar
+
+**Quem pode** · ADM ou Gestor. Os demais ajustes da MIA continuam exclusivos do ADM.
+
+1. Confira a empresa selecionada. Na aba **MIA**, vá até **Ajustes da MIA** e localize **O que você quer saber das conversas**.
+2. Clique em **+ Nova pergunta**. Em **Nome**, dê um nome curto ao cartão, como “Área externa”. Use até 40 caracteres.
+3. Em **Pergunta**, escreva até 300 caracteres. Um exemplo é “O cliente pediu uma mesa na área externa?” **Não peça dados pessoais, como CPF, telefone ou endereço.**
+4. Em **Resposta**, escolha o tipo. Para a pergunta do exemplo, use **Sim ou não**. Para comparar ambientes, use **Lista de opções**. Em **Opções, uma por linha (de 2 a 10)**, escreva “Salão” em uma linha e “Varanda” na outra. Cada opção aceita até 40 caracteres. Para registrar uma sugestão em até 200 caracteres, use **Texto curto**.
+5. Mantenha **Ligada** marcada. Use **Subir** ou **Descer** para mudar a ordem. Clique em **Salvar perguntas**. Cada empresa pode ter até 10 itens, incluindo os desligados. **Vale para as conversas analisadas daqui em diante.**
+
+Para interromper uma pergunta e manter o histórico, desmarque **Ligada** e clique em **Salvar perguntas**. Se já houver respostas, crie outro item para mudar o tipo ou as opções.
+
+Se aparecer **As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar.**, copie o que você digitou, clique em **Recarregar e perder o que digitei** e refaça a mudança.
+
+**Excluir um item apaga também as respostas dele.** Para excluir uma pergunta já salva, clique em **Excluir**, confira o nome e escolha **Confirmar exclusão**. Ao clicar em **Salvar perguntas**, a exclusão será definitiva. Para cancelar antes de confirmar, clique em **Voltar**.
+
+## Conferir as respostas
+
+**Quem pode** · ADM, Gestor ou Equipe.
+
+1. Na análise da **MIA**, escolha o período e o canal. Procure o cartão com o nome da pergunta.
+2. Confira quantas conversas tiveram resposta. Se o cliente não falou no assunto, a pergunta pode ficar sem resposta. Isso é diferente de uma resposta negativa.
+3. Para **Sim ou não** e **Lista de opções**, compare as barras. Em **Texto curto**, a Equipe vê a contagem. ADM e Gestor também podem ler até 10 respostas recentes.
+4. Se aparecer **Nenhuma resposta neste período.**, confira o período selecionado. Itens desligados ainda aparecem quando há respostas no período.
 
 ## Ler cada número
 
@@ -72,21 +99,7 @@ Se a primeira data é de agora e a segunda é antiga, a tela está em dia, mas n
 4. Se aparecer **Nenhuma conversa neste período.**, escolha um período maior ou volte para **Todos os canais**.
 5. Se aparecer **Ainda não chegaram conversas.**, a empresa ainda não recebeu nenhuma conversa. Avise o ADM.
 
-## Buscar conversas do canal
-
-**Quem pode** · ADM ou Gestor, com a busca ligada na empresa. Para a Equipe ou com a busca desligada, **Atualizar** só recarrega os dados que já chegaram ao painel.
-
-1. Clique em **Atualizar**. Mesmo com dados recentes, o painel consulta o canal. Aguarde enquanto aparece **Buscando conversas…**.
-2. Confira a contagem **N conversas novas ou atualizadas**. O número inclui conversas que já estavam no painel. Buscar de novo atualiza a mesma conversa do contato naquele dia.
-3. Depois da busca, o botão mostra **Atualizado agora** e fica desabilitado por 2 minutos, mesmo se ocorrer um erro. Se outra pessoa da empresa buscou há pouco, pode aparecer **Esta empresa acabou de ser atualizada. Tente de novo em 2 minutos.**
-4. Se aparecer **Busquei os primeiros 200 contatos. Ainda há mais conversas.**, os números podem estar incompletos. Cada busca começa do início da lista. A ordem pode mudar.
-5. Se aparecer **Muitas buscas seguidas. Tente de novo em alguns minutos.**, aguarde antes de tentar outra vez. A busca para e o painel recarrega os números já gravados.
-
-A cada 20 minutos, com a aba visível, o painel primeiro recarrega os números. Depois, só consulta o canal se ainda não recebeu nenhuma conversa ou se a última chegou há pelo menos 20 minutos. Mesmo quando a busca falha ou não traz conversas, a tela espera pelo menos 20 minutos antes de consultar o canal automaticamente de novo.
-
-A busca considera contatos com interação nas últimas 24 horas e lê desde o início de ontem. Só conta dias com mensagens do cliente. As conversas entram em andamento, sem indicar conclusão, desistência ou reclamação.
-
-**Só o ADM** vê **Para trazer as conversas na hora, falta cadastrar a chave desta empresa.** Antes de solicitar a configuração, confira se o fluxo já envia conversas. Usar os dois métodos na mesma empresa pode duplicar os números.
+A busca direta está suspensa. **Atualizar** recarrega os dados enviados pelo fluxo do ChatFlow. Usar as duas formas de entrada pode duplicar as conversas.
 
 ## Ver a lista de conversas
 

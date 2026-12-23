@@ -22,6 +22,9 @@
     '.mia-tabela { width: 100%; border-collapse: collapse; font-size: 13px; }',
     '.mia-tabela th, .mia-tabela td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }',
     '.mia-campo { background: var(--surface-card); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 8px; font: inherit; }',
+    '.mia-item { border: 1px solid var(--border); border-radius: var(--radius-xl); padding: var(--space-3); }',
+    '.mia-item textarea { box-sizing: border-box; width: 100%; resize: vertical; }',
+    '.mia-quieto { border: 0; margin: 0; padding: 0; min-width: 0; }',
     '.mia-selo { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 12px; background: var(--surface-sunken); color: var(--ink); border: 1px solid var(--border); }',
     '.mia-selo.concluiu { color: var(--col-encerrado-fg); background: var(--col-encerrado-bg); }',
     '.mia-selo.desistiu { color: var(--col-pendente-fg); background: var(--col-pendente-bg); }',
@@ -87,8 +90,148 @@
 
   function Selo(p) { return h('span', { className: 'mia-selo ' + p.desfecho }, DESFECHOS[p.desfecho] || p.desfecho); }
 
-  // Ajustes da MIA (só ADM), dentro da aba MIA: por quantos dias guardar as conversas. Ligar e desligar fica em Configuração.
+  // Sem status não houve resposta do painel (rede): a mensagem do navegador vem em inglês.
+  function motivoDoErro(e, semResposta) { return e.status ? e.message : semResposta; }
+
+  var TIPOS_RESPOSTA = { sim_nao: 'Sim ou não', opcoes: 'Lista de opções', texto: 'Texto curto' };
+  var MAX_PARAMETROS = 10;
+
+  // O que a empresa quer saber das conversas (ADM e Gestor). Quem usa passa key = empresa.
+  // O PUT leva a lista inteira e o servidor EXCLUI, com as respostas, todo id que faltar. Por isso não há editor nem Salvar
+  // sem uma lista lida do servidor, e a resposta de cada gravação vira a nova lista (com os ids dos itens criados).
+  function ParametrosMia(p) {
+    var si = useState(null), itens = si[0], setItens = si[1];
+    var ss = useState([]), salvos = ss[0], setSalvos = ss[1]; // como estão no servidor, para descartar alterações
+    var se = useState(''), erroCarga = se[0], setErroCarga = se[1];
+    var st = useState(0), tentativa = st[0], setTentativa = st[1];
+    var sd = useState(false), mudou = sd[0], setMudou = sd[1];
+    var sv = useState(false), salvando = sv[0], setSalvando = sv[1];
+    var sm = useState(null), msg = sm[0], setMsg = sm[1]; // { erro, texto }
+    var sx = useState(null), excluindo = sx[0], setExcluindo = sx[1]; // chave do item que espera confirmação
+    var montado = R.useRef(false), ocupado = R.useRef(false), seq = R.useRef(0), versao = R.useRef(undefined);
+    function receber(r) {
+      if (!r || !Array.isArray(r.parametros)) throw new Error('resposta sem a lista');
+      var lista = r.parametros.map(function (x) {
+        return { chave: ++seq.current, id: x.id, nome: x.nome, pergunta: x.pergunta, tipo: x.tipo, opcoes: (x.opcoes || []).join('\n'), ativo: x.ativo !== false };
+      });
+      versao.current = r.versao; // o servidor recusa salvar por cima de uma lista que outra pessoa mudou
+      setItens(lista); setSalvos(lista); setMudou(false); setExcluindo(null);
+    }
+    useEffect(function () { montado.current = true; return function () { montado.current = false; }; }, []);
+    useEffect(function () {
+      var vivo = true;
+      setErroCarga('');
+      p.api(p.token, 'GET', caminho(p.empresa, 'parametros')).then(function (r) { if (vivo) receber(r); })
+        .catch(function (e) { if (vivo) setErroCarga(motivoDoErro(e, 'Não foi possível carregar as perguntas agora.')); });
+      return function () { vivo = false; };
+    }, [p.empresa, p.token, tentativa]);
+    function mexer(lista) { setItens(lista); setMudou(true); setMsg(null); }
+    function mudar(chave, campos) { mexer(itens.map(function (x) { return x.chave === chave ? Object.assign({}, x, campos) : x; })); }
+    function mover(i, salto) {
+      var lista = itens.slice(), x = lista.splice(i, 1)[0];
+      lista.splice(i + salto, 0, x); mexer(lista);
+    }
+    function excluir(chave) { setExcluindo(null); mexer(itens.filter(function (x) { return x.chave !== chave; })); }
+    function adicionar() { mexer(itens.concat([{ chave: ++seq.current, nome: '', pergunta: '', tipo: 'sim_nao', opcoes: '', ativo: true }])); }
+    function salvar() {
+      if (ocupado.current) return;
+      ocupado.current = true; setSalvando(true); setMsg(null);
+      var corpo = { versao: versao.current, parametros: itens.map(function (x) {
+        var opcoes = x.tipo === 'opcoes' ? x.opcoes.split('\n').map(function (o) { return o.trim(); }).filter(Boolean) : [];
+        return Object.assign(x.id ? { id: x.id } : {}, { nome: x.nome.trim(), pergunta: x.pergunta.trim(), tipo: x.tipo, opcoes: opcoes, ativo: x.ativo });
+      }) };
+      p.api(p.token, 'PUT', caminho(p.empresa, 'parametros'), corpo).then(function (r) {
+        if (!montado.current) return;
+        receber(r); setMsg({ texto: 'Salvo.' }); p.aoSalvar();
+      }).catch(function (e) {
+        if (montado.current) setMsg({ erro: true, conflito: e.status === 409 && /outra pessoa/.test(e.message), texto: motivoDoErro(e, 'Não foi possível salvar agora. O que você digitou continua aqui.').replace(/^parametros\[(\d+)\]/, function (t, n) { return 'Pergunta ' + (Number(n) + 1); }) });
+      }).then(function () { ocupado.current = false; if (montado.current) setSalvando(false); });
+    }
+    function item(x, i) {
+      var esperando = excluindo === x.chave;
+      return h('div', { key: x.chave, className: 'mia-item k1-stack', role: 'group', 'aria-label': 'Pergunta ' + (i + 1) },
+        h('div', { className: 'k1-row' },
+          h('input', { className: 'mia-campo', style: { flex: '1 1 200px' }, maxLength: 40, placeholder: 'Nome curto. Ex.: Área externa', 'aria-label': 'Nome', value: x.nome, onChange: function (e) { mudar(x.chave, { nome: e.target.value }); } }),
+          h('label', null, 'Resposta ', h('select', { className: 'mia-campo', value: x.tipo, onChange: function (e) { mudar(x.chave, { tipo: e.target.value }); } },
+            Object.keys(TIPOS_RESPOSTA).map(function (k) { return h('option', { key: k, value: k }, TIPOS_RESPOSTA[k]); }))),
+          h('label', null, h('input', { type: 'checkbox', checked: x.ativo, onChange: function (e) { mudar(x.chave, { ativo: e.target.checked }); } }), ' Ligada')),
+        h('textarea', { className: 'mia-campo', rows: 2, maxLength: 300, placeholder: 'Pergunta. Ex.: O cliente pediu mesa na área externa?', 'aria-label': 'Pergunta', value: x.pergunta, onChange: function (e) { mudar(x.chave, { pergunta: e.target.value }); } }),
+        x.tipo === 'opcoes' && h('label', null, 'Opções, uma por linha (de 2 a 10)',
+          h('textarea', { className: 'mia-campo', rows: 4, value: x.opcoes, onChange: function (e) { mudar(x.chave, { opcoes: e.target.value }); } })),
+        esperando
+          ? h('div', { className: 'k1-row', role: 'alert' },
+            h('span', null, 'Excluir "' + (x.nome || 'sem nome') + '"? Ao salvar, as respostas já recebidas deste item somem e não dá para desfazer.'),
+            h(K.Button, { variant: 'danger', onClick: function () { excluir(x.chave); } }, 'Confirmar exclusão'),
+            h(K.Button, { variant: 'ghost', onClick: function () { setExcluindo(null); } }, 'Voltar'))
+          : h('div', { className: 'k1-row' },
+            h(K.Button, { variant: 'ghost', disabled: i === 0, onClick: function () { mover(i, -1); } }, 'Subir'),
+            h(K.Button, { variant: 'ghost', disabled: i === itens.length - 1, onClick: function () { mover(i, 1); } }, 'Descer'),
+            // Item ainda não salvo não tem respostas: sai sem confirmação.
+            h(K.Button, { variant: 'ghost', onClick: function () { if (x.id) setExcluindo(x.chave); else excluir(x.chave); } }, 'Excluir')));
+    }
+    var titulo = h('h3', { style: { margin: 0 } }, 'O que você quer saber das conversas');
+    if (!itens) {
+      return h('div', { className: 'k1-stack' }, titulo, erroCarga
+        ? h('div', { className: 'k1-row' }, h('div', { role: 'alert', className: 'erro' }, erroCarga), h(K.Button, { variant: 'secondary', onClick: function () { setTentativa(tentativa + 1); } }, 'Tentar de novo'))
+        : h('div', { className: 'rotulo', role: 'status' }, 'Carregando…'));
+    }
+    return h('div', { className: 'k1-stack' }, titulo,
+      h('div', null, 'Não peça dados pessoais, como CPF, telefone ou endereço.'),
+      h('div', null, 'Vale para as conversas analisadas daqui em diante.'),
+      h('fieldset', { className: 'mia-quieto k1-stack', disabled: salvando },
+        itens.length === 0 && h(K.EmptyState, null, 'Nenhuma pergunta criada ainda.'),
+        itens.map(item),
+        h('div', { className: 'k1-row' },
+          h(K.Button, { variant: 'secondary', disabled: itens.length >= MAX_PARAMETROS, onClick: adicionar }, '+ Nova pergunta'),
+          h('span', null, itens.length + ' de ' + MAX_PARAMETROS)),
+        h('div', { className: 'k1-row' },
+          h(K.Button, { variant: 'primary', disabled: salvando || !mudou, onClick: salvar }, salvando ? 'Salvando…' : 'Salvar perguntas'),
+          mudou && h(K.Button, { variant: 'ghost', onClick: function () { setItens(salvos); setMudou(false); setExcluindo(null); setMsg(null); } }, 'Descartar alterações'))),
+      msg && h('div', msg.erro ? { role: 'alert', className: 'erro' } : { role: 'status' }, msg.texto),
+      msg && msg.conflito && h('div', { className: 'k1-row' }, h(K.Button, { variant: 'secondary', onClick: function () { setItens(null); setMsg(null); setTentativa(tentativa + 1); } }, 'Recarregar e perder o que digitei')));
+  }
+
+  // Um cartão por parâmetro. Busca à parte dos números da tela: se falhar, só este trecho mostra o erro.
+  function Respostas(p) {
+    var filtros = [p.de, p.ate, p.canal].join('|');
+    var sd = useState(null), dados = sd[0], setDados = sd[1];
+    var se = useState(null), erro = se[0], setErro = se[1];
+    useEffect(function () {
+      var vivo = true;
+      p.api(p.token, 'GET', caminho(p.empresa, 'respostas', { de: p.de, ate: p.ate, canal: p.canal })).then(function (r) {
+        if (!Array.isArray(r.parametros)) throw new Error('resposta sem a lista');
+        if (vivo) { setDados({ filtros: filtros, itens: r.parametros }); setErro(null); }
+      }).catch(function (e) { if (vivo) setErro(motivoDoErro(e, 'tente de novo em alguns minutos.')); });
+      return function () { vivo = false; };
+    }, [p.empresa, p.token, filtros, p.versao, p.versaoParametros]);
+    function cartao(x) {
+      var valores = (x.valores || []).map(function (v) { return { nome: x.tipo === 'sim_nao' ? (v.valor === 'sim' ? 'Sim' : 'Não') : v.valor, valor: v.n }; });
+      return h('section', { key: x.id, className: 'painel k1-stack' },
+        h('h2', { style: { overflowWrap: 'anywhere' } }, x.nome),
+        !x.respondidas ? h(K.EmptyState, null, 'Nenhuma resposta neste período.') : [
+          h('div', { key: 'n' }, x.respondidas + (x.respondidas === 1 ? ' resposta' : ' respostas')),
+          x.tipo !== 'texto' && h(Barras, { key: 'b', itens: valores }),
+          p.gestor && x.tipo === 'texto' && x.ultimas && h('table', { key: 'u', className: 'mia-tabela' }, h('tbody', null, x.ultimas.map(function (u, i) {
+            return h('tr', { key: i }, h('td', { style: { overflowWrap: 'anywhere' } }, u.valor), h('td', { className: 'mono' }, p.fmt.data(u.dia)));
+          })))]);
+    }
+    var itens = dados && dados.filtros === filtros ? dados.itens : [];
+    if (!erro && !itens.length) return null;
+    return h('div', { className: 'k1-stack' },
+      erro && h('div', { role: 'alert', className: 'erro' }, 'Não foi possível carregar as respostas: ' + erro),
+      itens.length > 0 && h('div', { className: 'mia-duas' }, itens.map(cartao)));
+  }
+
+  // Ajustes da MIA, dentro da aba MIA. O prazo de guardar conversas é só do ADM; as perguntas são do ADM e do Gestor.
   function AjustesMia(p) {
+    return h('section', { className: 'painel k1-stack' },
+      h('h2', null, 'Ajustes da MIA'),
+      p.nivel === 'adm' && h(PrazoMia, { empresa: p.empresa, token: p.token, api: p.api, estado: p.estado, aoMudar: p.aoMudar }),
+      h(ParametrosMia, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, aoSalvar: p.aoSalvarParametros }));
+  }
+
+  // Por quantos dias guardar as conversas. Ligar e desligar a MIA fica em Configuração.
+  function PrazoMia(p) {
     var sr = useState(String(p.estado.retencaoDias || 180)), ret = sr[0], setRet = sr[1];
     var sm = useState(''), msg = sm[0], setMsg = sm[1];
     function salvar() {
@@ -97,8 +240,7 @@
         .then(function (r) { p.aoMudar(r); setMsg('Salvo.'); })
         .catch(function (e) { setMsg(e.message); });
     }
-    return h('section', { className: 'painel k1-stack' },
-      h('h2', null, 'Ajustes da MIA'),
+    return h('div', { className: 'k1-stack' },
       h('div', { className: 'k1-row' },
         h('label', null, 'Guardar conversas por ', h('select', { className: 'mia-campo', value: ret, onChange: function (e) { setRet(e.target.value); setMsg(''); } },
           [30, 60, 90, 180, 365, 730].map(function (d) { return h('option', { key: d, value: String(d) }, d + ' dias'); }))),
@@ -304,7 +446,6 @@
         atualizadoEm && h('span', { className: 'rotulo', role: 'status', title: 'Atualiza sozinha a cada 20 minutos com a tela aberta.' }, 'Última atualização: ' + p.fmt.instante(atualizadoEm.toISOString())),
         r.ultimaRecebidaEm && h('span', { className: 'rotulo', title: 'Quando chegou a conversa mais recente, em qualquer período ou canal.' }, 'Últimos dados recebidos em ' + p.fmt.instante(r.ultimaRecebidaEm))),
       avisoBusca,
-      p.nivel === 'adm' && !p.buscaLigada && h('div', { style: { fontSize: 13, color: 'var(--ink-muted)' } }, 'Para trazer as conversas na hora, falta cadastrar a chave desta empresa.'),
       erro && h('div', { role: 'alert', className: 'erro' }, 'Não foi possível atualizar agora: ' + erro),
       f.total === 0 && h(K.EmptyState, null, r.ultimaRecebidaEm ? 'Nenhuma conversa neste período.' : 'Ainda não chegaram conversas. Os números aparecem aqui assim que o fluxo de atendimento começar a enviar as conversas.'),
       h('div', { className: 'mia-grade' },
@@ -329,6 +470,7 @@
       h('div', { className: 'mia-duas' },
         h('section', { className: 'painel k1-stack' }, h('h2', null, 'Por que desistiram'), motivoLista(dados.desistiu, 'perigo'), porMotivo(dados.desistiu)),
         h('section', { className: 'painel k1-stack' }, h('h2', null, 'Do que reclamaram'), motivoLista(dados.reclamou, 'perigo'), porMotivo(dados.reclamou))),
+      h(Respostas, { empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, gestor: gestor, de: iv.de, ate: iv.ate, canal: canal, versao: versao, versaoParametros: p.versaoParametros }),
       gestor && h(Acoes, { key: 'a' + motivoSel, empresa: p.empresa, token: p.token, api: p.api, motivo: motivoSel, sugestao: motivoSel ? 'Melhorar: ' + motivoSel : '', aoMudar: atualizar }),
       !gestor && h('section', { className: 'painel' }, h('div', { className: 'rotulo' }, 'Ações de melhoria: ' + r.acoes.abertas + ' abertas, ' + r.acoes.feitas + ' feitas')),
       gestor && h(Conversas, { empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, de: iv.de, ate: iv.ate, canal: canal, versao: versao }),
@@ -339,6 +481,7 @@
   function Tela(p) {
     injetarCss();
     var se = useState(null), estado = se[0], setEstado = se[1];
+    var sp = useState(0), versaoParametros = sp[0], setVersaoParametros = sp[1]; // salvar as perguntas recarrega os cartões
     useEffect(function () {
       var vivo = true;
       setEstado(null);
@@ -350,9 +493,10 @@
     function ajustado(novo) { setEstado(function (atual) { return atual && atual.empresa === p.empresa ? Object.assign({}, atual, novo) : atual; }); }
     var nivel = p.ehAdm ? 'adm' : (p.papel === 'equipe' ? 'equipe' : 'gestor');
     return h('div', { className: 'k1-stack' },
-      p.ehAdm && estado.ativo && h(AjustesMia, { empresa: p.empresa, token: p.token, api: p.api, estado: estado, aoMudar: ajustado }),
+      nivel !== 'equipe' && estado.ativo && h(AjustesMia, { empresa: p.empresa, token: p.token, api: p.api, nivel: nivel, estado: estado, aoMudar: ajustado,
+        aoSalvarParametros: function () { setVersaoParametros(function (v) { return v + 1; }); } }),
       estado.ativo
-        ? h(Analise, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel, buscaLigada: Boolean(estado.buscaLigada) })
+        ? h(Analise, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel, versaoParametros: versaoParametros, buscaLigada: Boolean(estado.buscaLigada) })
         : h(K.EmptyState, null, p.ehAdm ? 'A MIA está desligada nesta empresa. Ligue em Configuração, em "MIA nesta empresa".' : 'A MIA não está liberada para esta empresa.'));
   }
 

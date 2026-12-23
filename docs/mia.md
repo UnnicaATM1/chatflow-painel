@@ -6,7 +6,35 @@ Módulo opcional, por empresa. Sem ele ligado, nada muda: as rotas de dados resp
 
 Painel > empresa > **Configuração** > **Recursos desta empresa** > caixinha **MIA, análise de conversas** (só ADM), igual a Reservas e Base de conhecimento. Ligada, aparece a aba **MIA**, onde o ADM ajusta por quanto tempo guardar as conversas (30 a 730 dias, padrão 180) em **Ajustes da MIA**. Desligar mantém os dados até vencerem.
 
+## Parâmetros da análise
+
+O fluxo do ChatFlow lê as perguntas logo antes de analisar a conversa. Usa `instrucao` como uma única variável da IA e envia as respostas junto com o desfecho, o motivo e o resumo. As perguntas não entram em `/contexto`. Com a MIA desligada, as três rotas abaixo respondem 404.
+
+### GET /empresas/{id}/mia/parametros
+
+ADM e Gestor recebem `{ parametros, instrucao, versao }` com a lista completa na ordem salva. A chave da empresa recebe só os ativos. A Equipe recebe 403. A instrução traz uma linha por item ativo com ID, pergunta e formato, seguida das regras de privacidade e de um exemplo de JSON. Sem itens ativos, é uma string vazia. A IA deve omitir o que não foi mencionado.
+
+### PUT /empresas/{id}/mia/parametros
+
+ADM e Gestor enviam a lista inteira na ordem desejada. Equipe e chave da empresa recebem 403. Exemplo para uma empresa sem perguntas anteriores:
+
+```json
+{"parametros":[{"nome":"Área externa","pergunta":"O cliente pediu mesa na área externa?","tipo":"sim_nao","opcoes":[],"ativo":true}]}
+```
+
+- Até 10 itens por empresa. Nome de 1 a 40 caracteres e pergunta de 1 a 300. Tipos `sim_nao`, `opcoes` e `texto`. Só `opcoes` recebe de 2 a 10 alternativas de 1 a 40 caracteres, sem repetição mesmo com diferença de maiúsculas.
+- Sem `id`, o servidor cria um identificador estável, como `p1`, que não reutiliza. Mantenha os IDs dos itens existentes. **Omitir um item da lista exclui o item e todas as respostas dele.** Use `ativo: false` para preservar o histórico.
+- Sucesso retorna 200 com o mesmo formato do GET do ADM, incluindo IDs e inativos. Alterações geram o evento `mia_parametros_alterados` com a lista anterior e a nova. Salvar sem mudanças não gera evento.
+- Envie também a `versao` recebida no GET. Se outra pessoa mudou a lista depois disso, a resposta é 409 com “As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar.” e nada é gravado. Sem `versao`, não há essa conferência. A chave da empresa não recebe `versao`.
+- Formato ou limites inválidos e IDs repetidos ou desconhecidos retornam 400 sem gravar. Alterar tipo ou opções de um item já respondido retorna 409 com “Este item já tem respostas. Crie outro no lugar.” Nome, pergunta, ordem e ativação podem mudar.
+
+### GET /empresas/{id}/mia/respostas
+
+ADM, Gestor e Equipe consultam os totais com os filtros `de`, `ate`, `canal` e `desfecho`. A chave da empresa recebe 403. A lista `parametros` inclui itens inativos com respostas no período. Cada item traz `id`, `nome`, `tipo` e `respondidas`. Para sim ou não e listas, `valores` contém pares de `valor` e `n`. Para texto, só ADM e Gestor recebem `ultimas` com até 10 pares de `valor` e `dia`. A Equipe vê apenas a contagem nesse tipo.
+
 ## Buscar conversas do canal
+
+> **Busca direta suspensa.** Não cadastre a chave por enquanto. O fluxo é a única fonte da análise. A rota abaixo permanece no código.
 
 Escolha uma única forma de entrada por empresa. **Não combine a busca com o envio pelo fluxo na mesma empresa.** Os identificadores podem ser diferentes e a mesma conversa pode contar duas vezes.
 
@@ -46,7 +74,7 @@ Um nó **Requisição HTTP** no fim do fluxo (ao concluir, desistir ou reclamar)
 
 ```json
 { "conversas": [ {
-  "id": "id-da-conversa-no-nicochat",
+  "id": "id-da-conversa-no-chatflow",
   "canal": "whatsapp",
   "inicio": "2026-12-20T15:00:00Z",
   "fim": "2026-12-20T15:12:00Z",
@@ -55,6 +83,7 @@ Um nó **Requisição HTTP** no fim do fluxo (ao concluir, desistir ou reclamar)
   "motivo": "Preço",
   "resumo": "Cliente pediu pizza grande e pagou no pix",
   "contato": "+55 11 90000-0000",
+  "respostas": {"p1":"sim"},
   "textos": ["quero uma pizza grande", "pago no pix"]
 } ] }
 ```
@@ -65,10 +94,20 @@ Um nó **Requisição HTTP** no fim do fluxo (ao concluir, desistir ou reclamar)
 - Palavras: envie `textos` (até 20 textos de 2000 caracteres; só as palavras são contadas, o texto é descartado na hora) ou `termos` já contados: `[{ "termo": "pizza", "n": 3 }]`.
 - Erro de validação (400) aponta a posição e nada do lote é gravado.
 
+### Respostas enviadas pelo fluxo
+
+Em cada conversa, `respostas` aceita um objeto por ID de pergunta ou o texto desse JSON, com ou sem cercas de código. Ao reenviar o mesmo ID de conversa, um objeto válido substitui as respostas anteriores. **`{}` apaga todas as respostas daquela conversa.** Isso inclui a resposta de uma pergunta já desligada, se a mesma conversa for reenviada. Campo ausente, nulo, vazio ou ilegível preserva as anteriores.
+
+- `sim_nao` aceita sim e não com variações de caixa e acento, além de booleanos. Grava `sim` ou `nao`.
+- `opcoes` preserva a grafia cadastrada. A comparação aceita variações de caixa e acento, distinguindo alternativas como “Sofá” e “Sofa”.
+- `texto` guarda até 200 caracteres. A análise do valor inteiro, antes do corte, descarta respostas com e-mail ou sequência de pelo menos 8 dígitos, mesmo separados por pontos, espaços, traços ou parênteses.
+
+Um ID desconhecido ou inativo ou um valor inválido descarta apenas aquela resposta. A conversa continua válida. O POST inclui `respostasIgnoradas` somente se alguma conversa do lote trouxe o campo `respostas`. A contagem pode ser zero. JSON ilegível conta como uma ignorada. Se o valor de `respostas` vier como texto, o limite é de 20.000 caracteres. Acima disso, é tratado como ilegível.
+
 ## O que fica guardado (LGPD)
 
 - Nunca o telefone inteiro: só um hash com sal da empresa (para contar pessoas) e os 4 últimos dígitos (para exibir `…1234`).
-- Nunca o texto das mensagens: só contagem de palavras, motivo e resumo curtos.
+- Nunca o texto das mensagens: ficam as contagens, o motivo, o resumo e as respostas validadas. Ao vencer a retenção ou apagar um contato, as respostas das conversas removidas também são apagadas.
 - Conversas vencidas (retenção da empresa) são apagadas nos envios seguintes.
 - Pedido de exclusão: aba MIA > **Apagar dados de um contato** (Gestor ou ADM), ou `POST .../mia/contatos/apagar {"contato":"+55..."}`.
 - Excluir a empresa apaga a MIA junto. O ambiente de teste não recebe dados da MIA ao espelhar a produção.
@@ -82,9 +121,9 @@ Um nó **Requisição HTTP** no fim do fluxo (ao concluir, desistir ou reclamar)
 | Camada | Pode |
 |---|---|
 | ADM | tudo, inclusive ligar e desligar |
-| Gestor | buscar conversas, ver tudo, criar e concluir ações, apagar contato |
-| Equipe | números, rankings e gráficos (sem conversas, resumos nem ações) |
-| Chave da empresa | só enviar conversas |
+| Gestor | gerenciar parâmetros, ler respostas e ver tudo, criar e concluir ações, apagar contato |
+| Equipe | números, rankings, gráficos e contagens de respostas (sem textos das respostas, conversas, resumos nem ações) |
+| Chave da empresa | enviar conversas e ler os parâmetros ativos com a instrução |
 
 ## Limites desta versão
 

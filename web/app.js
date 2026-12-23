@@ -1098,7 +1098,7 @@
           msg.texto || (estourou.length ? 'Reduza o texto dos campos em vermelho para salvar.' : alterados.length ? alterados.length + ' campo(s) com alteração não salva' : ''))));
   }
 
-  var ROTULO = { mia_ligada: 'MIA ligada', mia_desligada: 'MIA desligada', acao_criada: 'Ação de melhoria criada', acao_concluida: 'Ação de melhoria concluída', acao_reaberta: 'Ação de melhoria reaberta', contato_apagado: 'Contato apagado (LGPD)', criada: 'Criada', editada: 'Editada', cancelada: 'Cancelada', reativada: 'Reativada', desfeita: 'Desfeita', chave_gerada: 'Chave gerada', chave_revogada: 'Chave revogada', excluida: 'Excluída', exclusao_negada: 'Exclusão negada', criado: 'Cadastrado', editado: 'Editado', removido: 'Removido', senha_criada: 'Senha criada', convite_reemitido: 'Código de convite gerado', nicochat_vinculado: 'Vínculo com o ChatFlow', senha_redefinida: 'Senha redefinida' };
+  var ROTULO = { mia_ligada: 'MIA ligada', mia_desligada: 'MIA desligada', acao_criada: 'Ação de melhoria criada', acao_concluida: 'Ação de melhoria concluída', acao_reaberta: 'Ação de melhoria reaberta', contato_apagado: 'Contato apagado (LGPD)', mia_parametros_alterados: 'Perguntas da MIA alteradas', criada: 'Criada', editada: 'Editada', cancelada: 'Cancelada', reativada: 'Reativada', desfeita: 'Desfeita', chave_gerada: 'Chave gerada', chave_revogada: 'Chave revogada', excluida: 'Excluída', exclusao_negada: 'Exclusão negada', criado: 'Cadastrado', editado: 'Editado', removido: 'Removido', senha_criada: 'Senha criada', convite_reemitido: 'Código de convite gerado', nicochat_vinculado: 'Vínculo com o ChatFlow', senha_redefinida: 'Senha redefinida' };
   function objeto(e) {
     return e.entidade === 'reserva' ? 'Reserva #' + e.entidadeId : e.entidade === 'mesa' ? 'Mesa ' + e.entidadeId : e.entidade === 'empresa' ? 'Empresa' : e.entidade === 'conhecimento' ? 'Conhecimento #' + e.entidadeId : e.entidade === 'ambiente' ? 'Ambiente ' + e.entidadeId : e.entidade === 'api' ? 'Chave da API' : e.entidade === 'membro' ? 'Membro' : e.entidade === 'mia' ? 'MIA' : e.entidade === 'empresa' ? 'Empresa' : 'Agente · ' + e.entidadeId;
   }
@@ -1120,6 +1120,7 @@
   // MIA (feature 008): tela opcional em web/mia.js. A ponte entrega a api() e o formatador de datas da empresa.
   function Mia(p) {
     var fmt = R.useContext(Formato);
+    if (!p.papel) return h('div', { className: 'rotulo', role: 'status' }, 'Carregando…'); // sem o papel, a tela mostraria à Equipe o que é do Gestor
     return h(window.ChatFlowMia.Tela, { empresa: p.empresa, token: p.token, api: api, fmt: fmt, ehAdm: p.ehAdm, papel: p.papel });
   }
 
@@ -1955,7 +1956,7 @@
           sessaoUsuario && h(MinhaConta, { token: token }),
           h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')),
         h(FormatosEmpresa, { key: empresa, empresa: empresa, token: token },
-          h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeExcluir: Boolean(papelEu) && papelEu !== 'equipe', podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoMiaMudar: function (ativo) { setMiaPorEmpresa(function (m) { var n = Object.assign({}, m); n[empresa] = ativo; return n; }); }, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })))));
+          h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeExcluir: Boolean(papelEu) && papelEu !== 'equipe', podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, papel: papelEu, aoMiaMudar: function (ativo) { setMiaPorEmpresa(function (m) { var n = Object.assign({}, m); n[empresa] = ativo; return n; }); }, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })))));
   }
 
   ReactDOM.createRoot(document.getElementById('root')).render(h(App));

@@ -7,6 +7,7 @@ import {
   hashContato, contatoFinal, contatoMascarado, motivoCanonico, taxasDoFunil, completarSerie, conversaPublica,
 } from './mia.js';
 import { ErroBusca, buscarPagina, chaveDaEmpresa } from './mia-busca.js';
+import { instrucaoDe, lerRespostas, parametroPublico, respostaPublica, validarParametros } from './mia-parametros.js';
 
 const NAO_HABILITADO = { erro: 'módulo não habilitado' };
 const PAGINAS_BUSCA = 10; // teto por busca: a plataforma tem cota de chamadas por hora
@@ -66,7 +67,7 @@ export async function rotasMia(c) {
   }
 
   // Daqui em diante, sem o módulo ligado a empresa não tem MIA: 404, como se a rota não existisse.
-  if (!['conversas', 'buscar', 'resumo', 'palavras', 'motivos', 'acoes', 'contatos'].includes(sub)) return null;
+  if (!['conversas', 'buscar', 'resumo', 'palavras', 'motivos', 'acoes', 'contatos', 'parametros', 'respostas'].includes(sub)) return null;
   if (!ligada) return resp(404, NAO_HABILITADO);
 
   const consulta = new URL(req.url, 'http://x').searchParams;
@@ -84,7 +85,16 @@ export async function rotasMia(c) {
     if (!miaPode(c.papel, 'enviar')) return negar();
     const v = validarLote(await c.lerCorpo(req), ctx.fuso);
     if (v.erro) return resp(400, { erro: v.erro });
-    return resp(200, await ingerir(v.conversas));
+    // Respostas da IA às perguntas da empresa: o que não serve é descartado e contado, nunca derruba a conversa.
+    if (!v.conversas.some((conv) => conv.respostas !== undefined)) return resp(200, await ingerir(v.conversas));
+    const parametros = await store.miaParametrosListar(empresaId);
+    let respostasIgnoradas = 0;
+    const lidas = v.conversas.map(({ respostas: bruto, ...conv }) => {
+      const { respostas, ignoradas } = lerRespostas(bruto, parametros);
+      respostasIgnoradas += ignoradas;
+      return respostas === undefined ? conv : { ...conv, respostas };
+    });
+    return resp(200, { ...await ingerir(lidas), respostasIgnoradas });
   }
 
   // POST /mia/buscar { pagina }: lê uma página de contatos ativos na plataforma e grava como o envio do fluxo. A tela segue `proxima`.
@@ -159,6 +169,46 @@ export async function rotasMia(c) {
     const p = periodoDe({ de: q.de, ate: q.ate }, hoje());
     if (p.erro) return resp(400, { erro: p.erro });
     return resp(200, { motivos: await store.miaMotivos(empresaId, p, q.tipo) });
+  }
+
+  // Parâmetros: o que a empresa quer saber das conversas. A chave da empresa (fluxo) lê só os ativos.
+  if (sub === 'parametros' && partes.length === 4 && (metodo === 'GET' || metodo === 'PUT')) {
+    if (!miaPode(c.papel, metodo === 'GET' ? 'lerParametros' : 'salvarParametros')) return negar();
+    // versao = resumo da lista completa: quem salva por cima de uma lista velha excluiria o que outra pessoa criou.
+    const versaoDe = (lista) => c.plat.sha256Hex(JSON.stringify(lista.map(parametroPublico)));
+    const corpoDe = async (lista) => ({ parametros: lista.map(parametroPublico), instrucao: instrucaoDe(lista), versao: await versaoDe(lista) });
+    if (metodo === 'GET') {
+      const lista = await store.miaParametrosListar(empresaId);
+      if (miaPode(c.papel, 'salvarParametros')) return resp(200, await corpoDe(lista));
+      const ativos = lista.filter((p) => p.ativo);
+      return resp(200, { parametros: ativos.map(parametroPublico), instrucao: instrucaoDe(ativos) });
+    }
+    const corpoEnviado = await c.lerCorpo(req);
+    const v = validarParametros(corpoEnviado);
+    if (v.erro) return resp(400, { erro: v.erro });
+    const antes = (await store.miaParametrosListar(empresaId)).map(parametroPublico);
+    if (corpoEnviado.versao !== undefined && corpoEnviado.versao !== await versaoDe(antes)) {
+      return resp(409, { erro: 'As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar.' });
+    }
+    const r = await store.miaParametrosSalvar(empresaId, v.parametros, agoraIso());
+    if (!r.ok) {
+      if (r.motivo === 'tem_respostas') return resp(409, { erro: 'Este item já tem respostas. Crie outro no lugar.' });
+      return resp(400, { erro: r.motivo === 'id_desconhecido' ? `parametros: id desconhecido${r.id ? ` (${r.id})` : ''}` : 'parametros: lista recusada' });
+    }
+    const corpo = await corpoDe(r.parametros);
+    if (JSON.stringify(antes) !== JSON.stringify(corpo.parametros)) {
+      await auditar('mia_parametros_alterados', 'parametros', { parametros: antes }, { parametros: corpo.parametros });
+    }
+    return resp(200, corpo);
+  }
+
+  // GET /mia/respostas: contagem por parâmetro. O texto livre é da conversa: a Equipe recebe só a quantidade.
+  if (sub === 'respostas' && partes.length === 4 && metodo === 'GET') {
+    if (!miaPode(c.papel, 'ver')) return negar();
+    const p = periodo();
+    if (p.erro) return resp(400, { erro: p.erro });
+    const comTexto = miaPode(c.papel, 'conversas');
+    return resp(200, { parametros: (await store.miaRespostasResumo(empresaId, p)).map((r) => respostaPublica(r, { comTexto })) });
   }
 
   // Ações de melhoria: o texto é livre e interno, por isso a Equipe só vê a contagem (em /resumo).

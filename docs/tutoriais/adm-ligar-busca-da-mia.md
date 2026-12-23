@@ -1,5 +1,7 @@
 # Ligar a busca de conversas da MIA
 
+> **Busca direta suspensa. Não cadastre a chave por enquanto, nem no teste nem na produção.** O fluxo do ChatFlow faz a análise e envia os resultados. Guarde as instruções abaixo para uma eventual retomada.
+
 **Quem pode:** só o João cadastra as chaves na Cloudflare. Depois de ligada, a busca pode ser usada pelo ADM e pelo Gestor.
 
 > **Antes de cadastrar a chave**, confirme que a versão com o botão de busca já foi publicada naquele ambiente. Confira primeiro no teste e depois na produção.
@@ -94,7 +96,7 @@ A busca lê desde a meia-noite de ontem para contatos com interação nas últim
 | Mensagem | O que fazer |
 |---|---|
 | Busquei os primeiros 200 contatos. Ainda há mais conversas. | A lista pode estar incompleta. Outra busca recomeça na primeira página. |
-| Para trazer as conversas na hora, falta cadastrar a chave desta empresa. | Confira o nome do segredo, o código da empresa e as aspas do texto. |
+| **Atualizar** só recarrega os números, sem mostrar **Buscando conversas…** | A chave não foi reconhecida. Confira o nome do segredo, o código da empresa e as aspas do texto. |
 | O ChatFlow recusou a chave desta empresa. | A chave está errada, foi revogada ou está sem a permissão. Crie outra e troque. |
 | Muitas buscas seguidas. Tente de novo em alguns minutos. | A busca parou. O painel recarrega os dados já gravados. Espere alguns minutos. |
 | Esta empresa acabou de ser atualizada. Tente de novo em 2 minutos. | Alguém já buscou nesta empresa. Os números já gravados aparecem na tela. Espere 2 minutos. |

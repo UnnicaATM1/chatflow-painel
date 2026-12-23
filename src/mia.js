@@ -15,7 +15,7 @@ export const LIMITES = Object.freeze({
 });
 
 // ---------- níveis de acesso (a MIA tem a sua tabela: não mexe em src/permissoes.js nem em permissoes.rs) ----------
-// 'ingestao' = chave `k1_…` da empresa (só envia conversas); 'adm' = camada ADM e token de integração;
+// 'ingestao' = chave `k1_…` da empresa (envia conversas e lê os parâmetros ativos); 'adm' = camada ADM e token de integração;
 // 'gestor' = camada Gestor e token de cliente; 'equipe' = camada Equipe (só números e rankings).
 export function nivelMia(papel) {
   if (papel === 'chat') return 'ingestao';
@@ -31,6 +31,8 @@ const ACOES = Object.freeze({
   conversas: ['adm', 'gestor'],
   acoes: ['adm', 'gestor'],
   apagarContato: ['adm', 'gestor'],
+  lerParametros: ['adm', 'gestor', 'ingestao'],
+  salvarParametros: ['adm', 'gestor'],
 });
 export const miaPode = (papel, acao) => (ACOES[acao] ?? []).includes(nivelMia(papel));
 
@@ -172,7 +174,8 @@ export function validarLote(corpo, fuso) {
     const t = validarTermos(c, onde);
     if (t.erro) return { erro: t.erro };
     conversas.push({ id, canal, inicio: inicio.iso, fim, dia: diaDoInstante(inicio.ms, fuso), mensagens, desfecho: c.desfecho,
-      motivo: motivo || null, resumo: resumo || null, contato, termos: t.termos });
+      motivo: motivo || null, resumo: resumo || null, contato, termos: t.termos,
+      ...(c.respostas !== undefined ? { respostas: c.respostas } : {}) }); // respostas ainda brutas: a rota lê com lerRespostas
   }
   return { conversas };
 }

@@ -175,6 +175,105 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     }
   });
 
+  test(`MIA: parâmetros, quem lê e quem salva, ids estáveis, 409 e auditoria (${modo})`, async (t) => {
+    const { chamar, e1, e2, su, gestor, equipe, chaveE1, ligar } = await preparar(modo, t);
+    const rota = (e, r = 'parametros') => `/empresas/${e}/mia/${r}`;
+    const ler = (token, e = e1) => chamar('GET', rota(e), { token });
+    const salvar = (parametros, token = gestor, e = e1) => chamar('PUT', rota(e), { token, corpo: { parametros } });
+    assert.equal((await ler(gestor)).status, 404, 'MIA desligada');
+    await ligar(e1); await ligar(e2);
+    const vazia = (await ler(gestor)).corpo;
+    assert.deepEqual({ ...vazia, versao: typeof vazia.versao }, { parametros: [], instrucao: '', versao: 'string' });
+
+    const p1 = { nome: 'Área externa', pergunta: 'Pediu mesa na área externa?', tipo: 'sim_nao' };
+    const p2 = { nome: 'Lugar', pergunta: 'Qual lugar preferiu?', tipo: 'opcoes', opcoes: ['Salão', 'Balcão'], ativo: false };
+    const criado = await salvar([p1, p2]);
+    assert.equal(criado.status, 200);
+    assert.deepEqual(criado.corpo.parametros, [{ id: 'p1', ...p1, opcoes: [], ativo: true }, { id: 'p2', ...p2 }]);
+    assert.deepEqual((await ler(su.token)).corpo, criado.corpo, 'o GET devolve o mesmo corpo do PUT');
+    const doFluxo = await ler(chaveE1);
+    assert.equal(doFluxo.status, 200);
+    assert.deepEqual(doFluxo.corpo, { parametros: [criado.corpo.parametros[0]], instrucao: criado.corpo.instrucao }, 'a chave recebe só os ativos');
+    assert.match(doFluxo.corpo.instrucao, /^- p1: Pediu mesa/m);
+    assert.ok(!doFluxo.corpo.instrucao.includes('p2'));
+
+    assert.equal((await ler(equipe)).status, 403);
+    for (const token of [equipe, chaveE1]) assert.equal((await salvar([], token)).status, 403);
+    assert.equal((await chamar('GET', rota(e1, 'respostas'), { token: chaveE1 })).status, 403);
+    assert.equal((await ler(chaveE1, e2)).status, 403, 'a chave só vale na própria empresa');
+
+    const eventos = async () => (await chamar('GET', `/empresas/${e1}/historico`, su)).corpo.filter((e) => e.acao === 'mia_parametros_alterados');
+    assert.equal((await eventos()).length, 1);
+    assert.equal((await salvar(criado.corpo.parametros)).status, 200);
+    assert.equal((await eventos()).length, 1, 'salvar sem mudança não audita');
+    const [evento] = await eventos();
+    assert.deepEqual([evento.entidade, evento.entidadeId], ['mia', 'parametros']);
+    const nomes = (l) => (l?.parametros ?? l ?? []).map((p) => p.nome);
+    assert.deepEqual([nomes(evento.antes), nomes(evento.depois)], [[], ['Área externa', 'Lugar']], 'a auditoria guarda a lista antes e depois');
+    for (const lista of [[{ id: 'p9', ...p1 }], [{ ...p1, nome: ' ' }], [criado.corpo.parametros[0], criado.corpo.parametros[0]], Array(11).fill(p1), 'x']) {
+      const r = await salvar(lista);
+      assert.equal(r.status, 400);
+      assert.equal(typeof r.corpo.erro, 'string');
+    }
+    assert.deepEqual((await ler(gestor)).corpo, criado.corpo, 'recusado não grava nada');
+
+    // Duas pessoas editando: a lista velha não passa por cima da nova.
+    const comVersao = (versao) => chamar('PUT', rota(e1), { token: gestor, corpo: { parametros: criado.corpo.parametros, versao } });
+    assert.deepEqual(await comVersao(vazia.versao), { status: 409, corpo: { erro: 'As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar.' } });
+    assert.deepEqual((await ler(gestor)).corpo, criado.corpo, 'versão velha não grava nada');
+    assert.equal((await comVersao(criado.corpo.versao)).status, 200);
+
+    const semP2 = await salvar([criado.corpo.parametros[0], p2]);
+    assert.deepEqual(semP2.corpo.parametros.map((p) => p.id), ['p1', 'p3'], 'id excluído não volta');
+    assert.equal((await chamar('POST', rota(e1, 'conversas'), { token: chaveE1, corpo: { conversas: [conv('r1', { respostas: { p1: 'sim' } })] } })).status, 200);
+    assert.notEqual(semP2.corpo.versao, criado.corpo.versao);
+    const [a, b] = semP2.corpo.parametros;
+    assert.deepEqual(await salvar([{ ...a, tipo: 'texto' }, b]), { status: 409, corpo: { erro: 'Este item já tem respostas. Crie outro no lugar.' } });
+    assert.equal((await salvar([b, { ...a, nome: 'Fora', pergunta: 'Quis ficar fora?', ativo: false }])).status, 200, 'nome, pergunta, ativo e ordem são livres');
+    const respostas = (await chamar('GET', rota(e1, 'respostas'), { token: gestor })).corpo.parametros;
+    assert.deepEqual(respostas.map((p) => [p.id, p.respondidas]), [['p1', 1]], 'desligado aparece quando tem respostas; desligado sem respostas, não');
+    assert.deepEqual((await ler(su.token, e2)).corpo.parametros, [], 'outra empresa não é afetada');
+  });
+
+  test(`MIA: respostas da IA nunca derrubam a conversa e a Equipe não vê texto livre (${modo})`, async (t) => {
+    const { chamar, e1, su, gestor, equipe, chaveE1, ligar, enviar } = await preparar(modo, t);
+    await ligar(e1);
+    const nova = (tipo, extra = {}) => ({ nome: tipo, pergunta: `Pergunta ${tipo}?`, tipo, ...extra });
+    await chamar('PUT', `/empresas/${e1}/mia/parametros`, { ...su, corpo: { parametros: [nova('sim_nao'), nova('opcoes', { opcoes: ['Salão', 'Balcão'] }), nova('texto')] } });
+    const resumo = async (token = gestor) => (await chamar('GET', `/empresas/${e1}/mia/respostas`, { token })).corpo.parametros;
+    const r = await enviar(e1, [
+      conv('c1', { respostas: '```json\n{"p1":"Não","p2":"balcao","p3":"Queria rodízio"}\n```' }),
+      conv('c2', { respostas: { p1: true, p2: 'varanda', p3: 'meu zap é 11 98765-4321', p9: 'x' } }),
+      conv('c3', { respostas: '{"p1":' }),
+      conv('c4'),
+    ], chaveE1);
+    assert.deepEqual(r, { status: 200, corpo: { recebidas: 4, criadas: 4, atualizadas: 0, respostasIgnoradas: 4 } });
+    const [simNao, opcoes, texto] = await resumo();
+    assert.deepEqual({ ...simNao, valores: [...simNao.valores].sort((x, y) => (x.valor < y.valor ? -1 : 1)) },
+      { id: 'p1', nome: 'sim_nao', tipo: 'sim_nao', respondidas: 2, valores: [{ valor: 'nao', n: 1 }, { valor: 'sim', n: 1 }] });
+    assert.deepEqual(opcoes, { id: 'p2', nome: 'opcoes', tipo: 'opcoes', respondidas: 1, valores: [{ valor: 'Balcão', n: 1 }] });
+    assert.deepEqual(texto, { id: 'p3', nome: 'texto', tipo: 'texto', respondidas: 1, ultimas: [{ valor: 'Queria rodízio', dia: '2026-12-20' }] });
+    const daEquipe = await resumo(equipe);
+    assert.deepEqual(daEquipe[2], { id: 'p3', nome: 'texto', tipo: 'texto', respondidas: 1 });
+    assert.ok(!JSON.stringify(daEquipe).includes('rodízio'));
+
+    // Sem o campo, o retorno é o de sempre e as respostas ficam; ilegível não apaga; objeto substitui todas.
+    assert.deepEqual((await enviar(e1, [conv('c1')])).corpo, { recebidas: 1, criadas: 0, atualizadas: 1 });
+    assert.equal((await enviar(e1, [conv('c1', { respostas: 'não sei' })])).corpo.respostasIgnoradas, 1);
+    assert.equal((await enviar(e1, [conv('c1', { respostas: null })])).corpo.respostasIgnoradas, 0);
+    assert.equal((await resumo())[2].respondidas, 1);
+    assert.equal((await enviar(e1, [conv('c1', { respostas: { p1: 'sim' } })])).corpo.respostasIgnoradas, 0);
+    const depois = await resumo();
+    assert.deepEqual(depois[0].valores, [{ valor: 'sim', n: 2 }]);
+    assert.deepEqual([depois[1].respondidas, depois[2].respondidas], [0, 0]);
+    await enviar(e1, [conv('c5', { canal: 'instagram', desfecho: 'desistiu', respostas: { p1: 'não' } })]);
+    const filtrado = async (q) => (await chamar('GET', `/empresas/${e1}/mia/respostas?${q}`, { token: gestor })).corpo.parametros[0].valores;
+    assert.deepEqual(await filtrado('canal=instagram'), [{ valor: 'nao', n: 1 }]);
+    assert.deepEqual(await filtrado('desfecho=desistiu'), [{ valor: 'nao', n: 1 }]);
+    assert.deepEqual(await filtrado('de=2026-12-01&ate=2026-12-02'), []);
+    assert.equal((await chamar('GET', `/empresas/${e1}/mia/respostas?de=x`, { token: gestor })).status, 400);
+  });
+
   test(`MIA: sem o módulo ligado tudo responde 404, exceto o estado (${modo})`, async (t) => {
     const { chamar, e1, su, ligar } = await preparar(modo, t);
     const estado = await chamar('GET', `/empresas/${e1}/mia/estado`, su);
