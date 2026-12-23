@@ -13,6 +13,7 @@ export async function mapa(store, empresaId, data, horario, empresaLida) {
       return {
         id: m.id,
         capacidade: m.capacidade,
+        reservavel: m.reservavel === true, // mesa bloqueada para reserva segue 'livre' no mapa (sem reserva na janela), mas não aceita nova reserva
         ...(m.descricao ? { descricao: m.descricao } : {}),
         situacao: r ? 'reservada' : 'livre',
         reserva: r ? { criadaEm: r.criadaEm ?? null, horario: r.horario, pessoas: r.pessoas, status: r.status, ...(r.nomeCliente ? { nomeCliente: r.nomeCliente } : {}), ...(r.contato ? { contato: r.contato } : {}), ...(r.observacao ? { observacao: r.observacao } : {}) } : null,

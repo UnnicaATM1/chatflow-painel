@@ -282,6 +282,36 @@ caso(0, 'ponto de partida: o painel abre com dados falsos e mostra a aba Workspa
   semMarcaAntiga(t);
 });
 
+caso(7, 'Mapa de mesas: mesa bloqueada para reserva fica desabilitada, com rótulo Bloqueada e erro próprio', async () => {
+  const bloquear = (mesa, reservavel) => chamar('PATCH', '/empresas/loja_a/mesas/' + mesa, { corpo: { reservavel } });
+  verdade((await bloquear('S2', false)).status === 200, 'não bloqueou a mesa S2');
+  verdade((await bloquear('S1', true)).status === 200, 'não liberou a mesa S1');
+  const mapa = (await chamar('GET', '/empresas/loja_a/mapa?data=' + AMANHA + '&horario=23:00')).corpo;
+  igual(mapa[0].mesas.find((m) => m.id === 'S2').reservavel, false, 'o mapa da API deveria trazer reservavel false para a mesa bloqueada');
+  await abrir(TOKENS.integracao, { aba: 'Mapa de mesas' });
+  await definir('Data', AMANHA); await definir('Horário', '23:00');
+  await esperar((t) => /S1/.test(t) && /S2/.test(t), 'mesas no mapa');
+  await clicar('+ Nova reserva');
+  await esperar((t) => /toque numa mesa livre/i.test(t), 'modo nova reserva');
+  const estado = () => js('[...document.querySelectorAll("button.mesa")].map((b) => ({ id: b.querySelector("b").innerText, desabilitada: b.disabled, texto: b.innerText, rotulo: b.getAttribute("aria-label") }))');
+  let mesas = await estado();
+  const s1 = mesas.find((m) => m.id === 'S1'), s2 = mesas.find((m) => m.id === 'S2');
+  igual(s1.desabilitada, false, 'a mesa liberada deveria aceitar reserva');
+  igual(s2.desabilitada, true, 'a mesa bloqueada para reserva deveria ficar desabilitada na nova reserva');
+  verdade(/bloqueada/i.test(s2.texto), 'a mesa bloqueada deveria mostrar o rótulo Bloqueada: ' + JSON.stringify(s2.texto));
+  verdade(/bloqueada/i.test(s2.rotulo), 'o rótulo de acessibilidade da mesa bloqueada deveria citar Bloqueada: ' + s2.rotulo);
+  verdade(!/bloqueada/i.test(s1.texto), 'a mesa liberada não pode mostrar Bloqueada');
+  // mapa desatualizado: a mesa foi bloqueada depois de a tela carregar; o erro não pode dizer "acabou de ser reservada"
+  await js('[...document.querySelectorAll("button.mesa")].find((b) => b.querySelector("b").innerText === "S1").click()');
+  verdade((await bloquear('S1', false)).status === 200, 'não bloqueou a mesa S1 com a tela aberta');
+  await clicar('Confirmar reserva');
+  const t = await esperar((x) => /bloquead|não está disponível|reservad/i.test(x.split('Nova reserva').pop()), 'mensagem de erro da reserva recusada');
+  verdade(!/acabou de ser reservada/i.test(t), 'o erro ainda diz que a mesa acabou de ser reservada, mas ela está bloqueada');
+  verdade(/bloquead|não está disponível/i.test(t), 'o erro deveria falar de mesa bloqueada ou indisponível para reserva');
+  await bloquear('S1', true); await bloquear('S2', true);
+  semMarcaAntiga(t);
+});
+
 // ---------- execução ----------
 async function principal() {
   const inicio = Date.now(); const res = [];

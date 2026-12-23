@@ -200,6 +200,29 @@ test('reserva idempotente via Idempotency-Key, alternativa e validação', async
   fechar();
 });
 
+test('mapa: mesa bloqueada para reserva informa reservavel false; reserva antiga continua reservada', async () => {
+  const { f, fechar } = await subir();
+  const q = '/empresas/empresa_1/mapa?data=2026-11-20&horario=20:00';
+  const mesa = async () => (await (await f(q, { token: T.cliente })).json())[0].mesas[0];
+  const bloquear = (reservavel) => f('/empresas/empresa_1/mesas/S1', { token: T.cliente, method: 'PATCH', body: { reservavel } });
+  const reservar = (chave) => f('/empresas/empresa_1/reservas', { token: T.chat, method: 'POST', body: res, headers: { 'Idempotency-Key': chave } });
+  assert.deepStrictEqual(Object.keys(await mesa()), ['id', 'capacidade', 'reservavel', 'situacao', 'reserva'], 'ordem das chaves da mesa');
+  assert.deepStrictEqual(await mesa(), { id: 'S1', capacidade: 4, reservavel: true, situacao: 'livre', reserva: null });
+  // bloqueada: o mapa diz reservavel false (e livre, sem reserva), a disponibilidade não oferece e a reserva é recusada
+  assert.strictEqual((await bloquear(false)).status, 200);
+  assert.deepStrictEqual(await mesa(), { id: 'S1', capacidade: 4, reservavel: false, situacao: 'livre', reserva: null });
+  const disp = await (await f('/empresas/empresa_1/disponibilidade?data=2026-11-20&horario=20:00&pessoas=2', { token: T.cliente })).json();
+  assert.deepStrictEqual(disp.ambientes[0].mesas, []);
+  assert.strictEqual((await (await reservar('b1')).json()).status, 'indisponivel');
+  // com reserva confirmada antes do bloqueio: continua reservada no mapa, e reservavel false
+  assert.strictEqual((await bloquear(true)).status, 200);
+  assert.strictEqual((await (await reservar('b2')).json()).status, 'confirmada');
+  assert.strictEqual((await bloquear(false)).status, 200);
+  const m = await mesa();
+  assert.deepStrictEqual({ reservavel: m.reservavel, situacao: m.situacao, status: m.reserva.status }, { reservavel: false, situacao: 'reservada', status: 'confirmada' });
+  fechar();
+});
+
 test('edição e mapa só para staff, com permissão por campo', async () => {
   const { f, fechar } = await subir();
   const patch = (token, campo, valor) => f('/empresas/empresa_1/agente', { token, method: 'PATCH', body: { campo, valor } });

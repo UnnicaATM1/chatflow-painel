@@ -518,7 +518,14 @@
       api(p.token, 'POST', '/empresas/' + encodeURIComponent(p.empresa) + '/reservas', { data: data, horario: hora, pessoas: Number(nf.pessoas), mesaId: mesaNova, chave: chaveNova(), nomeCliente: nf.nome.trim() || undefined, contato: nf.contato.trim() || undefined, observacao: nf.obs.trim() || undefined })
         .then(function (r) {
           if (r.status === 'confirmada') { var id = mesaNova; setNovo(false); setMesaNova(''); setMsgNova(''); setNf({ pessoas: '2', nome: '', contato: '', obs: '' }); setRecarga(recarga + 1); setSel(id); }
-          else { setMsgNova('Essa mesa acabou de ser reservada. Escolha outra.'); setMesaNova(''); setRecarga(recarga + 1); }
+          else {
+            var atual = null;
+            (mapa || []).forEach(function (a) { a.mesas.forEach(function (x) { if (x.id === mesaNova) atual = x; }); });
+            setMsgNova(atual && atual.reservavel === false || r.status === 'indisponivel' && (!atual || atual.situacao === 'livre')
+              ? 'Esta mesa está bloqueada ou não está disponível para reserva. Escolha outra, ou libere a mesa em Configuração.'
+              : 'Essa mesa acabou de ser reservada. Escolha outra.');
+            setMesaNova(''); setRecarga(recarga + 1);
+          }
         }).catch(function (e) { setMsgNova(e.status === 409 ? 'A mesa não comporta essas pessoas ou já está ocupada nesse horário. Escolha outra.' : e.message); });
     }
     var mesa = null;
@@ -550,12 +557,14 @@
           return h('div', { key: a.ambiente }, h('div', { className: 'rotulo', style: { marginBottom: 8 } }, a.ambiente),
             h('div', { className: 'mesas', style: { '--escala-mesa': zoom / 100 } }, a.mesas.map(function (m) {
               var pressionada = novo ? mesaNova === m.id : sel === m.id;
-              var bloqueada = novo && (m.situacao !== 'livre' || m.capacidade < Number(nf.pessoas));
-              var rotulo = m.id + ', ' + m.capacidade + (m.capacidade === 1 ? ' lugar' : ' lugares') + ', ' + m.situacao + (m.descricao ? ', ' + m.descricao : '');
+              var semReserva = m.reservavel === false; // mesa bloqueada para reserva (Configuração > Bloquear reservas)
+              var bloqueada = novo && (m.situacao !== 'livre' || semReserva || m.capacidade < Number(nf.pessoas));
+              var rotulo = m.id + ', ' + m.capacidade + (m.capacidade === 1 ? ' lugar' : ' lugares') + ', ' + m.situacao + (semReserva ? ', bloqueada para reserva' : '') + (m.descricao ? ', ' + m.descricao : '');
               return h('button', { key: m.id, type: 'button', className: 'mesa', title: rotulo, 'aria-label': rotulo,
-                'data-situacao': m.situacao, 'data-destaque': String(destaque === m.id && !novo), disabled: bloqueada, 'aria-pressed': String(pressionada),
+                'data-situacao': m.situacao, 'data-reservavel': String(!semReserva), 'data-destaque': String(destaque === m.id && !novo), disabled: bloqueada, 'aria-pressed': String(pressionada),
                 onClick: function () { if (novo) { setMesaNova(m.id); setMsgNova(''); } else setSel(m.id); } },
                 h('b', null, m.id),
+                semReserva && h('span', { className: 'mesa-bloqueada' }, 'Bloqueada'),
                 h('span', { className: 'mesa-capacidade' },
                   h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true, focusable: 'false' },
                     h('circle', { cx: 8, cy: 4, r: 3 }),
