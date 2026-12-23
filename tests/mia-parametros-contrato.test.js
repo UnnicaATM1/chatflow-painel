@@ -2,7 +2,6 @@
 
 // TASK-037 — plano 5a9069f e revisões 7705f97 e 697a98f, sem consultar a implementação.
 // DÚVIDAS
-// - O contrato não define se números são convertidos em respostas de texto.
 // - Não há ordem definida para valores nem regra para categorias sem ocorrências.
 //   Comparamos contagens positivas por valor e o conjunto das dez mais recentes.
 const test = require('node:test');
@@ -248,6 +247,26 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
     contagens(ps.find(p => p.id === 'p2'), { 'Água': 1 });
     assert.equal(ps.find(p => p.id === 'p3').respondidas, 0);
     assert.equal(ps.find(p => p.id === 'p4')?.respondidas ?? 0, 0);
+  });
+
+  caso('texto converte número finito, filtra dados pessoais e rejeita os demais tipos', async ({ a, ok }) => {
+    await a.salvar([parametro(), lista(), texto()]);
+    const aceita = await a.enviar([conv('numero', { p3: 123, p1: true })]);
+    assert.equal(aceita.criadas, 1);
+    assert.equal(aceita.respostasIgnoradas, 0);
+
+    const rejeitados = [12345678, true, {}, [], null];
+    for (const [i, valor] of rejeitados.entries()) {
+      const r = await a.enviar([conv('invalida' + i, { p3: valor })]);
+      assert.equal(r.criadas, 1);
+      assert.equal(r.respostasIgnoradas, 1, 'texto inválido: ' + JSON.stringify(valor));
+    }
+    assert.equal((await ok('GET', a.mia + 'conversas')).total, 1 + rejeitados.length);
+    const ps = await a.respostas();
+    contagens(ps.find(p => p.id === 'p1'), { sim: 1 });
+    const sugestao = ps.find(p => p.id === 'p3');
+    assert.equal(sugestao.respondidas, 1);
+    assert.deepEqual(sugestao.ultimas.map(u => u.valor), ['123']);
   });
 
   caso('reenviar sem respostas preserva, com respostas substitui inclusive por objeto vazio', async ({ a }) => {
