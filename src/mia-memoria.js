@@ -11,6 +11,7 @@ export function criarMiaMemoria() {
   const acessos = new Map(); // empresa -> { ativo, retencaoDias, salt, liberadoEm, liberadoPor }
   const conversas = new Map(); // empresa -> Map(id -> conversa { ..., contatoHash, contatoFinal, termos: Map })
   const acoes = new Map(); // empresa -> Map(id -> ação)
+  const parametros = new Map(); // empresa -> { lista: [{ id, nome, pergunta, tipo, opcoes, ativo, criadoEm }], ultimo }
   const apagados = new Map(); // empresa -> Map(contatoHash -> instante (ms) do pedido de apagar)
   const daEmpresa = (mapa, empresa) => { if (!mapa.has(empresa)) mapa.set(empresa, new Map()); return mapa.get(empresa); };
 
@@ -19,6 +20,9 @@ export function criarMiaMemoria() {
     && (!motivo || c.motivo === motivo));
   const publica = (c) => ({ id: c.id, canal: c.canal, inicio: c.inicio, fim: c.fim, dia: c.dia, mensagens: c.mensagens, desfecho: c.desfecho,
     motivo: c.motivo, resumo: c.resumo, contatoFinal: c.contatoFinal ?? '' });
+  const temRespostas = (empresa, id) => [...(conversas.get(empresa)?.values() ?? [])].some((c) => c.respostas.has(id));
+  const publicaParametro = (empresa, p) => ({ id: p.id, nome: p.nome, pergunta: p.pergunta, tipo: p.tipo, opcoes: [...p.opcoes], ativo: p.ativo,
+    temRespostas: temRespostas(empresa, p.id) });
   const copiaAcao = (a) => ({ ...a });
 
   const ops = {
@@ -32,15 +36,20 @@ export function criarMiaMemoria() {
     async miaIngerir(empresa, lote, agoraIso) {
       const mapa = daEmpresa(conversas, empresa);
       const pedidos = apagados.get(empresa);
+      const ids = new Set((parametros.get(empresa)?.lista ?? []).map((p) => p.id));
       let criadas = 0;
       let atualizadas = 0;
       for (const c of lote) {
         // Contato apagado: ignora a conversa iniciada antes ou no instante do pedido (por instante, não por texto).
         if (pedidos?.has(c.contatoHash) && Date.parse(c.inicio) <= pedidos.get(c.contatoHash)) continue;
         if (mapa.has(c.id)) atualizadas += 1; else criadas += 1;
+        const anterior = mapa.get(c.id);
         mapa.set(c.id, { id: c.id, canal: c.canal, inicio: c.inicio, fim: c.fim, dia: c.dia, mensagens: c.mensagens, desfecho: c.desfecho,
           motivo: c.motivo, resumo: c.resumo, contatoHash: c.contatoHash, contatoFinal: c.contatoFinal, atualizadaEm: agoraIso,
-          termos: new Map(c.termos.map((t) => [t.termo, t.n])) });
+          termos: new Map(c.termos.map((t) => [t.termo, t.n])),
+          // `respostas` presente (até {}) substitui todas; ausente preserva. Ids que não existem na empresa são ignorados.
+          respostas: c.respostas === undefined ? (anterior?.respostas ?? new Map())
+            : new Map(Object.entries(c.respostas ?? {}).filter(([pid]) => ids.has(pid)).map(([pid, v]) => [pid, String(v)])) });
       }
       return { criadas, atualizadas };
     },
@@ -70,6 +79,52 @@ export function criarMiaMemoria() {
       let ultima = null;
       for (const c of conversas.get(empresa)?.values() ?? []) if (ultima === null || c.atualizadaEm > ultima) ultima = c.atualizadaEm;
       return ultima;
+    },
+
+    async miaParametrosListar(empresa) {
+      return (parametros.get(empresa)?.lista ?? []).map((p) => publicaParametro(empresa, p));
+    },
+    async miaParametrosSalvar(empresa, lista, agoraIso) {
+      if (lista.length > LIMITES.parametrosMax) return { ok: false, motivo: 'limite' };
+      const estado = parametros.get(empresa) ?? { lista: [], ultimo: 0 };
+      const atuais = new Map(estado.lista.map((p) => [p.id, p]));
+      for (const p of lista) {
+        if (p.id === undefined || p.id === null) continue;
+        const antes = atuais.get(p.id);
+        if (!antes) return { ok: false, motivo: 'id_desconhecido', id: p.id };
+        if (temRespostas(empresa, p.id) && (antes.tipo !== p.tipo || JSON.stringify(antes.opcoes) !== JSON.stringify(p.opcoes ?? []))) return { ok: false, motivo: 'tem_respostas', id: p.id };
+      }
+      const mantidos = new Set(lista.map((p) => p.id).filter((id) => id !== undefined && id !== null));
+      for (const id of atuais.keys()) {
+        if (mantidos.has(id)) continue;
+        for (const c of conversas.get(empresa)?.values() ?? []) c.respostas.delete(id);
+      }
+      let ultimo = Math.max(estado.ultimo, ...estado.lista.map((p) => Number(/^p(\d+)$/.exec(p.id)?.[1] ?? 0)));
+      const nova = lista.map((p) => {
+        const base = { nome: p.nome, pergunta: p.pergunta, tipo: p.tipo, opcoes: [...(p.opcoes ?? [])], ativo: Boolean(p.ativo) };
+        if (p.id === undefined || p.id === null) { ultimo += 1; return { id: `p${ultimo}`, ...base, criadoEm: agoraIso }; }
+        return { id: p.id, ...base, criadoEm: atuais.get(p.id).criadoEm };
+      });
+      parametros.set(empresa, { lista: nova, ultimo });
+      return { ok: true, parametros: nova.map((p) => publicaParametro(empresa, p)) };
+    },
+    async miaRespostasResumo(empresa, periodo, { ultimas = 10 } = {}) {
+      const doPeriodo = filtrar(empresa, periodo);
+      const saida = [];
+      for (const p of parametros.get(empresa)?.lista ?? []) {
+        const respostas = doPeriodo.filter((c) => c.respostas.has(p.id));
+        if (!p.ativo && !respostas.length) continue;
+        const base = { id: p.id, nome: p.nome, tipo: p.tipo, ativo: p.ativo, respondidas: respostas.length };
+        if (p.tipo === 'texto') {
+          const recentes = [...respostas].sort((a, b) => cmp(b.dia, a.dia) || cmp(b.inicio, a.inicio) || cmp(b.id, a.id)).slice(0, ultimas);
+          saida.push({ ...base, ultimas: recentes.map((c) => ({ valor: c.respostas.get(p.id), dia: c.dia })) });
+        } else {
+          const por = new Map();
+          for (const c of respostas) por.set(c.respostas.get(p.id), (por.get(c.respostas.get(p.id)) ?? 0) + 1);
+          saida.push({ ...base, valores: [...por].map(([valor, n]) => ({ valor, n })).sort((a, b) => b.n - a.n || cmp(a.valor, b.valor)) });
+        }
+      }
+      return saida;
     },
 
     async miaFunil(empresa, periodo) {
@@ -147,6 +202,6 @@ export function criarMiaMemoria() {
   };
 
   // Mesmo efeito do ON DELETE CASCADE dos bancos SQL: a MIA some junto com a empresa.
-  const miaEmpresaExcluir = (empresa) => { acessos.delete(empresa); conversas.delete(empresa); acoes.delete(empresa); apagados.delete(empresa); };
+  const miaEmpresaExcluir = (empresa) => { acessos.delete(empresa); conversas.delete(empresa); acoes.delete(empresa); apagados.delete(empresa); parametros.delete(empresa); };
   return { ops, miaEmpresaExcluir };
 }

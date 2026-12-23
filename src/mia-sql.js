@@ -20,12 +20,19 @@ const acaoDe = (l) => l && ({ id: l.id, motivo: l.motivo ?? null, descricao: l.d
 const conversaDe = (l) => ({ id: l.conversa_id, canal: l.canal, inicio: l.inicio, fim: l.fim ?? null, dia: l.dia, mensagens: l.mensagens,
   desfecho: l.desfecho, motivo: l.motivo ?? null, resumo: l.resumo ?? null, contatoFinal: l.contato_final ?? '' });
 
+const parametroDe = (l) => ({ id: l.parametro_id, nome: l.nome, pergunta: l.pergunta, tipo: l.tipo, opcoes: JSON.parse(l.opcoes), ativo: Boolean(l.ativo),
+  temRespostas: Boolean(l.tem) });
+const numeroDoId = (id) => { const m = /^p(\d+)$/.exec(id); return m ? Number(m[1]) : 0; };
+
 const COLUNAS_ACAO = 'id, motivo, descricao, responsavel, status, criada_em, concluida_em';
 
 export function operacoesMiaSql({ obter, listar, gravar, lote }) {
   // Sem `this`: o store do SQLite chama cada operação solta, dentro da fila.
   const acessoObter = async (empresa) =>
     acessoDe(await obter('SELECT ativo, retencao_dias, salt, liberado_em, liberado_por FROM mia_acesso WHERE empresa_id = ?', empresa));
+  const parametrosListar = async (empresa) => (await listar(`SELECT p.parametro_id, p.nome, p.pergunta, p.tipo, p.opcoes, p.ativo,
+      EXISTS (SELECT 1 FROM mia_respostas r WHERE r.empresa_id = p.empresa_id AND r.parametro_id = p.parametro_id) AS tem
+    FROM mia_parametros p WHERE p.empresa_id = ? ORDER BY p.ordem`, empresa)).map(parametroDe);
   return {
     miaAcessoObter: acessoObter,
     async miaAcessoDefinir(empresa, { ativo, retencaoDias, salt, em, por }) {
@@ -66,6 +73,14 @@ export function operacoesMiaSql({ obter, listar, gravar, lote }) {
           comandos.push([`INSERT INTO mia_termos (empresa_id, conversa_id, termo, n) VALUES ${parte.map(() => '(?, ?, ?, ?)').join(', ')}`,
             ...parte.flatMap((t) => [empresa, c.id, t.termo, t.n])]);
         }
+        // Campo `respostas` presente (até {}) substitui todas; ausente preserva. Ids que não existem na empresa são ignorados.
+        if (c.respostas !== undefined) {
+          comandos.push(['DELETE FROM mia_respostas WHERE empresa_id = ? AND conversa_id = ?', empresa, c.id]);
+          for (const [pid, valor] of Object.entries(c.respostas ?? {})) {
+            comandos.push([`INSERT INTO mia_respostas (empresa_id, conversa_id, parametro_id, valor)
+              SELECT p.empresa_id, ?, p.parametro_id, ? FROM mia_parametros p WHERE p.empresa_id = ? AND p.parametro_id = ?`, c.id, String(valor), empresa, pid]);
+          }
+        }
       }
       await lote(comandos);
       return { criadas: conversas.length - existentes.size, atualizadas: existentes.size };
@@ -77,21 +92,23 @@ export function operacoesMiaSql({ obter, listar, gravar, lote }) {
         new Date(Date.parse(agoraIso) - LIMITES.apagadosDias * 86400000).toISOString());
       const velhas = `SELECT conversa_id FROM mia_conversas WHERE empresa_id = ? AND dia < ? ORDER BY dia, conversa_id LIMIT ?`;
       const r = await lote([
+        [`DELETE FROM mia_respostas WHERE empresa_id = ? AND conversa_id IN (${velhas})`, empresa, empresa, diaLimite, maximo],
         [`DELETE FROM mia_termos WHERE empresa_id = ? AND conversa_id IN (${velhas})`, empresa, empresa, diaLimite, maximo],
         [`DELETE FROM mia_conversas WHERE empresa_id = ? AND conversa_id IN (${velhas})`, empresa, empresa, diaLimite, maximo],
       ]);
-      return r[1];
+      return r[2];
     },
     // Apaga e registra o pedido na mesma transação, mesmo sem conversa. Apagar de novo avança apagado_em.
     async miaContatoApagar(empresa, contatoHash, agoraIso = new Date().toISOString()) {
       const dele = 'SELECT conversa_id FROM mia_conversas WHERE empresa_id = ? AND contato_hash = ?';
       const r = await lote([
+        [`DELETE FROM mia_respostas WHERE empresa_id = ? AND conversa_id IN (${dele})`, empresa, empresa, contatoHash],
         [`DELETE FROM mia_termos WHERE empresa_id = ? AND conversa_id IN (${dele})`, empresa, empresa, contatoHash],
         ['DELETE FROM mia_conversas WHERE empresa_id = ? AND contato_hash = ?', empresa, contatoHash],
         [`INSERT INTO mia_apagados (empresa_id, contato_hash, apagado_em) VALUES (?, ?, ?)
           ON CONFLICT (empresa_id, contato_hash) DO UPDATE SET apagado_em = excluded.apagado_em`, empresa, contatoHash, agoraIso],
       ]);
-      return r[1];
+      return r[2];
     },
 
     // Maior atualizada_em da empresa inteira (sem período nem canal); null sem conversa.
@@ -147,6 +164,63 @@ export function operacoesMiaSql({ obter, listar, gravar, lote }) {
       const linhas = await listar(`SELECT c.conversa_id, c.canal, c.inicio, c.fim, c.dia, c.mensagens, c.desfecho, c.motivo, c.resumo, c.contato_final
         FROM mia_conversas c WHERE ${f.onde} ORDER BY c.inicio DESC, c.conversa_id LIMIT ? OFFSET ?`, ...f.args, limite, deslocamento);
       return { total: n, itens: linhas.map(conversaDe) };
+    },
+
+    // Parâmetros da empresa, na ordem salva. temRespostas = há ao menos uma resposta guardada.
+    miaParametrosListar: parametrosListar,
+    // lista: parâmetros já validados, na ordem final. Sem id = novo (p<n+1> da sequência); id ausente = excluído com as respostas.
+    // Leituras antes, escritas num lote só (atômico). Nada é gravado quando ok é false.
+    async miaParametrosSalvar(empresa, lista, agoraIso) {
+      if (lista.length > LIMITES.parametrosMax) return { ok: false, motivo: 'limite' };
+      const atuais = await parametrosListar(empresa);
+      const porId = new Map(atuais.map((p) => [p.id, p]));
+      for (const p of lista) {
+        if (p.id === undefined || p.id === null) continue;
+        const antes = porId.get(p.id);
+        if (!antes) return { ok: false, motivo: 'id_desconhecido', id: p.id };
+        if (antes.temRespostas && (antes.tipo !== p.tipo || JSON.stringify(antes.opcoes) !== JSON.stringify(p.opcoes ?? []))) return { ok: false, motivo: 'tem_respostas', id: p.id };
+      }
+      const seq = await obter('SELECT ultimo FROM mia_parametros_seq WHERE empresa_id = ?', empresa);
+      let ultimo = Math.max(seq?.ultimo ?? 0, ...atuais.map((p) => numeroDoId(p.id)));
+      const mantidos = new Set(lista.map((p) => p.id).filter((id) => id !== undefined && id !== null));
+      const comandos = [];
+      for (const p of atuais) {
+        if (mantidos.has(p.id)) continue;
+        comandos.push(['DELETE FROM mia_respostas WHERE empresa_id = ? AND parametro_id = ?', empresa, p.id]);
+        comandos.push(['DELETE FROM mia_parametros WHERE empresa_id = ? AND parametro_id = ?', empresa, p.id]);
+      }
+      lista.forEach((p, i) => {
+        const opcoes = JSON.stringify(p.opcoes ?? []);
+        if (p.id === undefined || p.id === null) {
+          ultimo += 1;
+          comandos.push([`INSERT INTO mia_parametros (empresa_id, parametro_id, nome, pergunta, tipo, opcoes, ativo, ordem, criado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, empresa, `p${ultimo}`, p.nome, p.pergunta, p.tipo, opcoes, p.ativo ? 1 : 0, i, agoraIso]);
+        } else {
+          comandos.push(['UPDATE mia_parametros SET nome = ?, pergunta = ?, tipo = ?, opcoes = ?, ativo = ?, ordem = ? WHERE empresa_id = ? AND parametro_id = ?',
+            p.nome, p.pergunta, p.tipo, opcoes, p.ativo ? 1 : 0, i, empresa, p.id]);
+        }
+      });
+      comandos.push(['INSERT INTO mia_parametros_seq (empresa_id, ultimo) VALUES (?, ?) ON CONFLICT (empresa_id) DO UPDATE SET ultimo = MAX(ultimo, excluded.ultimo)', empresa, ultimo]);
+      await lote(comandos);
+      return { ok: true, parametros: await parametrosListar(empresa) };
+    },
+    // Contagem por parâmetro no período (mesmo filtro dos outros mia*). Inativo só aparece se tiver resposta no período.
+    // Poucas consultas por chamada (limite da D1): parâmetros, totais, valores e as últimas de texto.
+    async miaRespostasResumo(empresa, periodo, { ultimas = 10 } = {}) {
+      const f = filtro(empresa, periodo);
+      const dos = `FROM mia_respostas r JOIN mia_conversas c ON c.empresa_id = r.empresa_id AND c.conversa_id = r.conversa_id WHERE ${f.onde}`;
+      const parametros = await listar(`SELECT p.parametro_id, p.nome, p.pergunta, p.tipo, p.opcoes, p.ativo, 0 AS tem FROM mia_parametros p WHERE p.empresa_id = ? ORDER BY p.ordem`, empresa);
+      const totais = new Map((await listar(`SELECT r.parametro_id, COUNT(*) AS n ${dos} GROUP BY r.parametro_id`, ...f.args)).map((l) => [l.parametro_id, l.n]));
+      const valores = await listar(`SELECT r.parametro_id, r.valor, COUNT(*) AS n ${dos} AND r.parametro_id IN
+        (SELECT parametro_id FROM mia_parametros WHERE empresa_id = ? AND tipo <> 'texto') GROUP BY r.parametro_id, r.valor ORDER BY n DESC, r.valor`, ...f.args, empresa);
+      const textos = await listar(`SELECT parametro_id, valor, dia FROM (SELECT r.parametro_id, r.valor, c.dia, ROW_NUMBER() OVER
+        (PARTITION BY r.parametro_id ORDER BY c.dia DESC, c.inicio DESC, c.conversa_id DESC) AS pos ${dos} AND r.parametro_id IN
+        (SELECT parametro_id FROM mia_parametros WHERE empresa_id = ? AND tipo = 'texto')) WHERE pos <= ? ORDER BY parametro_id, pos`, ...f.args, empresa, ultimas);
+      return parametros.filter((p) => p.ativo || totais.has(p.parametro_id)).map((p) => {
+        const base = { id: p.parametro_id, nome: p.nome, tipo: p.tipo, ativo: Boolean(p.ativo), respondidas: totais.get(p.parametro_id) ?? 0 };
+        if (p.tipo === 'texto') return { ...base, ultimas: textos.filter((t) => t.parametro_id === p.parametro_id).map((t) => ({ valor: t.valor, dia: t.dia })) };
+        return { ...base, valores: valores.filter((v) => v.parametro_id === p.parametro_id).map((v) => ({ valor: v.valor, n: v.n })) };
+      });
     },
 
     async miaAcaoCriar(empresa, { id, motivo, descricao, responsavel, criadaEm }) {
