@@ -2,9 +2,11 @@
 
 **Quem pode:** só o João cadastra as chaves na Cloudflare. Depois de ligada, a busca pode ser usada pelo ADM e pelo Gestor.
 
-> **Em construção.** O botão que busca as conversas (TASK-027) ainda não está pronto. Só siga este guia depois do aviso de que ele foi publicado no ambiente de teste. Antes disso, cadastrar a chave não muda nada na tela.
+> **Antes de cadastrar a chave**, confirme que a versão com o botão de busca já foi publicada naquele ambiente. Confira primeiro no teste e depois na produção.
 
-Você vai guardar na Cloudflare a chave do canal de cada empresa. Com ela, a MIA poderá buscar as conversas quando alguém usar o botão e também sozinha, a cada 20 minutos, enquanto a aba estiver aberta. Faça tudo primeiro no **teste** e só depois na **produção**.
+A chave do canal permite ao ADM e ao Gestor buscar conversas pelo botão **Atualizar**.
+
+A cada 20 minutos, com a aba visível, o painel primeiro recarrega os números. Depois, só consulta o canal se ainda não recebeu nenhuma conversa ou se a última chegou há pelo menos 20 minutos. Mesmo quando a busca falha ou não traz conversas, a tela espera pelo menos 20 minutos antes de consultar o canal automaticamente de novo.
 
 | Ambiente | Painel | Nome do app na Cloudflare |
 |---|---|---|
@@ -82,20 +84,19 @@ Depois de salvo, o valor fica oculto na Cloudflare. [Fonte 3] Novas publicaçõe
 
 ## Passo 6: testar
 
-Este passo descreve o que foi planejado e será revisto quando o botão ficar pronto.
-
 1. Envie uma mensagem ao canal com um contato de teste seu. Escreva uma frase comum: comandos como `#one` não contam.
 2. No painel de **teste**, entre como ADM, escolha a empresa e abra a aba **MIA**.
-3. Clique em **Atualizar** e confira se a conversa do contato de teste aparece.
-4. Sem enviar mensagens novas, clique em **Atualizar** de novo. O total não deve mudar.
+3. Clique em **Atualizar**. Aguarde **Buscando conversas…**. Confira a contagem **N conversas novas ou atualizadas** e procure a conversa de teste no período correto.
+4. O botão fica desabilitado durante a busca. Depois, mostra **Atualizado agora** e continua desabilitado por 60 segundos, inclusive em caso de erro. Espere **Atualizar** voltar. Sem novas mensagens no canal de teste, clique outra vez. A conversa deve continuar aparecendo uma única vez.
 
-A busca só traz contatos que falaram nas últimas 24 horas, com as conversas de ontem e de hoje. Ela não identifica quem concluiu, desistiu ou reclamou.
+A busca lê desde a meia-noite de ontem para contatos com interação nas últimas 24 horas. Só conta dias com fala do cliente. Ela não identifica quem concluiu, desistiu ou reclamou. O limite é de 10 páginas de 20 contatos.
 
-| Mensagem prevista | O que fazer |
+| Mensagem | O que fazer |
 |---|---|
+| Busquei os primeiros 200 contatos. Ainda há mais conversas. | A lista pode estar incompleta. Outra busca recomeça na primeira página. |
 | Para trazer as conversas na hora, falta cadastrar a chave desta empresa. | Confira o nome do segredo, o código da empresa e as aspas do texto. |
 | O ChatFlow recusou a chave desta empresa. | A chave está errada, foi revogada ou está sem a permissão. Crie outra e troque. |
-| Muitas buscas seguidas. Tente de novo em alguns minutos. | Espere alguns minutos. |
+| Muitas buscas seguidas. Tente de novo em alguns minutos. | A busca parou. O painel recarrega os dados já gravados. Espere alguns minutos. |
 | Não foi possível buscar as conversas agora. | Tente mais tarde. Se continuar, avise o suporte. |
 
 ## Passo 7: repetir na produção

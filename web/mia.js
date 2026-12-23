@@ -37,6 +37,8 @@
   var CANAIS = { whatsapp: 'WhatsApp', instagram: 'Instagram', messenger: 'Messenger', web: 'Site', outro: 'Outro' };
   var PERIODOS = [['7 dias', 7], ['30 dias', 30], ['90 dias', 90]];
   var INTERVALO_MS = 20 * 60 * 1000; // a aba aberta busca os números de novo a cada 20 minutos
+  var MAX_PAGINAS_BUSCA = 10; // teto por busca: 200 contatos, para caber na cota de chamadas da plataforma
+  var ESPERA_BUSCA_MS = 60 * 1000; // o botão fica parado por este tempo depois de cada busca
   var rotuloCanal = function (c) { return CANAIS[c] || c; };
 
   function dois(n) { return String(n).padStart(2, '0'); }
@@ -202,17 +204,67 @@
     var smo = useState(''), motivoSel = smo[0], setMotivoSel = smo[1];
     var sa = useState(null), atualizadoEm = sa[0], setAtualizadoEm = sa[1];
     var sc = useState(false), carregando = sc[0], setCarregando = sc[1];
+    var sb = useState(false), buscando = sb[0], setBuscando = sb[1];
+    var sbl = useState(false), emEspera = sbl[0], setEmEspera = sbl[1];
+    var sav = useState(null), aviso = sav[0], setAviso = sav[1]; // resultado da última busca: { erro, linhas }
+    var montado = R.useRef(false), ocupado = R.useRef(false), fimDaBusca = R.useRef(0), decidirBusca = R.useRef(false);
+    var podeBuscar = p.buscaLigada && p.nivel !== 'equipe';
     var iv = intervalo(dias);
     var filtros = dias + '|' + canal;
     function atualizar() { setVersao(function (v) { return v + 1; }); }
+    // Trocar de empresa ou sair da aba desmonta esta tela (key = empresa): a busca em curso para de paginar e não mostra nada.
+    useEffect(function () { montado.current = true; return function () { montado.current = false; }; }, []);
+    useEffect(function () {
+      if (!emEspera) return undefined;
+      var t = setTimeout(function () { setEmEspera(false); }, ESPERA_BUSCA_MS);
+      return function () { clearTimeout(t); };
+    }, [emEspera]);
+    // Traz as conversas novas da plataforma, uma página por vez, e no fim (com ou sem erro) recarrega os números gravados.
+    function buscar() {
+      if (ocupado.current) return;
+      ocupado.current = true;
+      var total = 0, feitas = 0;
+      setAviso(null); setBuscando(true);
+      function terminar(novoAviso) {
+        ocupado.current = false; fimDaBusca.current = Date.now();
+        setBuscando(false); setEmEspera(true); setAviso(novoAviso);
+        atualizar();
+      }
+      function falhar(e) {
+        // Sem status não houve resposta do painel (rede): a mensagem do navegador vem em inglês.
+        if (montado.current) terminar({ erro: true, linhas: [e.status ? e.message : 'Não foi possível buscar as conversas agora.'] });
+      }
+      function pedir(pagina) {
+        p.api(p.token, 'POST', caminho(p.empresa, 'buscar'), { pagina: pagina }).then(function (r) {
+          if (!montado.current) return;
+          feitas += 1; total += (r.criadas || 0) + (r.atualizadas || 0);
+          if (r.proxima && feitas < MAX_PAGINAS_BUSCA) { pedir(r.proxima); return; }
+          terminar({ linhas: [total + ' conversas novas ou atualizadas'].concat(r.proxima ? ['Busquei os primeiros 200 contatos. Ainda há mais conversas.'] : []) });
+        }).catch(function (e) { return falhar(e); }); // qualquer erro, inclusive 503, encerra a paginação
+      }
+      pedir(1);
+    }
+    // Automática: primeiro recarrega os números; só busca na plataforma se, com o dado recém-lido, a última conversa recebida
+    // já passou do prazo. Assim, se outra tela acabou de buscar, esta não repete as chamadas.
+    function atualizarSozinha() {
+      if (ocupado.current) return;
+      decidirBusca.current = podeBuscar;
+      atualizar();
+    }
+    function buscarSeAntiga(ultimaRecebidaEm) {
+      if (!decidirBusca.current) return;
+      decidirBusca.current = false;
+      var agora = Date.now();
+      if ((!ultimaRecebidaEm || agora - Date.parse(ultimaRecebidaEm) >= INTERVALO_MS) && agora - fimDaBusca.current >= INTERVALO_MS) buscar();
+    }
     // Só busca com a aba do navegador visível; ao voltar para ela, busca na hora se os números já passaram do prazo.
     useEffect(function () {
       if (!atualizadoEm) return undefined;
-      function seVencido() { if (!document.hidden && Date.now() - atualizadoEm.getTime() >= INTERVALO_MS) atualizar(); }
+      function seVencido() { if (!document.hidden && Date.now() - atualizadoEm.getTime() >= INTERVALO_MS) atualizarSozinha(); }
       var relogio = setInterval(seVencido, 60 * 1000);
       document.addEventListener('visibilitychange', seVencido);
       return function () { clearInterval(relogio); document.removeEventListener('visibilitychange', seVencido); };
-    }, [atualizadoEm]);
+    }, [atualizadoEm, podeBuscar]);
     useEffect(function () {
       var vivo = true;
       var par = { de: iv.de, ate: iv.ate, canal: canal };
@@ -222,14 +274,16 @@
         p.api(p.token, 'GET', caminho(p.empresa, 'palavras', par)),
         p.api(p.token, 'GET', caminho(p.empresa, 'motivos', { tipo: 'desistiu', de: iv.de, ate: iv.ate })),
         p.api(p.token, 'GET', caminho(p.empresa, 'motivos', { tipo: 'reclamou', de: iv.de, ate: iv.ate })),
-      ]).then(function (r) { if (vivo) { setDados({ filtros: filtros, resumo: r[0], palavras: r[1].palavras, desistiu: r[2].motivos, reclamou: r[3].motivos }); setAtualizadoEm(new Date()); setCarregando(false); } })
+      ]).then(function (r) { if (vivo) { setDados({ filtros: filtros, resumo: r[0], palavras: r[1].palavras, desistiu: r[2].motivos, reclamou: r[3].motivos }); setAtualizadoEm(new Date()); setCarregando(false); buscarSeAntiga(r[0].ultimaRecebidaEm); } })
         .catch(function (e) { if (vivo) { setErro(e.message); setCarregando(false); } });
       return function () { vivo = false; };
     }, [p.empresa, p.token, dias, canal, versao]);
     var gestor = p.nivel !== 'equipe';
-    var botaoAtualizar = h(K.Button, { variant: 'secondary', disabled: carregando, onClick: atualizar }, carregando ? 'Atualizando…' : 'Atualizar');
+    var botaoAtualizar = h(K.Button, { variant: 'secondary', disabled: buscando || carregando || emEspera, onClick: podeBuscar ? buscar : atualizar },
+      buscando ? 'Buscando conversas…' : carregando ? 'Atualizando…' : emEspera ? 'Atualizado agora' : 'Atualizar');
+    var avisoBusca = aviso && h('div', aviso.erro ? { role: 'alert', className: 'erro' } : { role: 'status' }, aviso.linhas.map(function (l) { return h('div', { key: l }, l); }));
     // Falha ao atualizar mantém na tela os números que já estavam certos para este filtro.
-    if (erro && (!dados || dados.filtros !== filtros)) return h('div', { className: 'k1-row' }, h('div', { role: 'alert', className: 'erro' }, erro), botaoAtualizar);
+    if (erro && (!dados || dados.filtros !== filtros)) return h('div', { className: 'k1-stack' }, h('div', { className: 'k1-row' }, h('div', { role: 'alert', className: 'erro' }, erro), botaoAtualizar), avisoBusca);
     if (!dados) return h('div', { className: 'rotulo', role: 'status' }, 'Carregando análise…');
     var r = dados.resumo, f = r.funil, t = r.taxas;
     var motivoLista = function (lista, tom) {
@@ -249,6 +303,8 @@
         botaoAtualizar,
         atualizadoEm && h('span', { className: 'rotulo', role: 'status', title: 'Atualiza sozinha a cada 20 minutos com a tela aberta.' }, 'Última atualização: ' + p.fmt.instante(atualizadoEm.toISOString())),
         r.ultimaRecebidaEm && h('span', { className: 'rotulo', title: 'Quando chegou a conversa mais recente, em qualquer período ou canal.' }, 'Últimos dados recebidos em ' + p.fmt.instante(r.ultimaRecebidaEm))),
+      avisoBusca,
+      p.nivel === 'adm' && !p.buscaLigada && h('div', { style: { fontSize: 13, color: 'var(--ink-muted)' } }, 'Para trazer as conversas na hora, falta cadastrar a chave desta empresa.'),
       erro && h('div', { role: 'alert', className: 'erro' }, 'Não foi possível atualizar agora: ' + erro),
       f.total === 0 && h(K.EmptyState, null, r.ultimaRecebidaEm ? 'Nenhuma conversa neste período.' : 'Ainda não chegaram conversas. Os números aparecem aqui assim que o fluxo de atendimento começar a enviar as conversas.'),
       h('div', { className: 'mia-grade' },
@@ -286,15 +342,17 @@
     useEffect(function () {
       var vivo = true;
       setEstado(null);
-      p.api(p.token, 'GET', caminho(p.empresa, 'estado')).then(function (r) { if (vivo) setEstado(r); }).catch(function () { if (vivo) setEstado({ ativo: false, retencaoDias: 180 }); });
+      p.api(p.token, 'GET', caminho(p.empresa, 'estado')).then(function (r) { if (vivo) setEstado(Object.assign({ empresa: p.empresa }, r)); }).catch(function () { if (vivo) setEstado({ ativo: false, retencaoDias: 180 }); });
       return function () { vivo = false; };
     }, [p.empresa, p.token]);
     if (!estado) return h('div', { className: 'rotulo', role: 'status' }, 'Carregando…');
+    // O PUT dos ajustes não devolve buscaLigada: junta com o que já se sabe. Resposta que chega depois da troca de empresa é ignorada.
+    function ajustado(novo) { setEstado(function (atual) { return atual && atual.empresa === p.empresa ? Object.assign({}, atual, novo) : atual; }); }
     var nivel = p.ehAdm ? 'adm' : (p.papel === 'equipe' ? 'equipe' : 'gestor');
     return h('div', { className: 'k1-stack' },
-      p.ehAdm && estado.ativo && h(AjustesMia, { empresa: p.empresa, token: p.token, api: p.api, estado: estado, aoMudar: function (novo) { setEstado(novo); } }),
+      p.ehAdm && estado.ativo && h(AjustesMia, { empresa: p.empresa, token: p.token, api: p.api, estado: estado, aoMudar: ajustado }),
       estado.ativo
-        ? h(Analise, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel })
+        ? h(Analise, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel, buscaLigada: Boolean(estado.buscaLigada) })
         : h(K.EmptyState, null, p.ehAdm ? 'A MIA está desligada nesta empresa. Ligue em Configuração, em "MIA nesta empresa".' : 'A MIA não está liberada para esta empresa.'));
   }
 

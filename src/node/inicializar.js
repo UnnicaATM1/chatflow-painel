@@ -158,6 +158,8 @@ const opcoesServidor = {
   urlTeste: process.env.CHATFLOW_URL_TESTE,
   // CHATFLOW_B2_KEY_ID, CHATFLOW_B2_APP_KEY, CHATFLOW_B2_BUCKET, CHATFLOW_B2_ENDPOINT (e CHATFLOW_B2_URL_PUBLICA, opcional): envio de cardápio ao Backblaze B2.
   armazenamento: armazenamentoDeEnv(process.env),
+  // CHATFLOW_CONVERSAS_CHAVES: segredo com a chave do canal de cada empresa, para a busca de conversas da MIA.
+  conversasChaves: process.env.CHATFLOW_CONVERSAS_CHAVES,
   confiarProxy: process.env.CHATFLOW_CONFIAR_PROXY === '1',
   // CHATFLOW_LIMITE_CHAVE / CHATFLOW_LIMITE_INVALIDAS: requisições por minuto por chave válida (padrão 300) e por IP com chave inválida (padrão 20).
   limitePorChavePorMinuto: Number(process.env.CHATFLOW_LIMITE_CHAVE) || undefined,

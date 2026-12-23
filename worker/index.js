@@ -113,6 +113,7 @@ export function criarWorker(abrirStore = abrirStoreWorker) {
         urlProducao: env.CHATFLOW_URL_PRODUCAO,
         urlTeste: env.CHATFLOW_URL_TESTE,
         fuso: env.CHATFLOW_FUSO,
+        conversasChaves: env.CHATFLOW_CONVERSAS_CHAVES, // segredo: chave do canal de cada empresa (busca da MIA)
         armazenamento: armazenamentoDeEnv(env), // Backblaze B2: CHATFLOW_B2_KEY_ID, CHATFLOW_B2_APP_KEY (segredos), CHATFLOW_B2_BUCKET, CHATFLOW_B2_ENDPOINT, CHATFLOW_B2_URL_PUBLICA
       })).catch((erro) => {
         contexto = undefined;

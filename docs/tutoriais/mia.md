@@ -2,7 +2,7 @@
 
 A MIA mostra, em números, como foram as conversas dos clientes com a sua empresa. Ela ajuda a responder três perguntas: quantas pessoas falaram com você, quantas concluíram o pedido e por que as outras desistiram ou reclamaram.
 
-A MIA não mostra as mensagens dos clientes. Ela guarda contagens, a lista de palavras, um motivo e um resumo curto. Do telefone, a tela mostra só o final.
+A MIA não mostra as mensagens dos clientes. Ela guarda contagens, a lista de palavras, um motivo e um resumo curto quando o fluxo os informa. Do telefone, a tela mostra só o final.
 
 Alguns textos aparecem em letras maiúsculas na tela. Aqui eles estão em letras comuns.
 
@@ -11,6 +11,7 @@ Alguns textos aparecem em letras maiúsculas na tela. Aqui eles estão em letras
 | Parte da tela | Equipe | Gestor | ADM |
 | --- | --- | --- | --- |
 | Números, gráficos, palavras, motivos e ranking de contatos | Sim | Sim | Sim |
+| Buscar conversas do canal quando a busca está ligada | Não | Sim | Sim |
 | Criar e concluir ações de melhoria | Não, vê só a contagem | Sim | Sim |
 | **Histórico das conversas**, com motivo e resumo | Não | Sim | Sim |
 | **Apagar dados de um contato** | Não | Sim | Sim |
@@ -71,7 +72,21 @@ Se a primeira data é de agora e a segunda é antiga, a tela está em dia, mas n
 4. Se aparecer **Nenhuma conversa neste período.**, escolha um período maior ou volte para **Todos os canais**.
 5. Se aparecer **Ainda não chegaram conversas.**, a empresa ainda não recebeu nenhuma conversa. Avise o ADM.
 
-> **Em construção.** Um botão para buscar na hora as conversas novas está sendo feito e ainda não está disponível. Hoje, **Atualizar** só relê o que já chegou ao painel. Este trecho será completado quando a função ficar pronta.
+## Buscar conversas do canal
+
+**Quem pode** · ADM ou Gestor, com a busca ligada na empresa. Para a Equipe ou com a busca desligada, **Atualizar** só recarrega os dados que já chegaram ao painel.
+
+1. Clique em **Atualizar**. Mesmo com dados recentes, o painel consulta o canal. Aguarde enquanto aparece **Buscando conversas…**.
+2. Confira a contagem **N conversas novas ou atualizadas**. O número inclui conversas que já estavam no painel. Buscar de novo atualiza a mesma conversa do contato naquele dia.
+3. Depois da busca, o botão mostra **Atualizado agora** e fica desabilitado por 60 segundos, mesmo se ocorrer um erro.
+4. Se aparecer **Busquei os primeiros 200 contatos. Ainda há mais conversas.**, os números podem estar incompletos. Cada busca começa do início da lista. A ordem pode mudar.
+5. Se aparecer **Muitas buscas seguidas. Tente de novo em alguns minutos.**, aguarde antes de tentar outra vez. A busca para e o painel recarrega os números já gravados.
+
+A cada 20 minutos, com a aba visível, o painel primeiro recarrega os números. Depois, só consulta o canal se ainda não recebeu nenhuma conversa ou se a última chegou há pelo menos 20 minutos. Mesmo quando a busca falha ou não traz conversas, a tela espera pelo menos 20 minutos antes de consultar o canal automaticamente de novo.
+
+A busca considera contatos com interação nas últimas 24 horas e lê desde o início de ontem. Só conta dias com mensagens do cliente. As conversas entram em andamento, sem indicar conclusão, desistência ou reclamação.
+
+**Só o ADM** vê **Para trazer as conversas na hora, falta cadastrar a chave desta empresa.** Antes de solicitar a configuração, confira se o fluxo já envia conversas. Usar os dois métodos na mesma empresa pode duplicar os números.
 
 ## Ver a lista de conversas
 

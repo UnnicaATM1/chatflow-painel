@@ -6,8 +6,11 @@ import {
   CANAIS, DESFECHOS, LIMITES, miaPode, validarLote, validarAcesso, validarAcao, periodoDe, somarDias, diaDoInstante,
   hashContato, contatoFinal, contatoMascarado, motivoCanonico, taxasDoFunil, completarSerie, conversaPublica,
 } from './mia.js';
+import { ErroBusca, buscarPagina, chaveDaEmpresa } from './mia-busca.js';
 
 const NAO_HABILITADO = { erro: 'módulo não habilitado' };
+const PAGINAS_BUSCA = 10; // teto por busca: a plataforma tem cota de chamadas por hora
+const STATUS_BUSCA = { chave: 502, limite: 503, indisponivel: 502 };
 
 export async function rotasMia(c) {
   const { req, ctx, store, resp, partes } = c;
@@ -26,12 +29,25 @@ export async function rotasMia(c) {
   const estado = { ativo: ligada, retencaoDias: acesso?.retencaoDias ?? LIMITES.retencaoPadrao, liberadoEm: acesso?.liberadoEm ?? null };
   const agoraIso = () => new Date(ctx.agora()).toISOString();
   const hoje = () => diaDoInstante(ctx.agora(), ctx.fuso);
+  const chaveBusca = () => chaveDaEmpresa(ctx.conversasChaves, empresaId); // nunca sai daqui para resposta, log ou banco
+  // Contato vira hash + 4 dígitos antes de ir ao banco; vale para o envio do fluxo e para a busca.
+  const ingerir = async (validadas) => {
+    const conversas = [];
+    for (const { contato, ...resto } of validadas) {
+      conversas.push({ ...resto, contatoHash: await hashContato(c.plat, acesso.salt, contato), contatoFinal: contatoFinal(contato) });
+    }
+    const r = await store.miaIngerir(empresaId, conversas, agoraIso());
+    // Retenção oportunista: cada envio apaga um pouco do que já venceu, sem tarefa agendada.
+    await store.miaRetencaoAplicar(empresaId, somarDias(hoje(), -estado.retencaoDias), undefined, agoraIso());
+    return { recebidas: conversas.length, ...r };
+  };
   const auditar = (acao, entidadeId, antes, depois) => registrar(store, { empresaId, entidade: 'mia', entidadeId, ...c.ator, acao, antes, depois });
 
   // GET /mia/estado: nunca 404, a tela usa para decidir se mostra a aba. A chave de ingestão não lê nada.
   if (sub === 'estado' && partes.length === 4 && metodo === 'GET') {
     if (!miaPode(c.papel, 'ver')) return negar();
-    return resp(200, estado);
+    const buscaLigada = chaveBusca() !== null; // só o sim ou não vai para a tela
+    return resp(200, { ...estado, buscaLigada });
   }
 
   // PUT /mia/acesso: só o ADM, com reautenticação. Desligar mantém os dados.
@@ -49,7 +65,7 @@ export async function rotasMia(c) {
   }
 
   // Daqui em diante, sem o módulo ligado a empresa não tem MIA: 404, como se a rota não existisse.
-  if (!['conversas', 'resumo', 'palavras', 'motivos', 'acoes', 'contatos'].includes(sub)) return null;
+  if (!['conversas', 'buscar', 'resumo', 'palavras', 'motivos', 'acoes', 'contatos'].includes(sub)) return null;
   if (!ligada) return resp(404, NAO_HABILITADO);
 
   const consulta = new URL(req.url, 'http://x').searchParams;
@@ -67,15 +83,30 @@ export async function rotasMia(c) {
     if (!miaPode(c.papel, 'enviar')) return negar();
     const v = validarLote(await c.lerCorpo(req), ctx.fuso);
     if (v.erro) return resp(400, { erro: v.erro });
-    const conversas = [];
-    for (const conv of v.conversas) {
-      const { contato, ...resto } = conv;
-      conversas.push({ ...resto, contatoHash: await hashContato(c.plat, acesso.salt, contato), contatoFinal: contatoFinal(contato) });
+    return resp(200, await ingerir(v.conversas));
+  }
+
+  // POST /mia/buscar { pagina }: lê uma página de contatos ativos na plataforma e grava como o envio do fluxo. A tela segue `proxima`.
+  if (sub === 'buscar' && partes.length === 4 && metodo === 'POST') {
+    if (!miaPode(c.papel, 'buscar')) return negar();
+    const pagina = (await c.lerCorpo(req))?.pagina;
+    if (!Number.isInteger(pagina) || pagina < 1 || pagina > PAGINAS_BUSCA) return resp(400, { erro: `pagina deve ser um número inteiro de 1 a ${PAGINAS_BUSCA}` });
+    const chave = chaveBusca();
+    if (!chave) return resp(409, { erro: 'A busca de conversas ainda não está ligada nesta empresa.' });
+    let lida;
+    try {
+      lida = await buscarPagina({ chave, pagina, agora: ctx.agora(), fuso: ctx.fuso, buscar: ctx.conversasBuscar, ...(ctx.conversasBase ? { base: ctx.conversasBase } : {}) });
+    } catch (e) {
+      const erro = e instanceof ErroBusca ? e : new ErroBusca('indisponivel'); // nada do erro original vai para a resposta
+      return resp(STATUS_BUSCA[erro.codigo] ?? 502, { erro: erro.message });
     }
-    const r = await store.miaIngerir(empresaId, conversas, agoraIso());
-    // Retenção oportunista: cada envio apaga um pouco do que já venceu, sem tarefa agendada.
-    await store.miaRetencaoAplicar(empresaId, somarDias(hoje(), -estado.retencaoDias), undefined, agoraIso());
-    return resp(200, { recebidas: conversas.length, ...r });
+    let gravado = { recebidas: 0, criadas: 0, atualizadas: 0 };
+    if (lida.conversas.length) {
+      const v = validarLote({ conversas: lida.conversas }, ctx.fuso);
+      if (v.erro) return resp(502, { erro: new ErroBusca('indisponivel').message });
+      gravado = await ingerir(v.conversas);
+    }
+    return resp(200, { pagina, proxima: lida.proxima, contatos: lida.contatos, ...gravado });
   }
 
   // GET /mia/conversas: lista com resumo. A Equipe vê só números, nunca o texto das conversas.

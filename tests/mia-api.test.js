@@ -15,6 +15,8 @@ const { abrirD1 } = require('./auxiliar/d1.cjs');
 
 const SENHA = 'senha-forte-123';
 
+const marca = require('node:crypto').randomUUID(); // marcador descartável da plataforma simulada
+
 async function preparar(modo, t) {
   const relogio = { agora: Date.parse('2026-12-22T15:00:00Z') };
   const plat = { ...plataformaWeb(), agora: () => relogio.agora };
@@ -26,10 +28,15 @@ async function preparar(modo, t) {
     store = criarRepositorioSqlite({ plat, caminho: join(pasta, 'a.sqlite') });
     t.after(async () => { try { await store.fechar?.(); } catch { /* já fechado */ } rmSync(pasta, { recursive: true, force: true }); });
   }
-  const ctx = criarContexto({ store, plat, tokens: { cliente: 'tcl', integracao: 'ti' }, adminSenha: 'admin-env' });
+  const opcoes = { store, plat, tokens: { cliente: 'tcl', integracao: 'ti' }, adminSenha: 'admin-env' };
+  let ctx = criarContexto(opcoes);
+  const configurarBusca = (conversasChaves, conversasBuscar) => {
+    ctx = criarContexto({ ...opcoes, conversasChaves, conversasBuscar, conversasBase: 'https://teste.invalid/api' });
+  };
   const chamar = async (metodo, caminho, { token, corpo } = {}) => {
     const bytes = corpo === undefined ? null : new TextEncoder().encode(JSON.stringify(corpo));
     const r = await tratar({ metodo, url: caminho, ip: '127.0.0.1', corpo: bytes, headers: token ? { authorization: `Bearer ${token}` } : {} }, ctx);
+    assert.ok(!JSON.stringify(r).includes(marca), 'resposta expôs a chave da plataforma');
     return { status: r.status, corpo: r.corpo };
   };
   const su = { token: 'ti' };
@@ -45,7 +52,7 @@ async function preparar(modo, t) {
   const equipe = await login('Eli', 'equipe', [e1]);
   const ligar = (e, corpo = { ativo: true }) => chamar('PUT', `/empresas/${e}/mia/acesso`, { ...su, corpo });
   const enviar = (e, conversas, token = su.token) => chamar('POST', `/empresas/${e}/mia/conversas`, { token, corpo: { conversas } });
-  return { chamar, relogio, store, e1, e2, su, chaveE1, gestor, equipe, ligar, enviar };
+  return { chamar, login, configurarBusca, relogio, store, e1, e2, su, chaveE1, gestor, equipe, ligar, enviar };
 }
 
 const conv = (id, extra = {}) => ({ id, canal: 'whatsapp', inicio: '2026-12-20T15:00:00Z', mensagens: 5, desfecho: 'concluiu', contato: '+55 11 91234-0001', ...extra });
@@ -58,6 +65,93 @@ const AMOSTRA = () => [
 ];
 
 for (const modo of ['memoria', 'sqlite', 'd1']) {
+  test(`MIA: busca exige módulo ativo, permissão, página válida e chave da empresa (${modo})`, async (t) => {
+    const { e1, e2, gestor, equipe, chaveE1, ligar, chamar, configurarBusca } = await preparar(modo, t);
+    let chamadas = 0;
+    const buscar = async () => { chamadas++; throw new Error('chamada inesperada'); };
+    const estado = (id) => chamar('GET', `/empresas/${id}/mia/estado`, { token: gestor });
+    const pedir = (token, pagina = 1) => chamar('POST', `/empresas/${e1}/mia/buscar`, { token, corpo: { pagina } });
+    configurarBusca(JSON.stringify({ [e1]: marca }), buscar);
+    assert.equal((await pedir(gestor)).status, 404);
+    await ligar(e1);
+    assert.equal((await estado(e1)).corpo.buscaLigada, true);
+    for (const token of [equipe, chaveE1]) assert.equal((await pedir(token)).status, 403);
+    for (const pagina of [0, -1, 11, 1.5, '1', null, true]) assert.equal((await pedir(gestor, pagina)).status, 400);
+    for (const json of [null, JSON.stringify({ [e2]: marca }), '{']) {
+      configurarBusca(json, buscar);
+      assert.equal((await estado(e1)).corpo.buscaLigada, false);
+      assert.deepEqual(await pedir(gestor), { status: 409, corpo: { erro: 'A busca de conversas ainda não está ligada nesta empresa.' } });
+    }
+    assert.equal(chamadas, 0);
+  });
+
+  test(`MIA: ADM e Gestor buscam sem duplicar nem afetar outra empresa (${modo})`, async (t) => {
+    const { e1, e2, gestor, login, ligar, chamar, configurarBusca } = await preparar(modo, t);
+    const adm = await login('Ana', 'adm', []);
+    await ligar(e1);
+    await ligar(e2);
+    const paginas = [];
+    configurarBusca(JSON.stringify({ [e1]: marca }), async (url) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith('/subscribers')) {
+        const pagina = Number(u.searchParams.get('page'));
+        paginas.push(pagina);
+        return Response.json({ data: pagina === 1 ? [{ user_ns: 'contato1' }] : [] });
+      }
+      return Response.json({ data: [{ id: 1, ts: Date.parse('2026-12-22T14:00:00Z') / 1000, type: 'in', content: 'cardápio' }] });
+    });
+    const pedir = (token, pagina) => chamar('POST', `/empresas/${e1}/mia/buscar`, { token, corpo: { pagina } });
+    const resumo = async (id) => (await chamar('GET', `/empresas/${id}/mia/resumo`, { token: adm })).corpo;
+    const antes = await resumo(e2);
+    const base = { pagina: 1, proxima: null, contatos: 1, recebidas: 1 };
+    assert.deepEqual(await pedir(adm, 1), { status: 200, corpo: { ...base, criadas: 1, atualizadas: 0 } });
+    assert.deepEqual(await pedir(gestor, 1), { status: 200, corpo: { ...base, criadas: 0, atualizadas: 1 } });
+    assert.deepEqual(await pedir(gestor, 10), { status: 200, corpo: { pagina: 10, proxima: null, contatos: 0, recebidas: 0, criadas: 0, atualizadas: 0 } });
+    assert.deepEqual(paginas, [1, 1, 10]);
+    assert.equal((await resumo(e1)).funil.total, 1);
+    assert.deepEqual(await resumo(e2), antes);
+  });
+
+  test(`MIA: página 10 cheia sinaliza a próxima, mas a rota bloqueia a página 11 (${modo})`, async (t) => {
+    const { e1, gestor, ligar, chamar, configurarBusca } = await preparar(modo, t);
+    await ligar(e1);
+    const contatos = Array.from({ length: 20 }, (_, i) => ({ user_ns: `contato${i + 181}` }));
+    let chamadas = 0;
+    configurarBusca(JSON.stringify({ [e1]: marca }), async (url) => {
+      chamadas++;
+      const u = new URL(url);
+      const decima = u.pathname.endsWith('/subscribers') && u.searchParams.get('page') === '10';
+      return Response.json({ data: decima ? contatos : [] });
+    });
+    const pedir = (pagina) => chamar('POST', `/empresas/${e1}/mia/buscar`, { token: gestor, corpo: { pagina } });
+    const decima = await pedir(10);
+    assert.equal(decima.status, 200);
+    assert.equal(decima.corpo.pagina, 10);
+    assert.equal(decima.corpo.contatos, 20);
+    const antes = chamadas;
+    assert.equal((await pedir(11)).status, 400);
+    assert.equal(chamadas, antes, 'a página 11 não pode consultar a plataforma');
+    assert.equal(decima.corpo.proxima, 11, 'a tela precisa avisar que há mais contatos');
+  });
+
+  test(`MIA: falhas da plataforma viram mensagens públicas sem a chave (${modo})`, async (t) => {
+    const { e1, gestor, ligar, chamar, configurarBusca } = await preparar(modo, t);
+    await ligar(e1);
+    for (const [origem, status, erro] of [
+      [401, 502, 'O ChatFlow recusou a chave desta empresa.'],
+      [429, 503, 'Muitas buscas seguidas. Tente de novo em alguns minutos.'],
+      [500, 502, 'Não foi possível buscar as conversas agora.'],
+      [null, 502, 'Não foi possível buscar as conversas agora.'],
+    ]) {
+      configurarBusca(JSON.stringify({ [e1]: marca }), async () => {
+        if (!origem) throw new Error(marca);
+        return new Response(marca, { status: origem });
+      });
+      const r = await chamar('POST', `/empresas/${e1}/mia/buscar`, { token: gestor, corpo: { pagina: 1 } });
+      assert.deepEqual(r, { status, corpo: { erro } });
+    }
+  });
+
   test(`MIA: sem o módulo ligado tudo responde 404, exceto o estado (${modo})`, async (t) => {
     const { chamar, e1, su, ligar } = await preparar(modo, t);
     const estado = await chamar('GET', `/empresas/${e1}/mia/estado`, su);
