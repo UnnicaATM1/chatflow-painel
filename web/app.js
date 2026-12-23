@@ -313,6 +313,7 @@
     var so = useState(r.observacao || ''), obs = so[0], setObs = so[1];
     var ativa = r.status === 'confirmada';
     var sx = useState(false), confExcluir = sx[0], setConfExcluir = sx[1];
+    var scc = useState(false), confCancelar = scc[0], setConfCancelar = scc[1]; // 1º clique em Cancelar só pede confirmação, no próprio botão
     function excluirDefinitivo() {
       api(p.token, 'DELETE', base + '?definitivo=1').then(function () { p.recarregar(); })
         .catch(function (e) { setConfExcluir(false); setMsg(e.status === 409 ? 'Esta reserva está ativa. Cancele antes de excluir em definitivo.' : e.message); });
@@ -346,7 +347,9 @@
         h('td', null, h('span', { className: 'k1-pill k1-pill-' + (ativa ? 'concluida' : 'pendente') }, ativa ? 'Confirmada' : 'Cancelada')),
         h('td', null, h('span', { className: 'k1-row', style: { gap: 4 } },
           ativa && h(K.Button, { variant: 'secondary', onClick: function () { setAberto(!aberto); if (!aberto) consultar({}); } }, 'Editar'),
-          ativa && h(K.Button, { variant: 'danger', onClick: function () { enviar('DELETE'); } }, 'Cancelar'),
+          ativa && !confCancelar && h(K.Button, { variant: 'danger', onClick: function () { setConfCancelar(true); } }, 'Cancelar'),
+          ativa && confCancelar && h(K.Button, { variant: 'danger', onClick: function () { enviar('DELETE'); } }, 'Confirmar cancelamento'),
+          ativa && confCancelar && h(K.Button, { variant: 'ghost', onClick: function () { setConfCancelar(false); } }, 'Voltar'),
           !ativa && !confExcluir && h(K.Button, { variant: 'primary', onClick: function () { enviar('PATCH', { status: 'confirmada' }); } }, 'Reativar'),
           !ativa && !confExcluir && h(K.Button, { variant: 'danger', onClick: function () { setMsg(''); setConfExcluir(true); } }, 'Excluir')))),
       confExcluir && h('tr', null, h('td', { colSpan: 7 }, h('div', { className: 'k1-row', role: 'alert' },
