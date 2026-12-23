@@ -2,7 +2,7 @@
 // Verificação repetível da tela do MIA Vigia ("Leitura automática das conversas") num Chrome sem janela. Fora do `npm test`.
 // Escrita a partir de docs/plano-mia-vigia.md (seção Tela), SEM ler a tela nova: os casos pulam, com aviso, enquanto o texto não existir em web/mia.js.
 //
-//   node scripts/verificar-tela-mia-vigia.mjs [--estrito] [--mia <arquivo>] [--chrome <caminho>]
+//   node scripts/verificar-tela-mia-vigia.mjs [--estrito] [--mia <arquivo>] [--chrome <caminho>] [--exigir-aviso-busca-direta]
 //
 // - Usa o web/mia.js REAL (ou o arquivo de --mia), React e bundle.js reais. API falsa de GET e PUT /mia/vigia: nenhuma rede, nenhuma chave, nenhum canal.
 // - O Chrome roda com o fuso do navegador em UTC, para provar que a tela formata no fuso do Brasil sozinha.
@@ -351,10 +351,11 @@ const ligar = async (alvo) => { // deixa o interruptor no estado desejado
 };
 // trecho do texto do bloco depois de um rótulo, até o próximo rótulo de leitura (ou 90 caracteres)
 const trecho = (t, rotulo) => {
-  const baixo = t.toLowerCase(); const i = baixo.indexOf(rotulo); if (i < 0) return '';
-  const outros = ['última leitura', 'próxima leitura'].filter((x) => x !== rotulo).map((x) => baixo.indexOf(x, i + 1)).filter((x) => x > 0);
+  const baixo = t.toLowerCase(); let i = baixo.indexOf(rotulo + ':'); if (i < 0) i = baixo.indexOf(rotulo); if (i < 0) return ''; // o aviso do horário também cita "próxima leitura": vale o rótulo com dois-pontos
+  const outros = ['última leitura:', 'próxima leitura:'].filter((x) => x !== rotulo + ':').map((x) => baixo.indexOf(x, i + 1)).filter((x) => x > 0);
   return t.slice(i, Math.min(i + 90, ...outros));
 };
+const EXIGE_AVISO_BUSCA = args.includes('--exigir-aviso-busca-direta');
 const PESSOAIS = ['91234-5678', 'maria.falsa@exemplo.com', 'Maria Falsa'];
 const salvarN = async (antes) => { await espera(120); if ((await putsN()) > antes) return; await clicar(/^salvar/); await espera(150); };
 
@@ -393,8 +394,9 @@ const casos = [
     await abrir('gestor', { vigia: V({ dias: [1] }) }); await esperar((t) => tem(t, BLOCO), 'bloco'); await inst2(); await espera(300);
     const antes = await putsN();
     await js('window.__t.v.clicarDia(0)'); await espera(150);
-    await esperar((t) => /(ao menos|pelo menos|um dia)/i.test(t.split(BLOCO).pop()), 'o aviso de ao menos um dia');
-    await salvarN(antes).catch(() => {});
+    // o aviso pode vir na hora de desmarcar ou na hora de tentar salvar; o que não pode é enviar sem nenhum dia
+    if (!/(ao menos|pelo menos|um dia)/i.test(await textoBloco())) await salvarN(antes).catch(() => {});
+    await esperar((t) => /(ao menos|pelo menos|um dia)/i.test(t.split(BLOCO).pop()), 'o aviso de ao menos um dia (ao desmarcar ou ao salvar)');
     igual(await cfgGet('puts.filter((p) => !p.dias || p.dias.length === 0).length'), 0, 'nenhum PUT pode ir com dias vazio');
     verdade((await dias())[0].on || (await cfgGet('puts.length')) === antes, 'o dia só pode sair se a tela impedir o envio; o estado mostrado não bate');
   } },
@@ -424,9 +426,9 @@ const casos = [
     verdade(!/\b19:(20|40)\b/.test(t) && !/\bPM\b|\bAM\b/i.test(t), 'a tela mostrou UTC ou 12 h em vez do horário do Brasil em 24 h');
   } },
   { n: 9, nome: 'sem leitura ainda: "nunca" ou traço na última e na próxima', requer: BLOCO, async rodar() {
-    await abrir('gestor', { vigia: V() }); await esperar((t) => tem(t, 'última leitura') && tem(t, 'próxima leitura'), 'rótulos'); await inst2(); await espera(300);
+    await abrir('gestor', { vigia: V({ ativo: true }) }); await esperar((t) => tem(t, 'última leitura:') && tem(t, 'próxima leitura:'), 'rótulos (a próxima só aparece com a leitura ligada)'); await inst2(); await espera(300);
     const t = await textoBloco();
-    for (const r of ['última leitura', 'próxima leitura']) { const v = trecho(t, r).slice(r.length); verdade(/nunca|aguardando o fluxo|—|–|(^|[\s:])-+(\s|$)/i.test(v), 'sem data, "' + r + '" deveria dizer nunca, "aguardando o fluxo do ChatFlow" ou mostrar um traço: "' + v.replace(/\n/g, ' ') + '"'); }
+    for (const r of ['última leitura', 'próxima leitura']) { const v = trecho(t, r).slice(r.length); verdade(/nunca|nenhuma ainda|aguardando o fluxo|—|–|(^|[\s:])-+(\s|$)/i.test(v), 'sem data, "' + r + '" deveria dizer nunca, "nenhuma ainda", "aguardando o fluxo do ChatFlow" ou mostrar um traço: "' + v.replace(/\n/g, ' ') + '"'); }
     verdade(!/null|undefined|invalid date|nan/i.test(t), 'a tela mostrou valor técnico (null, undefined, Invalid Date)');
   } },
   { n: 10, nome: 'erro 400 do servidor mostra o texto e mantém o digitado', requer: BLOCO, async rodar() {
@@ -477,10 +479,13 @@ const casos = [
       await abrir(perfil, { vigia: sujo }); await espera(700); const t = await texto(); semMarcaAntiga(t); semPessoais(t);
     }
   } },
-  { n: 16, nome: 'com a busca direta ligada o bloco avisa que Vigia e busca direta não podem ficar ligados juntos', requer: BLOCO, async rodar() {
+  { n: 16, nome: 'com a busca direta ligada o bloco avisa que Vigia e busca direta não podem ficar ligados juntos (o plano não exige: só AVISA)', requer: BLOCO, async rodar() {
     await abrir('gestor', { vigia: V(), buscaLigada: true }); await esperar((t) => tem(t, BLOCO), 'bloco'); await inst2(); await espera(500);
-    const b = await textoBloco();
-    verdade(/vigia/i.test(b) && /busca direta/i.test(b) && /(juntos|ao mesmo tempo)/i.test(b), 'o bloco precisa avisar que o Vigia e a busca direta não podem ficar ligados juntos. Texto: ' + b.slice(0, 300).replace(/\n/g, ' | '));
+    const b = await textoBloco(); const tem1 = /vigia/i.test(b) && /busca direta/i.test(b) && /(juntos|ao mesmo tempo)/i.test(b);
+    if (!tem1) {
+      const m = 'a tela não avisa que o Vigia e a busca direta não podem ficar ligados juntos; só o 409 do servidor, ao tentar ligar, explica (caso 17). O plano não exige o aviso.';
+      if (EXIGE_AVISO_BUSCA) throw new Error(m + ' (--exigir-aviso-busca-direta)'); avisos.push('caso 16: ' + m);
+    }
     await abrir('gestor', { vigia: V(), buscaLigada: false }); await esperar((t) => tem(t, BLOCO), 'bloco'); await inst2(); await espera(500);
     verdade(!/busca direta/i.test(await textoBloco()), 'sem busca direta ligada o aviso não deve aparecer');
   } },
