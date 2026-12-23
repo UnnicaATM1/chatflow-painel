@@ -22,6 +22,7 @@
     '.mia-tabela { width: 100%; border-collapse: collapse; font-size: 13px; }',
     '.mia-tabela th, .mia-tabela td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }',
     '.mia-campo { background: var(--surface-card); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 8px; font: inherit; }',
+    '[data-theme="dark"] .mia-campo { color-scheme: dark; }', // sem isto o relógio do campo de hora some no fundo escuro
     '.mia-item { border: 1px solid var(--border); border-radius: var(--radius-xl); padding: var(--space-3); }',
     '.mia-item textarea { box-sizing: border-box; width: 100%; resize: vertical; }',
     '.mia-quieto { border: 0; margin: 0; padding: 0; min-width: 0; }',
@@ -222,11 +223,111 @@
       itens.length > 0 && h('div', { className: 'mia-duas' }, itens.map(cartao)));
   }
 
-  // Ajustes da MIA, dentro da aba MIA. O prazo de guardar conversas é só do ADM; as perguntas são do ADM e do Gestor.
+  var DIAS_SEMANA = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom']; // no contrato, 1 = segunda a 7 = domingo
+  var ATRASO_MS = 5 * 60 * 1000;
+
+  // Leitura automática das conversas (ADM e Gestor). Quem usa passa uma key por empresa.
+  // "leitura" é o que está gravado no servidor (ligada, última e próxima); "f" é o formulário, que só muda ao carregar, salvar ou digitar.
+  function VigiaMia(p) {
+    var sf = useState(null), f = sf[0], setF = sf[1];
+    var sl = useState(null), leitura = sl[0], setLeitura = sl[1];
+    var se = useState(''), erroCarga = se[0], setErroCarga = se[1];
+    var st = useState(0), tentativa = st[0], setTentativa = st[1];
+    var sd = useState(false), mudou = sd[0], setMudou = sd[1];
+    var sv = useState(false), salvando = sv[0], setSalvando = sv[1];
+    var sm = useState(null), msg = sm[0], setMsg = sm[1]; // { erro, texto }
+    var stq = useState(0), setTique = stq[1]; // redesenha quando a hora vence, mesmo sem resposta do servidor
+    var montado = R.useRef(false), ocupado = R.useRef(false), gravacoes = R.useRef(0);
+    function lerHoras(r) { setLeitura({ ativo: Boolean(r.ativo), ultima: r.ultimaLeituraEm, proxima: r.proximaLeituraEm, lidaEm: Date.now() }); }
+    function receber(r) {
+      if (!r || !Array.isArray(r.dias)) throw new Error('resposta sem a configuração');
+      lerHoras(r);
+      setF({ ativo: Boolean(r.ativo), inicio: r.inicio, fim: r.fim, dias: r.dias, intervaloMin: r.intervaloMin });
+      setMudou(false);
+    }
+    useEffect(function () { montado.current = true; return function () { montado.current = false; }; }, []);
+    useEffect(function () {
+      var vivo = true;
+      setErroCarga('');
+      p.api(p.token, 'GET', caminho(p.empresa, 'vigia')).then(function (r) { if (vivo) receber(r); })
+        .catch(function (e) { if (vivo) setErroCarga(motivoDoErro(e, 'Não foi possível carregar a leitura automática agora.')); });
+      return function () { vivo = false; };
+    }, [p.empresa, p.token, tentativa]);
+    // Com a tela aberta, a próxima leitura vence sozinha: relê só as horas (nunca o formulário), para não acusar atraso falso.
+    useEffect(function () {
+      if (!leitura || !leitura.ativo) return undefined;
+      var vivo = true;
+      function conferir() {
+        if (document.hidden || ocupado.current) return;
+        setTique(function (n) { return n + 1; });
+        if (leitura.proxima && Date.parse(leitura.proxima) > Date.now()) return;
+        var antes = gravacoes.current;
+        p.api(p.token, 'GET', caminho(p.empresa, 'vigia')).then(function (r) { if (vivo && antes === gravacoes.current) lerHoras(r); })
+          .catch(function () { /* fica o que já estava na tela; tenta de novo no próximo minuto */ });
+      }
+      var relogio = setInterval(conferir, 60 * 1000);
+      var falta = leitura.proxima ? Date.parse(leitura.proxima) - Date.now() : 0;
+      var vencimento = falta > 0 ? setTimeout(conferir, falta + 500) : null;
+      document.addEventListener('visibilitychange', conferir);
+      return function () { vivo = false; clearInterval(relogio); clearTimeout(vencimento); document.removeEventListener('visibilitychange', conferir); };
+    }, [p.empresa, p.token, leitura]);
+    function mudar(campos) { setF(Object.assign({}, f, campos)); setMudou(true); setMsg(null); }
+    function alternarDia(n) { mudar({ dias: f.dias.indexOf(n) >= 0 ? f.dias.filter(function (d) { return d !== n; }) : f.dias.concat([n]).sort() }); }
+    function salvar() {
+      if (ocupado.current) return;
+      var falta = !f.inicio || !f.fim ? 'Informe a hora de começar e a de terminar.' : f.inicio === f.fim ? 'O início e o fim não podem ser iguais.' : !f.dias.length ? 'Escolha ao menos um dia da semana.' : '';
+      if (falta) { setMsg({ erro: true, texto: falta }); return; }
+      ocupado.current = true; gravacoes.current += 1; setSalvando(true); setMsg(null);
+      p.api(p.token, 'PUT', caminho(p.empresa, 'vigia'), { ativo: f.ativo, inicio: f.inicio, fim: f.fim, dias: f.dias, intervaloMin: Number(f.intervaloMin) }).then(function (r) {
+        // Ligar a leitura automática muda o que a tela pode fazer (buscaLigada). Se esta releitura falhar, a gravação continua valendo.
+        p.api(p.token, 'GET', caminho(p.empresa, 'estado')).then(p.aoMudar).catch(function () { /* o estado se acerta na próxima abertura da tela */ });
+        if (!montado.current) return;
+        receber(r); setMsg({ texto: 'Salvo.' });
+      }).catch(function (e) {
+        if (montado.current) setMsg({ erro: true, texto: motivoDoErro(e, 'Não foi possível salvar agora. O que você digitou continua aqui.') });
+      }).then(function () { ocupado.current = false; if (montado.current) setSalvando(false); });
+    }
+    // Hora vencida nunca aparece como próxima. O atraso só é afirmado com dado lido depois do prazo.
+    function textoProxima() {
+      if (!leitura.proxima) return 'Próxima leitura: aguardando o fluxo do ChatFlow';
+      var hora = Date.parse(leitura.proxima);
+      if (leitura.lidaEm - hora > ATRASO_MS) return 'Leitura atrasada: era esperada em ' + p.fmt.instante(leitura.proxima) + '.';
+      if (hora <= Date.now()) return 'Próxima leitura: a qualquer momento';
+      return 'Próxima leitura: ' + p.fmt.instante(leitura.proxima);
+    }
+    var titulo = h('h3', { style: { margin: 0 } }, 'Leitura automática das conversas');
+    if (!f) {
+      return h('div', { className: 'k1-stack' }, titulo, erroCarga
+        ? h('div', { className: 'k1-row' }, h('div', { role: 'alert', className: 'erro' }, erroCarga), h(K.Button, { variant: 'secondary', onClick: function () { setTentativa(tentativa + 1); } }, 'Tentar de novo'))
+        : h('div', { className: 'rotulo', role: 'status' }, 'Carregando…'));
+    }
+    var viraODia = Boolean(f.inicio && f.fim && f.fim < f.inicio);
+    return h('div', { className: 'k1-stack' }, titulo,
+      h('fieldset', { className: 'mia-quieto k1-stack', disabled: salvando },
+        h('label', null, h('input', { type: 'checkbox', checked: f.ativo, onChange: function (e) { mudar({ ativo: e.target.checked }); } }), ' Ligada'),
+        h('div', { className: 'k1-row' },
+          h('label', null, 'Começa às ', h('input', { type: 'time', className: 'mia-campo', value: f.inicio, onChange: function (e) { mudar({ inicio: e.target.value }); } })),
+          h('label', null, 'Termina às ', h('input', { type: 'time', className: 'mia-campo', value: f.fim, onChange: function (e) { mudar({ fim: e.target.value }); } }), viraODia && ' do dia seguinte'),
+          h('label', null, 'Ler a cada ', h('select', { className: 'mia-campo', value: String(f.intervaloMin), onChange: function (e) { mudar({ intervaloMin: Number(e.target.value) }); } },
+            [20, 30, 60].map(function (m) { return h('option', { key: m, value: String(m) }, m + ' minutos'); })))),
+        h('div', { className: 'k1-row', role: 'group', 'aria-label': 'Dias da semana' }, DIAS_SEMANA.map(function (nome, i) {
+          return h('label', { key: nome, style: { whiteSpace: 'nowrap' } }, h('input', { type: 'checkbox', checked: f.dias.indexOf(i + 1) >= 0, onChange: function () { alternarDia(i + 1); } }), ' ' + nome);
+        })),
+        viraODia && h('div', null, 'O dia marcado é o de início: a madrugada seguinte entra junto.'),
+        h('div', null, 'Mudanças de horário valem a partir da próxima leitura. Ligar ou antecipar também só vale na próxima leitura já marcada.'),
+        h('div', { className: 'k1-row' }, h(K.Button, { variant: 'primary', disabled: salvando || !mudou, onClick: salvar }, salvando ? 'Salvando…' : 'Salvar leitura automática'))),
+      msg && h('div', msg.erro ? { role: 'alert', className: 'erro' } : { role: 'status' }, msg.texto),
+      h('div', null, 'Última leitura: ' + (leitura.ultima ? p.fmt.instante(leitura.ultima) : 'nenhuma ainda')),
+      leitura.ativo && h('div', null, textoProxima()));
+  }
+
+  // Ajustes da MIA, dentro da aba MIA. O prazo de guardar conversas é só do ADM; a leitura automática e as perguntas são do ADM e do Gestor.
   function AjustesMia(p) {
     return h('section', { className: 'painel k1-stack' },
       h('h2', null, 'Ajustes da MIA'),
       p.nivel === 'adm' && h(PrazoMia, { empresa: p.empresa, token: p.token, api: p.api, estado: p.estado, aoMudar: p.aoMudar }),
+      // Keys diferentes entre irmãos: com a mesma, o React pode manter na tela o bloco da empresa anterior.
+      h(VigiaMia, { key: 'vigia-' + p.empresa, empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, aoMudar: p.aoMudar }),
       h(ParametrosMia, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, aoSalvar: p.aoSalvarParametros }));
   }
 
@@ -493,7 +594,7 @@
     function ajustado(novo) { setEstado(function (atual) { return atual && atual.empresa === p.empresa ? Object.assign({}, atual, novo) : atual; }); }
     var nivel = p.ehAdm ? 'adm' : (p.papel === 'equipe' ? 'equipe' : 'gestor');
     return h('div', { className: 'k1-stack' },
-      nivel !== 'equipe' && estado.ativo && h(AjustesMia, { empresa: p.empresa, token: p.token, api: p.api, nivel: nivel, estado: estado, aoMudar: ajustado,
+      nivel !== 'equipe' && estado.ativo && h(AjustesMia, { empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel, estado: estado, aoMudar: ajustado,
         aoSalvarParametros: function () { setVersaoParametros(function (v) { return v + 1; }); } }),
       estado.ativo
         ? h(Analise, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel, versaoParametros: versaoParametros, buscaLigada: Boolean(estado.buscaLigada) })

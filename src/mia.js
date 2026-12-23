@@ -15,7 +15,7 @@ export const LIMITES = Object.freeze({
 });
 
 // ---------- níveis de acesso (a MIA tem a sua tabela: não mexe em src/permissoes.js nem em permissoes.rs) ----------
-// 'ingestao' = chave `k1_…` da empresa (envia conversas e lê os parâmetros ativos); 'adm' = camada ADM e token de integração;
+// 'ingestao' = chave `k1_…` da empresa (envia conversas, lê os parâmetros ativos e roda o Vigia); 'adm' = camada ADM e token de integração;
 // 'gestor' = camada Gestor e token de cliente; 'equipe' = camada Equipe (só números e rankings).
 export function nivelMia(papel) {
   if (papel === 'chat') return 'ingestao';
@@ -33,6 +33,8 @@ const ACOES = Object.freeze({
   apagarContato: ['adm', 'gestor'],
   lerParametros: ['adm', 'gestor', 'ingestao'],
   salvarParametros: ['adm', 'gestor'],
+  configurarVigia: ['adm', 'gestor'],
+  rodarVigia: ['ingestao'], // só o fluxo: uma rodada pedida por pessoa tomaria a vez dele
 });
 export const miaPode = (papel, acao) => (ACOES[acao] ?? []).includes(nivelMia(papel));
 
