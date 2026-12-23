@@ -141,10 +141,67 @@ test('MIA | constante de 5 leituras simultâneas no módulo', () => {
     && /\bLIMITES_BUSCA\.leiturasSimultaneas\b/.test(fonte), 'Esperado LIMITES_BUSCA.leiturasSimultaneas = 5 em uso');
 });
 
-test('MIA | tela sem segredo e com teto de 25 páginas por busca', () => {
+test('MIA | tela sem segredo e com teto de 10 páginas por busca', () => {
   const fonte = codigo(tela);
   assert.ok(!fonte.includes(segredo), 'Segredo do Worker referenciado na tela');
-  const teto = fonte.match(/\b(?:const|var)\s+(\w*pag\w*)\s*=\s*25\s*[;,]/i);
-  assert.ok(teto && fonte.match(new RegExp('\\b' + teto[1] + '\\b', 'g')).length > 1,
-    tela + ' precisa declarar e usar uma constante de 25 páginas');
+  const teto = fonte.match(/\b(?:const|var)\s+(\w*pag\w*)\s*=\s*10\s*[;,]/i);
+  assert.ok(teto && new RegExp('(?:<=?|>=?|===?)\\s*' + teto[1] + '\\b').test(fonte),
+    tela + ' precisa declarar e comparar o limite de 10 páginas por busca');
+});
+
+// Normaliza durações literais e as constantes simples usadas pela tela.
+// A verificação é estrutural. O teste de navegador valida o relógio e os cliques.
+function telaComTempos() {
+  let fonte = codigo(tela).replace(/(\d)_(?=\d)/g, '$1')
+    .replace(/\b20\s*\*\s*60\s*\*\s*1000\b/g, '1200000')
+    .replace(/\b60\s*\*\s*1000\b/g, '60000');
+  for (const [, nome, ms] of fonte.matchAll(/\b(?:const|var|let)\s+(\w+)\s*=\s*(60000|1200000)\s*;/g)) {
+    fonte = fonte.replace(new RegExp('\\b' + nome + '\\b', 'g'), ms);
+  }
+  return fonte;
+}
+
+test('MIA | busca automática verifica a idade de ultimaRecebidaEm', () => {
+  const fonte = telaComTempos();
+  // Não confundir com o relógio de recarga local (atualizadoEm).
+  const nomes = ['ultimaRecebidaEm'];
+  for (const [, nome, valor] of fonte.matchAll(/\b(?:var|let|const)\s+(\w+)\s*=\s*([^;]+);/g)) {
+    if (new RegExp('\\b(?:' + nomes.join('|') + ')\\b').test(valor)) nomes.push(nome);
+  }
+  const recebida = new RegExp('\\b(?:' + nomes.join('|') + ')\\b');
+  const guardas = fonte.split(/[;{}]/).filter(s => recebida.test(s));
+  const idadeValida = guardas.some(s => />=\s*1200000\b/.test(s)
+    || (/<\s*1200000\b/.test(s) && !/\bbuscar\w*\s*\(/i.test(s)
+      && /\b(?:return|recarregar\w*|\w*recente\w*)\b/i.test(s)));
+  assert.ok(idadeValida && /\b(?:buscar\w*|iniciarBusca)\s*\(|['"]buscar['"]/.test(fonte),
+    tela + ' deve comparar a idade de ultimaRecebidaEm com 20 minutos (>= para buscar ou < para evitar a busca)');
+});
+
+test('MIA | botão bloqueado durante a busca e por 60 segundos depois', () => {
+  const fonte = telaComTempos();
+  const botao = chamadas(fonte, /\bh\s*\(\s*(?=K\.Button\b)/g)
+    .find(args => /['"]Atualizado agora['"]/.test(args));
+  assert.ok(botao, tela + ' precisa exibir "Atualizado agora" no botão de atualização');
+  const desabilitado = botao.match(/\bdisabled\s*:\s*([^,}]+)/)?.[1] || '';
+  assert.ok(/\b\w*(?:buscando|emBusca|buscaEmCurso|buscaEmAndamento|carregando)\w*\b/i.test(desabilitado),
+    tela + ' deve desabilitar o botão enquanto busca');
+  assert.ok(/\|\|/.test(desabilitado) && /\b\w*(?:espera|pausa|bloque|intervalo|cooldown|recente|atualizadoAgora|aguard|trava)\w*\b/i.test(desabilitado),
+    tela + ' deve manter o botão desabilitado após a busca');
+  assert.ok(chamadas(fonte, /\bsetTimeout\s*\(/g).some(args => /,\s*60000\s*$/.test(args))
+    || /Date\.now\(\)\s*\+\s*60000\b/.test(fonte),
+    tela + ' precisa de um bloqueio de 60 segundos após a busca');
+});
+
+test('MIA | 503 interrompe a paginação da busca', () => {
+  const fonte = codigo(tela);
+  assert.ok(/\bproxima\b/.test(fonte) && /['"]buscar['"]/.test(fonte),
+    tela + ' ainda sem paginação de mia/buscar para verificar a parada no 503');
+  const parada = /\b(?:return|break|throw)\b|\b(?:proxima|pagina)\s*=\s*null\b/;
+  const blocos = [...fonte.matchAll(/\bif\s*\([^{};]*(?<![!=])={2,3}\s*503\s*\)\s*(?:\{([^{}]*)\}|([^;{}]+);)/g)];
+  // Um catch que encerra todas as falhas também cobre 503.
+  const falhas = [...fonte.matchAll(/\bcatch\s*(?:\([^)]*\))?\s*\{([^{}]*)\}/g)];
+  const encerraTudo = falhas.some(m => !/\b(?:if|switch)\b|\?/.test(m[1]) && parada.test(m[1])
+    && /['"]buscar['"]/.test(fonte.slice(Math.max(0, m.index - 800), m.index)));
+  assert.ok(encerraTudo || blocos.some(m => parada.test(m[1] || m[2])),
+    tela + ' precisa interromper a paginação ao receber 503, sem solicitar a página seguinte');
 });
