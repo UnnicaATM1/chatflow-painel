@@ -77,11 +77,100 @@ test('uma página: só GET, chave no cabeçalho e não na URL, sem redirecioname
   assert.equal(ultima.contatos, 5);
   assert.equal(ultima.proxima, null, 'página incompleta é a última');
   const vazia = await rodar(plataforma(), { pagina: 1 });
-  assert.deepEqual(vazia, { proxima: null, contatos: 0, conversas: [] });
-  // página inválida vira 1
+  assert.deepEqual(vazia, { proxima: null, contatos: 0, conversas: [], chamadas: 1 });
+  assert.equal(r.chamadas, 21, 'lista + 20 leituras');
+});
+
+test('página inválida lança erro (não vira 1 em silêncio) e a décima é a última', async () => {
+  for (const pagina of [0, -1, 1.5, '2', NaN, null, 11, 1000]) {
+    const p = plataforma({ subs: [sub(1)] });
+    await assert.rejects(() => rodar(p, { pagina }), (e) => e instanceof RangeError && !String(e.message).includes(CHAVE), String(pagina));
+    assert.equal(p.chamadas.length, 0);
+  }
+  const subs = Array.from({ length: 200 }, (_, i) => sub(i + 1));
+  assert.equal((await rodar(plataforma({ subs }), { pagina: 9 })).proxima, 10);
+  assert.equal((await rodar(plataforma({ subs }), { pagina: 10 })).proxima, null, 'teto de 10 páginas');
+  assert.equal(busca.LIMITES_BUSCA.paginaMax, 10);
+});
+
+test('base: https ou http só para 127.0.0.1/localhost; qualquer outra é recusada sem a chave; padrão é a plataforma', async () => {
+  const p = plataforma({ subs: [sub(1)] });
+  await rodar(p, { base: 'http://127.0.0.1:4010/api/' });
+  assert.ok(p.chamadas.every((c) => c.url.startsWith('http://127.0.0.1:4010/api/subscri')), p.chamadas[0].url);
   const p2 = plataforma({ subs: [sub(1)] });
-  await rodar(p2, { pagina: 'x' });
-  assert.equal(p2.chamadas[0].params.page, '1');
+  await rodar(p2, { base: 'http://localhost:9/api' });
+  assert.ok(p2.chamadas[0].url.startsWith('http://localhost:9/api/subscribers?'));
+  const p3 = plataforma({ subs: [sub(1)] });
+  await rodar(p3, { base: 'https://plataforma-falsa.example.invalid/api' });
+  assert.ok(p3.chamadas[0].url.startsWith('https://plataforma-falsa.example.invalid/api/subscribers?'));
+  const p4 = plataforma({ subs: [sub(1)] });
+  await rodar(p4);
+  assert.ok(p4.chamadas[0].url.startsWith('https://app.nicochat.com/api/subscribers?'));
+  await rodar(p4, { base: undefined });
+  assert.equal(busca.BASE_PADRAO, 'https://app.nicochat.com/api');
+  for (const base of ['http://app.nicochat.com/api', 'http://127.0.0.1.evil.example/api', 'ftp://x/api', 'file:///etc', 'http://usuario:senha@127.0.0.1/api', `https://x.example/api?k=${CHAVE}`,
+    'https://x.example/api#a', 'app.nicochat.com/api', '', ' ', null, 5, 'https://']) {
+    const p5 = plataforma({ subs: [sub(1)] });
+    const e = await assert.rejects(() => rodar(p5, { base }), (erro) => erro instanceof TypeError && erro.message === 'base inválida' && !String(erro.stack).includes(CHAVE), String(base)) ?? null;
+    assert.equal(p5.chamadas.length, 0, String(base));
+    assert.equal(e, null);
+  }
+  // a base não vem de variável de ambiente
+  const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/mia-busca.js'), 'utf8');
+  assert.doesNotMatch(fonte, /env\b|environ/i);
+});
+
+test('cota: no máximo 3 leituras por contato e orçamento de chamadas por página; estourou = limite', async () => {
+  assert.equal(busca.LIMITES_BUSCA.leiturasPorContato, 3);
+  assert.equal(busca.LIMITES_BUSCA.chamadasPorPagina, 80);
+  // contato com muito mais mensagens que 3 leituras alcançam: para na terceira
+  const muitas = Array.from({ length: 1000 }, (_, i) => ({ id: i + 1, type: 'in', content: `m${i}`, ts: S('2026-12-22T10:00:00Z') + i }));
+  const p = plataforma({ subs: [sub(1)], msgs: { f1u1: muitas } });
+  const r = await rodar(p);
+  assert.equal(p.chamadas.filter((c) => c.caminho.endsWith('chat-messages')).length, 3);
+  assert.equal(r.chamadas, 4, 'lista + 3 leituras');
+  // 20 contatos x 3 leituras + a lista = 61: cabe no padrão de 80
+  const msgs = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f1u${i + 1}`, muitas]));
+  const cheio = plataforma({ subs: Array.from({ length: 20 }, (_, i) => sub(i + 1)), msgs });
+  assert.equal((await rodar(cheio)).chamadas, 61);
+  // orçamento menor: estoura com limite, sem passar do orçamento e sem a chave
+  const curto = plataforma({ subs: Array.from({ length: 20 }, (_, i) => sub(i + 1)), msgs });
+  const e = await erroDe(curto, { orcamento: 10 });
+  assert.equal(e.codigo, 'limite');
+  assert.equal(curto.chamadas.length, 10);
+  semChave(e);
+  assert.equal((await erroDe(plataforma({ subs: [sub(1)] }), { orcamento: 0 })).codigo, 'limite');
+});
+
+test('prazo total da página (padrão 25 s): estourou = indisponivel, mesmo com chamadas lentas que ignoram o sinal', async () => {
+  assert.equal(busca.LIMITES_BUSCA.prazoMs, 25000);
+  const lento = plataforma({ subs: [sub(1)], falha: () => new Promise(() => {}) }); // nunca responde nem olha o sinal
+  const t0 = Date.now();
+  const e = await erroDe(lento, { prazoMs: 60, tempoMs: 5000 });
+  assert.equal(e.codigo, 'indisponivel');
+  assert.ok(Date.now() - t0 < 1500);
+  semChave(e);
+  // muitas chamadas devagar, cada uma dentro do tempo mas somando mais que o prazo
+  const devagar = plataforma({ subs: Array.from({ length: 10 }, (_, i) => sub(i + 1)), falha: async () => { await new Promise((r) => setTimeout(r, 40)); return null; } });
+  assert.equal((await erroDe(devagar, { prazoMs: 100 })).codigo, 'indisponivel');
+  // dentro do prazo, passa
+  assert.equal((await rodar(plataforma({ subs: [sub(1)] }), { prazoMs: 5000 })).contatos, 1);
+});
+
+test('só #one e #park são comando; #promo do cliente é fala. Mensagens idênticas no mesmo segundo sem id não se juntam', async () => {
+  const p = plataforma({ subs: [sub(1)], msgs: { f1u1: [
+    msg('2026-12-23T13:00:00Z', 'in', '#ONE'), msg('2026-12-23T13:00:01Z', 'in', '#promo'), msg('2026-12-23T13:00:02Z', 'in', '#one pizza'),
+  ] } });
+  const r = await rodar(p);
+  assert.deepEqual(r.conversas[0].textos, ['#promo', '#one pizza']);
+  const iguais = Array.from({ length: 5 }, () => ({ type: 'in', content: 'oi', ts: S('2026-12-23T13:00:00Z') }));
+  const p2 = plataforma({ subs: [sub(1)], msgs: { f1u1: iguais } });
+  const r2 = await rodar(p2);
+  assert.equal(r2.conversas[0].mensagens, 5);
+  // sobreposição entre blocos sem id não duplica: 130 mensagens sem id, algumas idênticas
+  const semId = Array.from({ length: 130 }, (_, i) => ({ type: 'in', content: i % 10 === 0 ? 'igual' : `x${i}`, ts: S('2026-12-23T13:00:00Z') + Math.floor(i / 3) }));
+  const r3 = await rodar(plataforma({ subs: [sub(1)], msgs: { f1u1: semId } }));
+  assert.equal(r3.conversas[0].mensagens, 130);
 });
 
 test('no máximo 5 leituras de mensagens ao mesmo tempo', async () => {
