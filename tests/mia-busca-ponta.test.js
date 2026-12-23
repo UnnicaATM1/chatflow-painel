@@ -263,7 +263,7 @@ for (const modo of ['memoria', 'sqlite']) {
     }
   });
 
-  test(`busca ponta a ponta: no máximo 5 leituras ao mesmo tempo e teto de 25 páginas (${modo})`, async (t) => {
+  test(`busca ponta a ponta: no máximo 5 leituras ao mesmo tempo e teto de 10 páginas (${modo})`, async (t) => {
     const contatos = Array.from({ length: 25 }, (_, i) => cliente(i + 1));
     const mensagens = Object.fromEntries(contatos.map((c, i) => [c.user_ns, [msg(`x${i}`, 'in', `oi numero ${i}`, '2026-12-21T15:00:00Z')]]));
     const a = await montar(modo, t, { contatos, mensagens });
@@ -275,12 +275,37 @@ for (const modo of ['memoria', 'sqlite']) {
     assert.deepEqual({ pagina: r2.corpo.pagina, proxima: r2.corpo.proxima, contatos: r2.corpo.contatos }, { pagina: 2, proxima: null, contatos: 5 });
     assert.ok(a.falsa.estado.maxSimultaneas >= 1 && a.falsa.estado.maxSimultaneas <= 5, `leituras simultâneas: ${a.falsa.estado.maxSimultaneas}`);
     assert.equal((await a.listar(a.e1)).length, 25);
-    // DÚVIDA DE CONTRATO 2: o teto de 25 páginas é da tela ou da rota? Aqui, a rota recusa a página 26 com 400 e não chama a plataforma.
+    // Revisão 1 do contrato: teto de 10 páginas por busca. Fora de 1 a 10, a rota recusa com 400 sem chamar a plataforma.
     const antes = a.falsa.estado.requisicoes.length;
-    const r26 = await a.buscar(a.su.token, a.e1, 26);
-    assert.equal(r26.status, 400);
-    assert.equal(a.falsa.estado.requisicoes.length, antes);
-    for (const ruim of [0, -1, 1.5, 'x']) assert.equal((await a.buscar(a.su.token, a.e1, ruim)).status, 400, `pagina ${JSON.stringify(ruim)}`);
+    for (const ruim of [11, 0, -1, 1.5, 'x']) {
+      const r = await a.buscar(a.su.token, a.e1, ruim);
+      assert.equal(r.status, 400, `pagina ${JSON.stringify(ruim)}`);
+    }
+    assert.equal(a.falsa.estado.requisicoes.length, antes, 'página recusada não chama a plataforma');
+  });
+
+  test(`busca ponta a ponta: busca completa de 200 contatos faz no máximo 10 listagens e 200 históricos (${modo})`, { timeout: 60000 }, async (t) => {
+    const contatos = Array.from({ length: 200 }, (_, i) => cliente(i + 1));
+    const mensagens = Object.fromEntries(contatos.map((c, i) => [c.user_ns, [msg(`y${i}`, 'in', `pedido ${i}`, '2026-12-21T15:00:00Z')]]));
+    const a = await montar(modo, t, { contatos, mensagens });
+    let pagina = 1; let total = 0;
+    while (pagina && pagina <= 10) {
+      const r = await a.buscar(a.su.token, a.e1, pagina);
+      assert.equal(r.status, 200, JSON.stringify(r.corpo));
+      total += r.corpo.contatos;
+      pagina = r.corpo.proxima;
+    }
+    assert.equal(total, 200, 'as 10 páginas cobrem os 200 contatos');
+    const reqs = a.falsa.estado.requisicoes;
+    const listagens = reqs.filter((q) => q.caminho === '/subscribers').length;
+    const historicos = reqs.filter((q) => q.caminho === '/subscriber/chat-messages').length;
+    assert.ok(listagens <= 10, `listagens: ${listagens}`);
+    assert.ok(historicos <= 200, `históricos: ${historicos}`);
+    assert.ok(reqs.length <= 210, `chamadas na busca inteira: ${reqs.length}`);
+    assert.equal((await a.listar(a.e1)).length, 200);
+    // DÚVIDA: com exatamente 200 contatos, a página 10 vem cheia; proxima pode ser 11 (a tela decide parar no teto) ou null.
+    const r11 = await a.buscar(a.su.token, a.e1, 11);
+    assert.equal(r11.status, 400, 'página 11 é recusada');
   });
 
   test(`busca ponta a ponta: o texto das mensagens não aparece em resposta nem no banco (${modo})`, async (t) => {
