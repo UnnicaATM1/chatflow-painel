@@ -81,7 +81,7 @@ test('uma página: só GET, chave no cabeçalho e não na URL, sem redirecioname
   assert.equal(r.chamadas, 21, 'lista + 20 leituras');
 });
 
-test('página inválida lança erro (não vira 1 em silêncio) e a décima é a última', async () => {
+test('página inválida lança erro (não vira 1 em silêncio) e a décima cheia aponta para a 11', async () => {
   for (const pagina of [0, -1, 1.5, '2', NaN, null, 11, 1000]) {
     const p = plataforma({ subs: [sub(1)] });
     await assert.rejects(() => rodar(p, { pagina }), (e) => e instanceof RangeError && !String(e.message).includes(CHAVE), String(pagina));
@@ -89,7 +89,9 @@ test('página inválida lança erro (não vira 1 em silêncio) e a décima é a 
   }
   const subs = Array.from({ length: 200 }, (_, i) => sub(i + 1));
   assert.equal((await rodar(plataforma({ subs }), { pagina: 9 })).proxima, 10);
-  assert.equal((await rodar(plataforma({ subs }), { pagina: 10 })).proxima, null, 'teto de 10 páginas');
+  assert.equal((await rodar(plataforma({ subs }), { pagina: 10 })).proxima, 11, 'página 10 cheia: a tela precisa do 11 para avisar que há mais');
+  assert.equal((await rodar(plataforma({ subs: subs.slice(0, 190) }), { pagina: 10 })).proxima, null, 'página 10 incompleta é a última');
+  await assert.rejects(() => rodar(plataforma({ subs }), { pagina: 11 }), RangeError);
   assert.equal(busca.LIMITES_BUSCA.paginaMax, 10);
 });
 

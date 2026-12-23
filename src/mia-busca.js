@@ -55,6 +55,7 @@ async function lerJson(ctx, caminho, params) {
   if (ctx.encerrada) throw new ErroBusca('indisponivel');
   if (ctx.chamadas >= ctx.orcamento) throw new ErroBusca('limite'); // protege a cota da plataforma
   ctx.chamadas++;
+  const { chave } = ctx;
   const url = `${ctx.base}${caminho}?${new URLSearchParams(params)}`;
   const controle = new AbortController();
   const aoEncerrar = () => controle.abort();
@@ -65,7 +66,7 @@ async function lerJson(ctx, caminho, params) {
     const abortou = new Promise((_, rejeitar) => controle.signal.addEventListener('abort', () => rejeitar(new ErroBusca('indisponivel'))));
     abortou.catch(() => {});
     const resposta = await Promise.race([abortou, ctx.buscar(url, { method: 'GET', redirect: 'error', signal: controle.signal,
-      headers: { Authorization: `Bearer ${ctx.chave}`, Accept: 'application/json' } })]);
+      headers: { Authorization: `Bearer ${chave}`, Accept: 'application/json' } })]);
     if (resposta.status === 401 || resposta.status === 403) throw new ErroBusca('chave');
     if (resposta.status === 429) throw new ErroBusca('limite');
     if (!resposta.ok) throw new ErroBusca('indisponivel');
@@ -170,7 +171,7 @@ export async function buscarPagina({ chave, pagina = 1, agora, fuso, buscar, bas
     await Promise.all(Array.from({ length: Math.min(LIMITES_BUSCA.leiturasSimultaneas, contatos.length) }, trabalhador));
     if (falha) throw falha instanceof ErroBusca ? falha : new ErroBusca('indisponivel');
     return {
-      proxima: lista.length >= LIMITES_BUSCA.contatosPorPagina && pagina < LIMITES_BUSCA.paginaMax ? pagina + 1 : null,
+      proxima: lista.length >= LIMITES_BUSCA.contatosPorPagina ? pagina + 1 : null,
       contatos: contatos.length,
       conversas: resultados.flat().slice(0, LIMITES_BUSCA.conversasMax),
       chamadas: ctx.chamadas,
