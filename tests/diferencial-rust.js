@@ -78,6 +78,14 @@ const roteiro = [
   ['POST', '/empresas/empresa_1/reservas', { t: T.chat, b: { data: '2026-11-21', horario: '20:00', pessoas: 2, mesaId: 'ZZ' }, h: { 'idempotency-key': 'desc-1' } }],
   ['GET', '/empresas/empresa_1/historico?entidade=mesa', { t: T.cl }], ['PATCH', '/empresas/empresa_1/mesas/S2', { t: T.cl, b: { descricao: '' } }],
   ['PATCH', '/empresas/empresa_1/mesas/S1', { t: T.cl, b: { capacidade: 6, reservavel: false } }], ['PATCH', '/empresas/empresa_1/mesas/S1', { t: T.cl, b: { capacidade: 'a' } }], ['PATCH', '/empresas/empresa_1/mesas/ZZ', { t: T.cl, b: {} }],
+  // mesa bloqueada para reserva (TASK-033): o mapa traz reservavel; sem reserva segue livre; com reserva antiga segue reservada
+  ['PATCH', '/empresas/empresa_1/mesas/S2', { t: T.cl, b: { reservavel: false } }], ['GET', '/empresas/empresa_1/mapa?data=2026-11-20&horario=20:00', { t: T.cl }],
+  ['GET', '/empresas/empresa_1/disponibilidade?data=2026-11-20&horario=20:00&pessoas=2', { t: T.chat }],
+  ['POST', '/empresas/empresa_1/reservas', { t: T.chat, b: { data: '2026-11-20', horario: '20:00', pessoas: 2, ambiente: 'salao', mesaId: 'S2' }, h: { 'idempotency-key': 'bq1' } }],
+  ['PATCH', '/empresas/empresa_1/mesas/S2', { t: T.cl, b: { reservavel: true } }],
+  ['POST', '/empresas/empresa_1/reservas', { t: T.chat, b: { data: '2026-12-05', horario: '20:00', pessoas: 2, ambiente: 'salao', mesaId: 'S2' }, h: { 'idempotency-key': 'bq2' } }],
+  ['PATCH', '/empresas/empresa_1/mesas/S2', { t: T.cl, b: { reservavel: false } }], ['GET', '/empresas/empresa_1/mapa?data=2026-12-05&horario=20:00', { t: T.cl }],
+  ['PATCH', '/empresas/empresa_1/mesas/S2', { t: T.cl, b: { reservavel: true } }],
   ['POST', '/empresas/empresa_1/api/chave', { t: T.cl, b: {} }], ['GET', '/empresas/empresa_1/api', { t: T.int }], ['DELETE', '/empresas/empresa_1/api/chave', { t: T.int }], ['GET', '/empresas/empresa_1/api', { t: T.int }],
   ['POST', '/empresas/empresa_1/conhecimento', { t: T.cl, b: { tipo: 'tabela', titulo: 'Preços', tabela: { colunas: ['Item', 'Preço', 3], linhas: [['Lasanha', 'R$ 48 | médio'], ['Pizza', 59.9]] } } }],
   ['POST', '/empresas/empresa_1/conhecimento', { t: T.cl, b: { tipo: 'texto', titulo: 'Horários', texto: 'Aberto de terça a domingo.\n\nSegunda fechado.\nAlmoço das 12h às 15h' } }],
@@ -221,5 +229,6 @@ async function* rodar(base) {
       }
     }
     console.log(`\n${a.length} requisições comparadas, ${dif} diferenças`);
+    if (dif) process.exitCode = 1; // como diz o cabeçalho: sai com 1 se houver diferença
   } finally { js.parar(); rs.parar(); }
 })();

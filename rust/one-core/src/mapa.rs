@@ -48,7 +48,7 @@ pub async fn mapa<R: Repositorio>(
                         }
                         Json::Object(o)
                     });
-                    let mut mesa = json!({ "id": m.id, "capacidade": m.capacidade });
+                    let mut mesa = json!({ "id": m.id, "capacidade": m.capacidade, "reservavel": m.reservavel });
                     if !m.descricao.is_empty() {
                         mesa["descricao"] = m.descricao.clone().into();
                     }
