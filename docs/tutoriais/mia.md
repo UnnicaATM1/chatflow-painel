@@ -38,9 +38,9 @@ O filtro de canal não muda **Por que desistiram** nem **Do que reclamaram**. Es
 **O fluxo MIA Vigia precisa estar rodando no ChatFlow.** Ligar a leitura no painel, por si só, não faz o sistema ler as conversas.
 
 1. Confira a empresa na aba **MIA**. Vá até **Ajustes da MIA** e localize **Leitura automática das conversas**.
-2. Ligue a leitura. Em **Começa às**, informe **16:00**. Em **Termina às**, informe **02:00**. A indicação **do dia seguinte** mostra que a leitura atravessa a meia-noite. Os horários seguem o fuso da empresa.
+2. Marque **Ligada**. Em **Começa às**, informe **16:00**. Em **Termina às**, informe **02:00**. A indicação **do dia seguinte** mostra que a leitura atravessa a meia-noite. Os horários seguem o fuso da empresa.
 3. Selecione os dias em que a leitura deve começar. Para ler de sexta-feira às 16:00 até sábado às 02:00, marque sexta-feira. Só marque sábado também se quiser iniciar outra leitura no sábado às 16:00.
-4. Escolha o intervalo de 20, 30 ou 60 minutos e salve. Com 20 minutos, por exemplo, após uma leitura às 16:00, a próxima fica para as 16:20.
+4. Em **Ler a cada**, escolha 20, 30 ou 60 minutos. Clique em **Salvar leitura automática**. Com 20 minutos, por exemplo, após uma leitura às 16:00, a próxima fica para as 16:20.
 5. Confira a última leitura e a próxima no mesmo bloco. A última mostra quando o painel recebeu a confirmação de sucesso. Se você alterar a configuração, o próximo horário pode ficar em branco. Salvar sem mudanças mantém o agendamento.
 
 **Ligar a leitura ou antecipar o horário só terá efeito na próxima leitura já marcada.** Se você ligar a leitura no meio do horário escolhido, ela pode começar só na próxima abertura. Por exemplo, se a leitura diária das 16:00 às 02:00 estiver desligada às 20:00, a próxima abertura será às 16:00 do dia seguinte.
