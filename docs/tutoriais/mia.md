@@ -17,6 +17,7 @@ Alguns textos aparecem em letras maiúsculas na tela. Aqui eles estão em letras
 | Criar e concluir ações de melhoria | Não, vê só a contagem | Sim | Sim |
 | **Histórico das conversas**, com motivo e resumo | Não | Sim | Sim |
 | **Apagar dados de um contato** | Não | Sim | Sim |
+| Ligar e configurar a leitura automática | Não | Sim | Sim |
 | Ligar a MIA e escolher por quanto tempo guardar as conversas | Não | Não | Sim |
 
 ## Abrir a MIA
@@ -30,9 +31,23 @@ Alguns textos aparecem em letras maiúsculas na tela. Aqui eles estão em letras
 
 O filtro de canal não muda **Por que desistiram** nem **Do que reclamaram**. Esses dois quadros sempre somam todos os canais.
 
+## Ligar a leitura automática
+
+**Quem pode** · ADM ou Gestor.
+
+**O fluxo MIA Vigia precisa estar rodando no ChatFlow.** Ligar a leitura no painel, por si só, não faz o sistema ler as conversas.
+
+1. Confira a empresa na aba **MIA**. Vá até **Ajustes da MIA** e localize **Leitura automática das conversas**.
+2. Ligue a leitura. Em **Começa às**, informe **16:00**. Em **Termina às**, informe **02:00**. A indicação **do dia seguinte** mostra que a leitura atravessa a meia-noite. Os horários seguem o fuso da empresa.
+3. Selecione os dias em que a leitura deve começar. Para ler de sexta-feira às 16:00 até sábado às 02:00, marque sexta-feira. Só marque sábado também se quiser iniciar outra leitura no sábado às 16:00.
+4. Escolha o intervalo de 20, 30 ou 60 minutos e salve. Com 20 minutos, por exemplo, após uma leitura às 16:00, a próxima fica para as 16:20.
+5. Confira a última leitura e a próxima no mesmo bloco. A última mostra quando o painel recebeu a confirmação de sucesso. Se você alterar a configuração, o próximo horário pode ficar em branco. Salvar sem mudanças mantém o agendamento.
+
+**Ligar a leitura ou antecipar o horário só terá efeito na próxima leitura já marcada.** Se você ligar a leitura no meio do horário escolhido, ela pode começar só na próxima abertura. Por exemplo, se a leitura diária das 16:00 às 02:00 estiver desligada às 20:00, a próxima abertura será às 16:00 do dia seguinte.
+
 ## Escolher o que a MIA deve analisar
 
-**Quem pode** · ADM ou Gestor. Os demais ajustes da MIA continuam exclusivos do ADM.
+**Quem pode** · ADM ou Gestor.
 
 1. Confira a empresa selecionada. Na aba **MIA**, vá até **Ajustes da MIA** e localize **O que você quer saber das conversas**.
 2. Clique em **+ Nova pergunta**. Em **Nome**, dê um nome curto ao cartão, como “Área externa”. Use até 40 caracteres.

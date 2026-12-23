@@ -8,6 +8,7 @@ import {
 } from './mia.js';
 import { ErroBusca, buscarPagina, chaveDaEmpresa } from './mia-busca.js';
 import { instrucaoDe, lerRespostas, parametroPublico, respostaPublica, validarParametros } from './mia-parametros.js';
+import { configDe, esperaMin, horaLocal, planejarRodada, travada, validarVigia } from './mia-vigia.js';
 
 const NAO_HABILITADO = { erro: 'módulo não habilitado' };
 const PAGINAS_BUSCA = 10; // teto por busca: a plataforma tem cota de chamadas por hora
@@ -48,7 +49,8 @@ export async function rotasMia(c) {
   // GET /mia/estado: nunca 404, a tela usa para decidir se mostra a aba. A chave de ingestão não lê nada.
   if (sub === 'estado' && partes.length === 4 && metodo === 'GET') {
     if (!miaPode(c.papel, 'ver')) return negar();
-    const buscaLigada = chaveBusca() !== null; // só o sim ou não vai para a tela
+    // Só o sim ou não vai para a tela. Com o Vigia ativo a busca fica desligada; ele só é lido quando faz diferença.
+    const buscaLigada = chaveBusca() !== null && !(ligada && (await store.miaVigiaObter(empresaId))?.ativo);
     return resp(200, { ...estado, buscaLigada });
   }
 
@@ -67,7 +69,7 @@ export async function rotasMia(c) {
   }
 
   // Daqui em diante, sem o módulo ligado a empresa não tem MIA: 404, como se a rota não existisse.
-  if (!['conversas', 'buscar', 'resumo', 'palavras', 'motivos', 'acoes', 'contatos', 'parametros', 'respostas'].includes(sub)) return null;
+  if (!['conversas', 'buscar', 'resumo', 'palavras', 'motivos', 'acoes', 'contatos', 'parametros', 'respostas', 'vigia'].includes(sub)) return null;
   if (!ligada) return resp(404, NAO_HABILITADO);
 
   const consulta = new URL(req.url, 'http://x').searchParams;
@@ -104,6 +106,9 @@ export async function rotasMia(c) {
     if (!Number.isInteger(pagina) || pagina < 1 || pagina > PAGINAS_BUSCA) return resp(400, { erro: `pagina deve ser um número inteiro de 1 a ${PAGINAS_BUSCA}` });
     const chave = chaveBusca();
     if (!chave) return resp(409, { erro: 'A busca de conversas ainda não está ligada nesta empresa.' });
+    if ((await store.miaVigiaObter(empresaId))?.ativo) {
+      return resp(409, { erro: 'A leitura automática está ligada nesta empresa. A busca direta fica desligada para não contar em dobro.' });
+    }
     if (pagina === 1) { // conta o início, mesmo que a busca falhe depois; as páginas seguintes são da mesma busca
       const agora = ctx.agora();
       if (agora - (ctx.inicioBuscaMia.get(empresaId) ?? -Infinity) < INTERVALO_BUSCA_MS) {
@@ -200,6 +205,56 @@ export async function rotasMia(c) {
       await auditar('mia_parametros_alterados', 'parametros', { parametros: antes }, { parametros: corpo.parametros });
     }
     return resp(200, corpo);
+  }
+
+  // MIA Vigia: horário da leitura automática (ADM e Gestor).
+  if (sub === 'vigia' && partes.length === 4 && (metodo === 'GET' || metodo === 'PUT')) {
+    if (!miaPode(c.papel, 'configurarVigia')) return negar();
+    const publico = (v) => ({ ...configDe(v), ultimaLeituraEm: v?.ultimaOkEm ?? null, proximaLeituraEm: (v?.ativo && v.proximaEm) || null });
+    const atual = await store.miaVigiaObter(empresaId);
+    if (metodo === 'GET') return resp(200, publico(atual));
+    const v = validarVigia(await c.lerCorpo(req));
+    if (v.erro) return resp(400, { erro: v.erro });
+    const antes = configDe(atual);
+    // Salvar igual não grava: gravar limparia a próxima leitura e soltaria a trava do fluxo.
+    if (JSON.stringify(antes) === JSON.stringify(v.config)) return resp(200, publico(atual));
+    const salvo = await store.miaVigiaSalvar(empresaId, v.config);
+    await auditar('mia_vigia_alterado', 'vigia', antes, v.config);
+    return resp(200, publico(salvo));
+  }
+
+  // POST /mia/vigia/rodada: o fluxo pergunta se deve ler agora e quando voltar. Só uma chamada por vez leva `executar: true`.
+  if (sub === 'vigia' && partes[4] === 'rodada' && partes.length === 5 && metodo === 'POST') {
+    if (!miaPode(c.papel, 'rodarVigia')) return negar();
+    const vazia = { executar: false, reagendar: false, rodada: null, desde: null, desdeUnix: null, ate: null, proximaEm: null, proximaLocal: null, esperaMin: null, instrucao: null };
+    for (let tentativa = 0; tentativa < 3; tentativa++) {
+      const guardado = await store.miaVigiaObter(empresaId);
+      const agora = ctx.agora();
+      // Trava: a próxima leitura já está marcada. Na segunda volta, `proximaEm` guardada quer dizer que outra chamada levou a vez.
+      if (travada(guardado, agora) || (tentativa > 0 && guardado?.proximaEm)) return resp(200, vazia);
+      const plano = planejarRodada(guardado, agora, ctx.fuso);
+      const instrucao = plano.executar ? instrucaoDe((await store.miaParametrosListar(empresaId)).filter((p) => p.ativo)) : null;
+      const rodada = plano.executar ? c.plat.uuid() : null;
+      const levou = await store.miaVigiaReservar(empresaId, { controle: guardado?.controle ?? 0, proximaEm: plano.proximaEm, rodada, rodadaAte: plano.ate ?? null });
+      // Quem perde lê de novo: se foi a configuração que mudou no meio, a trava está solta e a rodada é refeita com o horário novo.
+      if (!levou) continue;
+      return resp(200, { ...vazia, executar: plano.executar, reagendar: true, proximaEm: plano.proximaEm,
+        proximaLocal: horaLocal(Date.parse(plano.proximaEm), ctx.fuso), esperaMin: esperaMin(Date.parse(plano.proximaEm), agora),
+        ...(plano.executar ? { rodada, desde: plano.desde, desdeUnix: Math.floor(Date.parse(plano.desde) / 1000), ate: plano.ate, instrucao } : {}) });
+    }
+    // Três mudanças de configuração seguidas no mesmo instante: erro, para o fluxo tentar de novo em vez de parar.
+    return resp(503, { erro: 'A configuração está mudando agora. Tente de novo.' });
+  }
+
+  // POST /mia/vigia/fim { rodada, ok }: com ok, a próxima rodada começa de onde esta parou; sem ok, relê.
+  if (sub === 'vigia' && partes[4] === 'fim' && partes.length === 5 && metodo === 'POST') {
+    if (!miaPode(c.papel, 'rodarVigia')) return negar();
+    const corpo = await c.lerCorpo(req);
+    if (typeof corpo?.rodada !== 'string' || !corpo.rodada || typeof corpo.ok !== 'boolean') return resp(400, { erro: 'informe rodada (texto) e ok (verdadeiro ou falso)' });
+    if (!(await store.miaVigiaConcluir(empresaId, { rodada: corpo.rodada, ok: corpo.ok, em: agoraIso() }))) {
+      return resp(409, { erro: 'Esta rodada não é a atual.' });
+    }
+    return resp(200, { ok: corpo.ok });
   }
 
   // GET /mia/respostas: contagem por parâmetro. O texto livre é da conversa: a Equipe recebe só a quantidade.

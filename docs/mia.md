@@ -32,6 +32,62 @@ ADM e Gestor enviam a lista inteira na ordem desejada. Equipe e chave da empresa
 
 ADM, Gestor e Equipe consultam os totais com os filtros `de`, `ate`, `canal` e `desfecho`. A chave da empresa recebe 403. A lista `parametros` inclui itens inativos com respostas no período. Cada item traz `id`, `nome`, `tipo` e `respondidas`. Para sim ou não e listas, `valores` contém pares de `valor` e `n`. Para texto, só ADM e Gestor recebem `ultimas` com até 10 pares de `valor` e `dia`. A Equipe vê apenas a contagem nesse tipo.
 
+## MIA Vigia e leitura automática
+
+O painel calcula os horários no fuso da empresa. Quem executa a leitura é o fluxo MIA Vigia no ChatFlow. Sem o fluxo em execução, ativar o Vigia no painel não inicia leituras. Com a MIA desligada na empresa, as quatro operações abaixo retornam 404.
+
+### GET e PUT /empresas/{id}/mia/vigia
+
+ADM e Gestor podem consultar e salvar a configuração. Equipe e chave da empresa recebem 403 nas duas operações. O exemplo mostra o corpo do PUT e os valores padrão quando ainda não há configuração.
+
+```json
+{
+  "ativo": false,
+  "inicio": "16:00",
+  "fim": "02:00",
+  "dias": [1, 2, 3, 4, 5, 6, 7],
+  "intervaloMin": 20
+}
+```
+
+- `ativo` liga ou desliga a leitura. `inicio` e `fim` usam `HH:MM`. Horários iguais retornam 400 com “O início e o fim não podem ser iguais”.
+- `dias` contém pelo menos um dia, sem repetição, de 1 (segunda-feira) a 7 (domingo). Se o fim for anterior ao início, a janela atravessa a meia-noite. Vale o dia da abertura. Com `dias: [5]`, das 16:00 às 02:00, a janela começa na sexta e inclui a madrugada de sábado.
+- `intervaloMin` aceita 20, 30 ou 60 minutos.
+
+O GET inclui dois horários em ISO. `ultimaLeituraEm` indica quando o painel recebeu o último `fim` com sucesso ou `null` se ainda não recebeu nenhum. `proximaLeituraEm` é `null` com o Vigia desligado ou logo após uma alteração da configuração.
+
+Somente uma alteração real limpa a `proximaEm` guardada e gera o evento de auditoria `mia_vigia_alterado`, com os valores anteriores e novos. Repetir o PUT com a mesma configuração preserva o agendamento e não gera evento.
+
+### POST /empresas/{id}/mia/vigia/rodada
+
+O fluxo envia `{}`. Somente a chave da empresa pode chamar esta rota e a de fim. ADM, Gestor e Equipe recebem 403. A resposta 200 sempre inclui todos os campos abaixo, com `null` no que não se aplica.
+
+| Campo | Significado |
+| --- | --- |
+| `executar` | Indica se o fluxo deve ler as conversas agora. |
+| `reagendar` | Indica se o fluxo deve agendar outra chamada. |
+| `rodada` | Código aleatório da execução, usado para informar o fim. |
+| `desde`, `desdeUnix` | Início da leitura em ISO e o mesmo instante em segundos Unix. |
+| `ate` | Limite final da leitura desta rodada. |
+| `proximaEm`, `proximaLocal` | Próxima chamada em ISO e no fuso da empresa em `AAAA-MM-DD HH:MM:SS`. |
+| `esperaMin` | Minutos inteiros até `proximaEm`, arredondados para cima e enviados como texto, por exemplo `"20"`. O mínimo é `"1"`. O fluxo aguarda esse número de minutos antes da próxima chamada. Se `reagendar` for `false`, o valor é `null`. |
+| `instrucao` | Mesma instrução de análise de `/mia/parametros`. |
+
+1. **Trava de agendamento.** Se a chamada chegar mais de 60 segundos antes do horário guardado, o painel devolve `executar: false` e `reagendar: false`, sem gravar nada. Em chamadas simultâneas, a gravação condicional permite que só uma receba `executar: true`.
+2. **Dentro da janela com o Vigia ligado.** O painel libera a execução e calcula a próxima chamada somando o intervalo ao horário atual. Se passar do fechamento, agenda a leitura final para o fechamento. Essa leitura ainda pode começar até 5 minutos depois do fim. A próxima chamada fica para a abertura seguinte.
+3. **Fora da janela ou com o Vigia desligado.** Salvo a tolerância da leitura final com o Vigia ligado, o painel devolve `executar: false`, `reagendar: true` e a próxima abertura em `proximaEm`. Com o Vigia desligado, essa regra vale mesmo dentro do horário. Por exemplo, se a janela diária vai das 16:00 às 02:00 e a chamada chega às 20:00, o fluxo recebe a abertura das 16:00 do dia seguinte.
+
+A leitura começa no `ate` da última rodada concluída com sucesso. Na primeira vez, começa um intervalo antes do horário atual. O limite retroativo é de 24 horas. Na abertura, o fluxo também lê o que chegou fora do horário, respeitando esse limite.
+
+### POST /empresas/{id}/mia/vigia/fim
+
+O fluxo envia `rodada` com o código recebido em texto e `ok` com o valor booleano `true` ou `false`. Se faltar algum campo ou o tipo estiver incorreto, a rota retorna 400. Ao aceitar a confirmação, retorna 200 com `{ ok }`.
+
+- Com `ok: true`, o painel registra em `ultimaLeituraEm` o instante em que recebeu a confirmação. A rodada seguinte usa como `desde` o `ate` da rodada concluída, respeitando o limite de 24 horas.
+- Repetir o `fim` com `ok: true` para a mesma rodada já concluída retorna 200 sem alterar dados nem horários.
+- Com `ok: false`, o ponto de leitura não avança. A próxima rodada relê o período, respeitando o limite de 24 horas.
+- Rodada desconhecida ou substituída retorna 409 sem gravar.
+
 ## Buscar conversas do canal
 
 > **Busca direta suspensa.** Não cadastre a chave por enquanto. O fluxo é a única fonte da análise. A rota abaixo permanece no código.
@@ -40,7 +96,7 @@ Escolha uma única forma de entrada por empresa. **Não combine a busca com o en
 
 Só o João configura o segredo `CHATFLOW_CONVERSAS_CHAVES` em cada ambiente. O valor é um objeto JSON que associa cada ID de empresa à chave do seu canal. JSON inválido, chave vazia ou empresa ausente equivalem a busca desligada. A chave não vai para banco, logs, respostas ou tela. Consulte o [guia de configuração](tutoriais/adm-ligar-busca-da-mia.md).
 
-`GET /empresas/{id}/mia/estado` informa em `buscaLigada` se há chave configurada. O campo não valida a chave na plataforma. A MIA também precisa estar ativa.
+`GET /empresas/{id}/mia/estado` informa em `buscaLigada` se há chave configurada. Com o Vigia ativo, `buscaLigada` é `false` mesmo com chave configurada. O campo não valida a chave na plataforma. A MIA também precisa estar ativa.
 
 `POST /empresas/{id}/mia/buscar` recebe `{ "pagina": 1 }`. ADM e Gestor podem buscar. Cada chamada lê e grava uma página.
 
@@ -50,6 +106,7 @@ Só o João configura o segredo `CHATFLOW_CONVERSAS_CHAVES` em cada ambiente. O 
 | 400 | `pagina` ausente ou fora dos inteiros de 1 a 10 |
 | 403 | Equipe ou chave de ingestão |
 | 404 | MIA desligada |
+| 409 | A leitura automática está ligada nesta empresa. A busca direta fica desligada para não contar em dobro. |
 | 409 | A busca de conversas ainda não está ligada nesta empresa. |
 | 502 | O ChatFlow recusou a chave desta empresa. |
 | 503 | Muitas buscas seguidas. Tente de novo em alguns minutos. |
@@ -120,10 +177,10 @@ Um ID desconhecido ou inativo ou um valor inválido descarta apenas aquela respo
 
 | Camada | Pode |
 |---|---|
-| ADM | tudo, inclusive ligar e desligar |
-| Gestor | gerenciar parâmetros, ler respostas e ver tudo, criar e concluir ações, apagar contato |
-| Equipe | números, rankings, gráficos e contagens de respostas (sem textos das respostas, conversas, resumos nem ações) |
-| Chave da empresa | enviar conversas e ler os parâmetros ativos com a instrução |
+| ADM | ligar e desligar a MIA, configurar retenção e Vigia e usar os recursos do Gestor. Não inicia nem encerra rodadas pela API |
+| Gestor | consultar e configurar o Vigia, gerenciar parâmetros, ler respostas e conversas, ver números, criar e concluir ações e apagar contato. Não inicia nem encerra rodadas pela API |
+| Equipe | números, rankings, gráficos e contagens de respostas (sem acesso ao Vigia, textos das respostas, conversas, resumos nem ações) |
+| Chave da empresa | enviar conversas, ler os parâmetros ativos com a instrução e iniciar e encerrar rodadas do Vigia. Não consulta nem altera a configuração |
 
 ## Limites desta versão
 
