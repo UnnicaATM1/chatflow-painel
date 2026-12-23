@@ -742,7 +742,7 @@
       setEnviando(true);
       api(p.token, 'POST', '/empresas/' + encodeURIComponent(p.empresa) + '/excluir', { senha: senha, confirmarNome: confirmar })
         .then(function () { setSenha(''); p.aoExcluir(); })
-        .catch(function (e) { setSenha(''); setMsg(e.status === 403 && /senha/.test(e.message) ? 'Senha do administrador incorreta.' : e.message); })
+        .catch(function (e) { setSenha(''); setMsg(e.status === 403 && /senha/.test(e.message) ? (p.sessaoUsuario ? 'Sua senha está incorreta.' : 'Senha do administrador incorreta.') : e.message); })
         .then(function () { setEnviando(false); });
     }
     return h('div', { className: 'k1-stack', style: { borderTop: '1px solid var(--border)', paddingTop: 16, marginTop: 8 } },
@@ -752,8 +752,8 @@
         h('div', null, 'Excluir ', h('b', null, p.nome), ' apaga o agente, os ambientes, as mesas, as reservas e a chave de API. ', h('b', null, 'Não dá para desfazer.'), ' Fica um registro completo no histórico.'),
         h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'Digite o nome da empresa para confirmar'),
           h('input', { type: 'text', value: confirmar, autoComplete: 'off', 'aria-label': 'Nome da empresa para confirmar a exclusão', onChange: function (e) { setConfirmar(e.target.value); setMsg(''); } })),
-        h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'Senha do administrador'),
-          h('input', { type: 'password', value: senha, autoComplete: 'off', 'aria-label': 'Senha do administrador', onChange: function (e) { setSenha(e.target.value); setMsg(''); } })),
+        h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, p.sessaoUsuario ? 'Sua senha de acesso (a mesma do login)' : 'Senha do administrador do servidor'),
+          h('input', { type: 'password', value: senha, autoComplete: 'off', 'aria-label': p.sessaoUsuario ? 'Sua senha de acesso' : 'Senha do administrador', onChange: function (e) { setSenha(e.target.value); setMsg(''); } })),
         msg && h('div', { className: 'erro', role: 'alert' }, msg),
         h('div', { className: 'k1-row' },
           h(K.Button, { type: 'submit', variant: 'danger', disabled: enviando || confirmar !== p.nome || !senha }, enviando ? 'Excluindo…' : 'Excluir empresa definitivamente'),
@@ -939,7 +939,7 @@
           h(NovaMesa, { key: 'nova-' + a.nome + a.mesas.length, ambiente: a.nome, token: p.token, empresa: p.empresa, recarregar: carregar }));
       }),
       reservasOn && h(NovoAmbiente, { token: p.token, empresa: p.empresa, recarregar: carregar }),
-      est && h(ExcluirEmpresa, { key: 'ex-' + p.empresa, nome: est.nome, token: p.token, empresa: p.empresa, aoExcluir: p.aoExcluir }));
+      est && p.podeExcluir && h(ExcluirEmpresa, { key: 'ex-' + p.empresa, sessaoUsuario: p.sessaoUsuario, nome: est.nome, token: p.token, empresa: p.empresa, aoExcluir: p.aoExcluir }));
   }
 
   var CAMPOS = [
@@ -1946,7 +1946,7 @@
           sessaoUsuario && h(MinhaConta, { token: token }),
           h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')),
         h(FormatosEmpresa, { key: empresa, empresa: empresa, token: token },
-          h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoMiaMudar: function (ativo) { setMiaPorEmpresa(function (m) { var n = Object.assign({}, m); n[empresa] = ativo; return n; }); }, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })))));
+          h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeExcluir: Boolean(papelEu) && papelEu !== 'equipe', podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoMiaMudar: function (ativo) { setMiaPorEmpresa(function (m) { var n = Object.assign({}, m); n[empresa] = ativo; return n; }); }, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })))));
   }
 
   ReactDOM.createRoot(document.getElementById('root')).render(h(App));
