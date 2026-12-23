@@ -21,6 +21,9 @@
 //     caso mostra uma mensagem com o número do limite. Nunca envia PUT inválido.
 //  8. Erro 409 do tipo: a tela mostra o texto do servidor ("Este item já tem respostas. Crie outro no lugar.") sem inventar outro.
 //  9. Análise: um cartão por parâmetro; barras = a classe .mia-barra que já existe (Barras), ou role progressbar/meter. A Equipe recebe da API respostas SEM `ultimas`.
+// 11. Versão (revisão 2): o GET traz `versao`; o PUT sempre a envia no corpo ({ parametros, versao }); no 409 "As perguntas foram alteradas por outra pessoa..." a tela mantém o digitado
+//     e oferece um botão com "Recarregar" (ou recarrega por conta própria ao clicar nele); só depois de recarregar mostra a lista nova e passa a enviar a versão nova.
+// 12. O aviso "Para trazer as conversas na hora, falta cadastrar a chave desta empresa." fica escondido (busca direta suspensa): o harness manda estado.buscaLigada false.
 // 10. Carregando: o texto "Carregando" aparece no bloco enquanto o GET dos parâmetros não volta; erro: a mensagem do erro aparece e o resto da aba continua de pé.
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -88,7 +91,7 @@ const HARNESS = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><
 (() => {
   // Dados falsos. cfg.parametros / cfg.respostas = o que a API devolve; cfg.puts = corpos de PUT recebidos; cfg.chamadas = tudo que a tela pediu.
   const cfg = window.__cfg = { resumo: {}, chamadas: [], puts: [], parametros: [], respostas: [], instrucao: '', putErro: null, falhaParametros: false, falhaRespostas: false,
-    atrasoParametros: 0, equipe: false, seq: 1 };
+    atrasoParametros: 0, equipe: false, seq: 1, versao: 'v1', buscaLigada: false };
   const dois = (n) => String(n).padStart(2, '0');
   const fmt = { // formato fixo DD/MM/AAAA HH:MM em UTC, só para o teste ser igual em qualquer computador
     data: (v) => { const p = String(v).slice(0, 10).split('-'); return p[2] + '/' + p[1] + '/' + p[0]; },
@@ -107,7 +110,7 @@ const HARNESS = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><
     cfg.chamadas.push({ empresa: emp, rota: rota, metodo: metodo });
     const falha = (msg, status) => { const e = new Error(msg); if (status) e.status = status; erro(e); };
     setTimeout(() => {
-      if (rota === 'estado') return ok({ ativo: true, retencaoDias: 180, buscaLigada: false });
+      if (rota === 'estado') return ok({ ativo: true, retencaoDias: 180, buscaLigada: cfg.buscaLigada });
       if (rota === 'acesso') return ok({ ativo: true, retencaoDias: corpo && corpo.retencaoDias });
       if (rota === 'resumo') return ok(window.__resumo(5));
       if (rota === 'palavras') return ok({ palavras: [] });
@@ -116,13 +119,15 @@ const HARNESS = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><
       if (rota === 'conversas') return ok({ total: 0, itens: [], porPagina: 50 });
       if (rota === 'parametros' && metodo === 'GET') {
         if (cfg.falhaParametros) return falha('Falha de rede nos parâmetros (falsa)');
-        return ok({ parametros: copia(cfg.parametros), instrucao: cfg.instrucao });
+        return ok({ parametros: copia(cfg.parametros), instrucao: cfg.instrucao, versao: cfg.versao });
       }
       if (rota === 'parametros' && metodo === 'PUT') {
         cfg.puts.push(copia(corpo));
         if (cfg.putErro) return falha(cfg.putErro.msg, cfg.putErro.status);
+        if (corpo.versao !== undefined && corpo.versao !== cfg.versao) return falha('As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar.', 409);
         cfg.parametros = corpo.parametros.map((q) => Object.assign({ opcoes: [], ativo: true }, q, { id: q.id || 'p' + (100 + cfg.seq++) }));
-        return ok({ parametros: copia(cfg.parametros), instrucao: cfg.instrucao });
+        cfg.versao = 'v' + (++cfg.seq);
+        return ok({ parametros: copia(cfg.parametros), instrucao: cfg.instrucao, versao: cfg.versao });
       }
       if (rota === 'respostas') {
         if (cfg.falhaRespostas) return falha('Falha de rede nas respostas (falsa)');
@@ -497,8 +502,8 @@ const casos = [
     }
   } },
   { n: 18, nome: 'carregando e erro: o bloco mostra Carregando; falha mostra o motivo e o resto da aba continua', requer: BLOCO, async rodar() {
-    await abrir('gestor', { parametros: [P1], atrasoParametros: 900 });
-    await esperar((t) => tem(t, BLOCO) && tem(t, 'Carregando'), 'estado de carregando no bloco', 800);
+    await abrir('gestor', { parametros: [P1], atrasoParametros: 1500 });
+    await esperar((t) => tem(t, BLOCO) && tem(t, 'Carregando'), 'estado de carregando no bloco', 1200);
     await esperarLinha(P1.nome, 'lista depois de carregar');
     await abrir('gestor', { falhaParametros: true });
     const t = await esperar((t) => tem(t, 'Falha de rede nos parâmetros'), 'o motivo da falha dos parâmetros');
@@ -506,6 +511,45 @@ const casos = [
     await abrir('gestor', { parametros: [P1], respostas: RESP, falhaRespostas: true });
     await esperar((t) => tem(t, 'Falha de rede nas respostas'), 'o motivo da falha das respostas');
     await esperarLinha(P1.nome, 'o bloco continua de pé');
+  } },
+  { n: 19, nome: 'o PUT sempre envia a versão do último GET e passa a enviar a nova depois de salvar', requer: BLOCO, async rodar() {
+    await abrir('gestor', { parametros: [P1, P2], versao: 'v1' }); await esperarLinha(P1.nome, 'lista');
+    let antes = await putsN();
+    await preencher(/nome/, 'Mesa fora', { onde: P1.nome, ultimo: true }); await salvar(antes);
+    await esperar(async () => (await putsN()) > antes, 'primeiro PUT');
+    igual((await ultimoPut()).versao, 'v1', 'o primeiro PUT leva a versão do GET');
+    const nova = await cfgGet('versao'); verdade(nova !== 'v1', 'o servidor falso trocou a versão');
+    await esperarLinha('Mesa fora', 'lista salva'); antes = await putsN();
+    await preencher(/nome/, 'Mesa fora 2', { onde: 'Mesa fora', ultimo: true }); await salvar(antes);
+    await esperar(async () => (await putsN()) > antes, 'segundo PUT');
+    igual((await ultimoPut()).versao, nova, 'o segundo PUT leva a versão devolvida pelo primeiro');
+    igual(await cfgGet('puts.filter((p) => p.versao === undefined).length'), 0, 'nenhum PUT sem versão');
+  } },
+  { n: 20, nome: 'versão velha (409): mantém o que foi digitado, não salva nada e só depois de recarregar mostra a lista nova', requer: BLOCO, async rodar() {
+    const AVISO409 = 'As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar.';
+    await abrir('gestor', { parametros: [P1, P2], versao: 'v1' }); await esperarLinha(P1.nome, 'lista');
+    // outra pessoa salva no meio: a lista e a versão no servidor mudam
+    await js('Object.assign(window.__cfg, { versao: "v9", parametros: [Object.assign({}, ' + JSON.stringify(P1) + ', { nome: "Área nova" }), ' + JSON.stringify(P3) + '] })');
+    const antes = await putsN();
+    await preencher(/nome/, 'Meu texto digitado', { onde: P1.nome, ultimo: true }); await salvar(antes);
+    const t = await esperar((t) => tem(t, AVISO409), 'o aviso do 409 de versão');
+    semMarcaAntiga(t);
+    igual(await cfgGet('parametros.map((q) => q.nome)'), ['Área nova', 'Sugestão'], 'nada foi salvo no servidor');
+    await esperarLinha('Meu texto digitado', 'o que foi digitado continua na tela');
+    verdade(await semLinha('Área nova'), 'a lista nova ainda não aparece antes de recarregar');
+    await clicar(/recarregar|atualizar a lista|carregar de novo/);
+    await esperarLinha('Área nova', 'a lista nova depois de recarregar');
+    verdade(await semLinha('Meu texto digitado'), 'depois de recarregar a edição velha some');
+    const n = await putsN();
+    await preencher(/nome/, 'Sugestão 2', { onde: 'Sugestão', ultimo: true }); await salvar(n);
+    await esperar(async () => (await putsN()) > n, 'PUT depois de recarregar');
+    igual((await ultimoPut()).versao, 'v9', 'depois de recarregar a tela envia a versão nova');
+  } },
+  { n: 21, nome: 'o aviso "falta cadastrar a chave desta empresa" fica escondido com a busca direta suspensa', requer: BLOCO, async rodar() {
+    await abrir('adm', { parametros: [P1], buscaLigada: false });
+    const t = await esperar((t) => tem(t, 'Guardar conversas por') && tem(t, BLOCO), 'aba MIA do ADM'); await espera(300);
+    verdade(!tem(await texto(), 'falta cadastrar a chave desta empresa'), 'o aviso da chave não pode aparecer enquanto a busca direta está suspensa');
+    semMarcaAntiga(t);
   } },
 ];
 
