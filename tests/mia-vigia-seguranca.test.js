@@ -25,7 +25,8 @@ async function estado(a, arquivo) {
 
 async function simultaneas(a, executar, local) {
   const resultados = await Promise.all(Array.from({ length: 5 }, () => a.rodada()));
-  const executoras = resultados.filter(r => r.executar);
+  // a.rodada() já exige os cinco campos nulos em cada resposta sem execução.
+  const executoras = resultados.filter(r => r.executar === true);
   assert.equal(executoras.length, executar ? 1 : 0, 'quantidade de leituras simultâneas');
   for (const r of resultados) {
     if (r.reagendar) proxima(r, local);
@@ -157,18 +158,22 @@ for (const modo of ['memoria', 'sqlite']) {
     instante((await a.ler()).ultimaLeituraEm, '18 17:00:00');
   });
 
-  caso('cinco chamadas às 15:59 não executam e só podem reagendar para as 16:00', async ({ a, hora }) => {
-    hora('18 15:00:00');
-    await a.salvar();
-    const anterior = await a.rodada();
-    assert.equal(anterior.executar, false);
-    proxima(anterior, '18 16:00:00');
-    instante((await a.ler()).proximaLeituraEm, '18 16:00:00');
-    // Faltam 59 s. Várias respostas podem indicar a mesma abertura.
-    hora('18 15:59:01');
-    await simultaneas(a, false, '18 16:00:00');
-    instante((await a.ler()).proximaLeituraEm, '18 16:00:00');
-  });
+  // A 89 s a trava pode barrar a chamada. A 50 s várias podem reagendar a mesma abertura.
+  for (const horario of ['15:58:30', '15:59:10']) {
+    caso('cinco chamadas às ' + horario + ' não executam e preservam a abertura das 16:00', async ({ a, hora }) => {
+      hora('18 15:00:00');
+      await a.salvar();
+      const anterior = await a.rodada();
+      assert.equal(anterior.executar, false);
+      proxima(anterior, '18 16:00:00');
+      instante((await a.ler()).proximaLeituraEm, '18 16:00:00');
+      hora('18 ' + horario);
+      await simultaneas(a, false, '18 16:00:00');
+      const depois = await a.ler();
+      instante(depois.proximaLeituraEm, '18 16:00:00');
+      assert.equal(depois.ultimaLeituraEm, null);
+    });
+  }
 
   caso('cinco chamadas na abertura exata das 16:00 executam uma única leitura', async ({ a, hora }) => {
     hora('18 15:59:01');
