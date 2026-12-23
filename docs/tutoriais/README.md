@@ -2,6 +2,7 @@
 
 | Quero... | Tutorial | Para quem |
 |---|---|---|
+| Ver as telas em imagens e vídeos curtos | [Guia rápido visual](../guia-visual/index.html) | Todos |
 | Entrar no painel e entender o que cada camada pode fazer | [Usuários e acesso](usuarios-e-acesso.md) | Todos |
 | Ver o mapa, criar, alterar ou cancelar uma reserva | [Reservas e mapa](reservas-e-mapa.md) | Todos |
 | Ensinar o agente e enviar o cardápio por link | [Conhecimento e agente](conhecimento-e-agente.md) | Todos, com limites por camada |

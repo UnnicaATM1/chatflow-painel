@@ -1,0 +1,277 @@
+[
+  {
+    "id": "mapa",
+    "aba": "Mapa de mesas",
+    "titulo": "Mapa de mesas",
+    "ganho": "Veja em segundos onde cabe o próximo cliente.",
+    "video": "reservar",
+    "antes": [
+      {
+        "sel": "button.mesa[aria-label^=\"S3,\"]"
+      }
+    ],
+    "recorte": [
+      {
+        "sel": "main .grade"
+      }
+    ],
+    "itens": [
+      {
+        "alvo": {
+          "t": "+ Nova reserva"
+        },
+        "nome": "+ Nova reserva",
+        "texto": "Informe os dados e toque numa mesa livre."
+      },
+      {
+        "alvo": {
+          "sel": "[aria-label=\"Data\"]"
+        },
+        "nome": "Data e horário",
+        "texto": "Mostram o salão no momento que você escolher."
+      },
+      {
+        "alvo": {
+          "sel": "button.mesa",
+          "n": 0
+        },
+        "nome": "Mesas",
+        "texto": "Barra azul: livre. Barra laranja: ocupada. O número é a quantidade de lugares."
+      },
+      {
+        "alvo": {
+          "t": "Alterar reserva"
+        },
+        "nome": "Alterar ou cancelar",
+        "texto": "Toque numa mesa ocupada para ver o cliente e mudar a reserva."
+      }
+    ]
+  },
+  {
+    "id": "reservas",
+    "aba": "Workspace",
+    "titulo": "Reservas do dia",
+    "ganho": "Tudo o que vai acontecer hoje em uma lista.",
+    "video": "alterar",
+    "recorte": [
+      {
+        "sel": "main .painel"
+      }
+    ],
+    "itens": [
+      {
+        "alvo": {
+          "t": "Ver disponibilidade"
+        },
+        "nome": "Ver disponibilidade",
+        "texto": "Escolha dia, hora e pessoas. Só aparecem mesas onde o grupo cabe."
+      },
+      {
+        "alvo": {
+          "sel": "[aria-label=\"Adicionar uma pessoa\"]"
+        },
+        "nome": "− e +",
+        "texto": "Muda o número de pessoas com um toque."
+      },
+      {
+        "alvo": {
+          "t": "Editar"
+        },
+        "nome": "Editar",
+        "texto": "Troca data, horário, mesa ou observação."
+      },
+      {
+        "alvo": {
+          "t": "Cancelar",
+          "lado": "direita"
+        },
+        "nome": "Cancelar",
+        "texto": "Pede confirmação e libera a mesa. Depois, Reativar desfaz o cancelamento."
+      }
+    ]
+  },
+  {
+    "id": "conhecimento",
+    "aba": "Conhecimento",
+    "titulo": "Conhecimento",
+    "ganho": "Escreva uma vez e o atendimento usa a informação nas próximas conversas.",
+    "video": "ensinar",
+    "recorte": [
+      {
+        "sel": "main .painel"
+      }
+    ],
+    "itens": [
+      {
+        "alvo": {
+          "sel": "input[type=search]"
+        },
+        "nome": "Buscar",
+        "texto": "Acha um preço ou informação na hora."
+      },
+      {
+        "alvo": {
+          "t": "+ Novo texto"
+        },
+        "nome": "+ Novo texto",
+        "texto": "Para horários, regras e avisos."
+      },
+      {
+        "alvo": {
+          "t": "+ Nova tabela"
+        },
+        "nome": "+ Nova tabela",
+        "texto": "Para preços. Dá para colar da planilha."
+      },
+      {
+        "alvo": {
+          "t": "+ Novo documento"
+        },
+        "nome": "+ Novo documento",
+        "texto": "Envie um arquivo que você já tem pronto."
+      },
+      {
+        "alvo": {
+          "t": "+ Cardápio / link"
+        },
+        "nome": "+ Cardápio / link",
+        "texto": "O cliente recebe o cardápio pela conversa."
+      }
+    ]
+  },
+  {
+    "id": "mia-numeros",
+    "aba": "MIA",
+    "titulo": "MIA: seus números",
+    "ganho": "Saiba como foi o atendimento sem ler conversa por conversa.",
+    "video": "entender",
+    "recorte": [
+      {
+        "t": "Conversas por dia",
+        "em": "h2"
+      },
+      {
+        "sel": "main svg[role=img]"
+      }
+    ],
+    "itens": [
+      {
+        "alvo": {
+          "t": "7 dias"
+        },
+        "nome": "Período",
+        "texto": "Compare a semana, o mês ou o trimestre."
+      },
+      {
+        "alvo": {
+          "t": "Atualizar"
+        },
+        "nome": "Atualizar",
+        "texto": "Traz os números mais recentes."
+      },
+      {
+        "alvo": {
+          "sel": ".mia-kpi",
+          "n": 1
+        },
+        "nome": "Concluíram o pedido",
+        "texto": "De cada 100 conversas, quantas terminaram em pedido."
+      },
+      {
+        "alvo": {
+          "sel": ".mia-kpi",
+          "n": 2
+        },
+        "nome": "Desistiram",
+        "texto": "Vendas que escaparam. Vale descobrir o motivo."
+      }
+    ]
+  },
+  {
+    "id": "mia-acoes",
+    "aba": "MIA",
+    "titulo": "MIA: do motivo à ação",
+    "ganho": "Transforme reclamação em melhoria.",
+    "recorte": [
+      {
+        "sel": "[aria-label=\"Nova ação de melhoria\"]"
+      }
+    ],
+    "itens": [
+      {
+        "alvo": {
+          "t": "Por que desistiram",
+          "em": "h2"
+        },
+        "nome": "Motivos",
+        "texto": "Do mais comum para o menos comum."
+      },
+      {
+        "alvo": {
+          "t": "Agir sobre: "
+        },
+        "nome": "Agir sobre",
+        "texto": "Já começa uma ação com aquele motivo."
+      },
+      {
+        "alvo": {
+          "t": "Criar ação"
+        },
+        "nome": "Criar ação",
+        "texto": "Escreva o que vai mudar. Marque como feita quando terminar."
+      }
+    ]
+  },
+  {
+    "id": "mia-ajustes",
+    "aba": "MIA",
+    "titulo": "MIA: escolha o que acompanhar",
+    "ganho": "Pergunte o que importa para o seu negócio e receba a resposta em números.",
+    "recorte": [
+      {
+        "t": "Ajustes da MIA",
+        "em": "h2"
+      },
+      {
+        "t": "Salvar perguntas"
+      }
+    ],
+    "itens": [
+      {
+        "alvo": {
+          "t": "Ligada"
+        },
+        "nome": "Leitura automática",
+        "texto": "Marque Ligada para a MIA acompanhar as conversas por você."
+      },
+      {
+        "alvo": {
+          "t": "Começa às"
+        },
+        "nome": "Horário e dias",
+        "texto": "Escolha o período de movimento da sua casa."
+      },
+      {
+        "alvo": {
+          "t": "Salvar leitura automática"
+        },
+        "nome": "Salvar leitura automática",
+        "texto": "Guarda o horário. Vale a partir da próxima leitura."
+      },
+      {
+        "alvo": {
+          "t": "+ Nova pergunta"
+        },
+        "nome": "+ Nova pergunta",
+        "texto": "Exemplo: “O cliente pediu mesa na área externa?” Cada pergunta vira um quadro na análise."
+      },
+      {
+        "alvo": {
+          "t": "Salvar perguntas"
+        },
+        "nome": "Salvar perguntas",
+        "texto": "Confirma as mudanças nas perguntas."
+      }
+    ]
+  }
+]
