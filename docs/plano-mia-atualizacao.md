@@ -65,3 +65,24 @@ O envio está em rascunho no fluxo `f321777s5285977`.
 ## Fechamento
 
 Branches integradas pelo Arquiteto, suíte sem falhas, staging no hash novo e campo conferido na resposta da rota. Sem login de ADM, isso fica declarado como não verificado.
+
+## Segunda parte de Teste e conexões API (TASK-025)
+
+Branch `mia-teste-tela`, pasta `chatflow-mia-teste`, criada a partir da `feature-008-mia` atual.
+
+A. Confirmar pela documentação oficial pública, somente leitura, sem chave e sem chamar a API com dados reais. Relatório em `docs/relatorio-api-leitura-conversas.md`, com o endereço de cada fonte:
+   1. a API REST lista contatos por última interação e lê as mensagens de um contato por período?
+   2. qual é o limite de chamadas?
+   3. a chave é por workspace ou por canal, e existe permissão só de leitura?
+   4. estimativa de chamadas por rodada de 20 minutos com 10, 50 e 200 contatos ativos.
+   O que a documentação não disser fica como "não confirmado".
+B. Verificação repetível da tela da MIA em `scripts/verificar-tela-mia.mjs`: Chrome sem janela, `web/mia.js` real, dados falsos e relógio virtual, sem dependência nova, em menos de 1 minuto. Fora do `npm test`. Casos:
+   1. botão "Atualizar" refaz a busca e muda a hora;
+   2. não busca aos 19 minutos e busca depois dos 20;
+   3. texto digitado não se perde na atualização;
+   4. falha de rede mantém os números e avisa; ao trocar de empresa, não mostra números da anterior;
+   5. "Últimos dados recebidos em" com data e sem data;
+   6. período vazio com data preenchida mostra "Nenhuma conversa neste período.".
+   Os casos 5 e 6 dependem da branch `mia-ultima-tela` (TASK-023): trazer o commit quando o T001 avisar.
+
+Aceite: relatório com fontes, script saindo com código 0 quando tudo passa e diferente de 0 quando um caso falha (provar quebrando um caso de propósito, sem commitar a quebra).

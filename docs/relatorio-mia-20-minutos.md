@@ -94,3 +94,10 @@ Usar a ação `schedule_flow` no início do fluxo `#one` para disparar o `MIA - 
 - Não li mensagens de contatos e não li o valor de `one_chave`.
 - Não testei a API REST do NicoChat nem o limite de chamadas.
 - Não conferi o staging com o roteiro da tela (depende da integração e de login de ADM).
+
+## 9. Validação do Arquiteto
+
+- **Achado 1 da seção 2, esclarecido:** `f321777v19905199` é `mia_inicio`. Está sem gravação porque o rascunho ainda não foi ligado: a ligação prevista grava o início na entrada de `f321777s5215545`. É passo obrigatório da ligação. Sem ele, o início fica igual ao fim e um reenvio após falha viraria outra conversa.
+- **Um envio por saída do agente é intencional:** cada envio leva só o trecho novo. Na opção (a), um cliente que volta depois de 20 minutos aparece como outra conversa no painel.
+- **Troca da memória por resumo na saída do agente:** observada pelo Arquiteto em teste com contato falso, já apagado. Deixa de ser hipótese.
+- **Opção (b):** segue como recomendação, condicionada a confirmar a API pública (TASK-025) e ao ok do João para guardar a chave.
