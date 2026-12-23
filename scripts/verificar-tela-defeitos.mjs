@@ -282,6 +282,18 @@ caso(0, 'ponto de partida: o painel abre com dados falsos e mostra a aba Workspa
   semMarcaAntiga(t);
 });
 
+caso(8, 'Conhecimento: a linha técnica da API aparece só para o ADM', async () => {
+  for (const [nome, papel] of [['Eva', 'equipe'], ['Gil', 'gestor'], ['Ada', 'adm']]) {
+    const token = await usuario(nome, papel, papel === 'adm' ? [] : ['loja_a']);
+    await abrir(token, { aba: 'Conhecimento' });
+    await esperar(async () => existeBotao('+ Novo texto'), 'aba Conhecimento para ' + papel);
+    await espera(500);
+    const t = await texto();
+    igual(/sistema de conversa lê|GET \/empresas/i.test(t), papel === 'adm', 'linha técnica na tela de ' + papel);
+    semMarcaAntiga(t);
+  }
+});
+
 caso(7, 'Mapa de mesas: mesa bloqueada para reserva fica desabilitada, com rótulo Bloqueada e erro próprio', async () => {
   const bloquear = (mesa, reservavel) => chamar('PATCH', '/empresas/loja_a/mesas/' + mesa, { corpo: { reservavel } });
   verdade((await bloquear('S2', false)).status === 200, 'não bloqueou a mesa S2');

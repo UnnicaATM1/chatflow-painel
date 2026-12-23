@@ -143,7 +143,7 @@ const AJUDA = `(() => {
       return { x, y };
     },
   };
-  const limpar = () => document.querySelectorAll('#root *').forEach((x) => { if (!x.childElementCount && /^\\s*(O sistema de conversa lê|v\\d+\\.\\d)/i.test(x.textContent)) x.style.display = 'none'; });
+  const limpar = () => document.querySelectorAll('#root *').forEach((x) => { if (!x.childElementCount && /^\\s*v\\d+\\.\\d/i.test(x.textContent)) x.style.display = 'none'; });
   new MutationObserver(limpar).observe(document.documentElement, { childList: true, subtree: true }); limpar();
 })()`;
 
