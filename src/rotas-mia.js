@@ -74,7 +74,7 @@ export async function rotasMia(c) {
     }
     const r = await store.miaIngerir(empresaId, conversas, agoraIso());
     // Retenção oportunista: cada envio apaga um pouco do que já venceu, sem tarefa agendada.
-    await store.miaRetencaoAplicar(empresaId, somarDias(hoje(), -estado.retencaoDias));
+    await store.miaRetencaoAplicar(empresaId, somarDias(hoje(), -estado.retencaoDias), undefined, agoraIso());
     return resp(200, { recebidas: conversas.length, ...r });
   }
 
@@ -150,7 +150,7 @@ export async function rotasMia(c) {
     if (!miaPode(c.papel, 'apagarContato')) return negar();
     const corpo = await c.lerCorpo(req);
     if (typeof corpo?.contato !== 'string' && typeof corpo?.contato !== 'number') return resp(400, { erro: 'contato obrigatório' });
-    const apagadas = await store.miaContatoApagar(empresaId, await hashContato(c.plat, acesso.salt, String(corpo.contato)));
+    const apagadas = await store.miaContatoApagar(empresaId, await hashContato(c.plat, acesso.salt, String(corpo.contato)), agoraIso());
     // O registro guarda só o final do contato, nunca o número inteiro.
     await auditar('contato_apagado', 'contato', null, { contato: contatoMascarado(contatoFinal(String(corpo.contato))), apagadas });
     return resp(200, { apagadas });
