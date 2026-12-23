@@ -87,7 +87,7 @@ Depois de salvo, o valor fica oculto na Cloudflare. [Fonte 3] Novas publicaçõe
 1. Envie uma mensagem ao canal com um contato de teste seu. Escreva uma frase comum: comandos como `#one` não contam.
 2. No painel de **teste**, entre como ADM, escolha a empresa e abra a aba **MIA**.
 3. Clique em **Atualizar**. Aguarde **Buscando conversas…**. Confira a contagem **N conversas novas ou atualizadas** e procure a conversa de teste no período correto.
-4. O botão fica desabilitado durante a busca. Depois, mostra **Atualizado agora** e continua desabilitado por 60 segundos, inclusive em caso de erro. Espere 2 minutos desde o primeiro clique. Sem novas mensagens no canal de teste, clique outra vez. A conversa deve continuar aparecendo uma única vez.
+4. O botão fica desabilitado durante a busca. Depois, mostra **Atualizado agora** e continua desabilitado por 2 minutos, inclusive em caso de erro. Espere **Atualizar** voltar. Sem novas mensagens no canal de teste, clique outra vez. A conversa deve continuar aparecendo uma única vez.
 
 A busca lê desde a meia-noite de ontem para contatos com interação nas últimas 24 horas. Só conta dias com fala do cliente. Ela não identifica quem concluiu, desistiu ou reclamou. O limite é de 10 páginas de 20 contatos.
 

@@ -38,7 +38,7 @@
   var PERIODOS = [['7 dias', 7], ['30 dias', 30], ['90 dias', 90]];
   var INTERVALO_MS = 20 * 60 * 1000; // a aba aberta busca os números de novo a cada 20 minutos
   var MAX_PAGINAS_BUSCA = 10; // teto por busca: 200 contatos, para caber na cota de chamadas da plataforma
-  var ESPERA_BUSCA_MS = 60 * 1000; // o botão fica parado por este tempo depois de cada busca
+  var ESPERA_BUSCA_MS = 2 * 60 * 1000; // o botão descansa depois de cada busca; igual ao intervalo por empresa do servidor (src/rotas-mia.js)
   var rotuloCanal = function (c) { return CANAIS[c] || c; };
 
   function dois(n) { return String(n).padStart(2, '0'); }

@@ -34,7 +34,7 @@ Para contatos com interação nas últimas 24 horas, a leitura começa à meia-n
 
 A rota recusa a página 1 a menos de 2 minutos do último início de busca da mesma empresa, mesmo que a anterior tenha falhado. As páginas 2 a 10 e as outras empresas não entram no limite. O controle fica na memória e vale por instância do Worker: é uma proteção parcial, porque outra instância ou um reinício não conhece a busca anterior.
 
-Com a busca ligada, o clique em **Atualizar** do ADM ou Gestor consulta o canal mesmo com dados recentes. O botão fica desabilitado durante a busca. Depois, mostra **Atualizado agora** e permanece desabilitado por 60 segundos, inclusive em caso de erro.
+Com a busca ligada, o clique em **Atualizar** do ADM ou Gestor consulta o canal mesmo com dados recentes. O botão fica desabilitado durante a busca. Depois, mostra **Atualizado agora** e permanece desabilitado por 2 minutos, inclusive em caso de erro.
 
 A cada 20 minutos, com a aba visível, a atualização automática primeiro recarrega os números e lê o novo valor de `ultimaRecebidaEm`. Só consulta a plataforma se esse valor for `null` ou indicar que a última conversa foi recebida há pelo menos 20 minutos. Também exige que tenham passado pelo menos 20 minutos desde o fim da última busca nessa tela, mesmo que ela tenha falhado ou não tenha retornado conversas.
 

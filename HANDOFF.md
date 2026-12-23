@@ -32,16 +32,17 @@ Regras deste bloco, sempre seguir:
 
 MIA (feature 008) publicada em produção em 22/12/2026: versão 0.3.1, commit `6fa849b`, migrações 0009 e 0010 aplicadas no D1 `chatflow-prod`. O ADM liga por empresa em Configuração > Recursos desta empresa. A Park Foz (`empresa_1`) já está com a MIA ligada.
 Envio das conversas montado em RASCUNHO no canal `f321777`: fluxo `f321777s5285977` "MIA - Enviar conversa ao painel" e tarefa de IA `f321777at1068143`. Testado em 23/12/2026 com contato falso: 5 envios aceitos em produção, desfecho e motivo certos, sem reenvio quando não há mensagem nova. Não publicado nem ligado ao fluxo de conversa `f321777s5215545`.
-Aba MIA com botão "Atualizar", "Última atualização" com data e hora e nova busca a cada 20 minutos com a tela aberta: no staging, falta produção. Conferido no Chrome com dados falsos; 433 testes passaram.
+Aba MIA na branch `feature-008-mia` (23/12/2026): com a chave cadastrada, "Atualizar" busca as conversas novas na hora (ADM e Gestor) e repete sozinha a cada 20 minutos com a tela aberta. Sem chave, só recarrega os números. Contato apagado não volta na busca (migração `0011_mia_apagados`, só tabela nova). Falta produção e falta provar com conversas reais.
 Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. Passaram os 432 testes JS. Aba MIA não conferida com login real de ADM em produção. Rust e Postgres não têm a MIA (Postgres responde 501). Guia: `docs/mia.md`.
 
 ## ✅ Pendências ativas
 
-- [ ] MIA (008), em andamento: TASK-026 (T002), 027 (T004) e 028 (T003) fazem o botão "Atualizar" buscar as conversas na hora (`docs/plano-mia-botao-buscar.md`). TASK-030 (T002) leva o ajuste do espelho (`docs/plano-espelho-wrangler.md`). TASK-031 (T001) corrige defeitos de tela (`docs/plano-defeitos-tela.md`). O Arquiteto integra as branches, roda a suíte e publica no staging.
+- [ ] TASK-033 (T003): mesa bloqueada para reserva aparece livre no Mapa. Campo aditivo `reservavel` em JS e Rust, opção B de `docs/investigacao-mesa-bloqueada.md`.
+- [ ] Acesso: a rota de contexto de acesso revela se um e-mail existe. Decidir se responde igual nos dois casos.
 - [ ] LGPD, decisão do João: apagar um contato limpa só a MIA; nome e contato da reserva continuam no Histórico mesmo depois de excluir a reserva, e não há caminho para apagar.
 - [ ] MIA (008): o envio pelo fluxo (`f321777s5285977`, rascunho) fica parado, porque junto com a busca pelo painel contaria cada conversa duas vezes. Não ligar na mesma empresa.
 - [ ] MIA (008): o João cadastra o segredo `CHATFLOW_CONVERSAS_CHAVES` na Cloudflare, no app de teste primeiro (nunca por mensagem). Depois, provar a busca com conversas reais e definir como classificar concluiu, desistiu e reclamou.
-- [ ] MIA (008): publicar em produção o botão "Atualizar" (subir a versão, ex. 0.3.2), só com pedido do João.
+- [ ] MIA (008): publicar em produção a busca, o botão "Atualizar", a migração 0011 e as correções de tela (subir a versão, ex. 0.3.2), só com pedido do João.
 - [ ] MIA (008): apagar de `chatflow-prod` as 5 conversas de teste da `empresa_1` (`conversa_id` começa com `f321777u1120603767-`), com o ok do João.
 - [ ] MIA (008): o João confere a aba com login de ADM e revisa as 6 premissas em `_reversa_forward/008-mia-modo-inteligente-analise/questions.md`.
 - [ ] MIA fase 2: Postgres (precisa liberar `db/postgres/migrations/**`), leitura automática da API do NicoChat, classificação por IA, exportação.
@@ -194,6 +195,8 @@ Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. P
 
 ## 🚫 Armadilhas conhecidas
 
+- Cloudflare: o Worker recusa `redirect: 'error'` no fetch (TypeError) e o fetch do Node aceita. Chamada externa nova precisa de teste no miniflare, como `tests/mia-busca-miniflare.test.js`.
+- Nesta máquina, várias suítes completas ao mesmo tempo esgotam a memória e testes estouram o tempo. Os setores rodam só os testes ligados à mudança; a suíte completa fica na integração.
 - O exportador D1 para Postgres usa listas explícitas de colunas. Testar a transferência ao incluir campos novos.
 
 - A consulta de contexto inclui o minuto atual. O diferencial executa cada par junto para reduzir divergências na virada do minuto.

@@ -349,7 +349,7 @@ const casos = [
       }
     }
   } },
-  { n: 8, nome: 'clique sempre busca; botão desabilitado durante a busca e por 60 s, com "Atualizado agora"', requer: 'Atualizado agora', async rodar() {
+  { n: 8, nome: 'clique sempre busca; botão desabilitado durante a busca e por 2 min, com "Atualizado agora"', requer: 'Atualizado agora', async rodar() {
     await paginaNova({ resumo: { A: window_resumo(5) }, cfg: { buscaLigada: true, ultimaHaMin: { A: 5 }, atrasoBusca: 400 } });
     await js('window.__montar("A")');
     await esperar((x) => x.includes('Última atualização: ' + HORA_INICIAL), 'primeira carga');
@@ -360,10 +360,10 @@ const casos = [
     await esperar((x) => x.includes('Atualizado agora'), 'texto "Atualizado agora" depois da busca');
     igual(await rotaN('A', 'buscar'), 1, 'um clique, uma busca');
     igual((await botao('Atualizado agora'))?.desabilitado, true, 'depois da busca o botão continua desabilitado');
-    await js('window.__relogio.avancar(30 * 1000)');
-    igual((await botao('Atualizado agora'))?.desabilitado, true, 'aos 30 s ainda desabilitado');
-    await js('window.__relogio.avancar(91 * 1000)'); // 121 s depois do fim da busca
-    const t = await esperar((x) => !x.includes('Atualizado agora'), 'volta do botão a "Atualizar" depois de 60 s');
+    await js('window.__relogio.avancar(90 * 1000)');
+    igual((await botao('Atualizado agora'))?.desabilitado, true, 'aos 90 s ainda desabilitado');
+    await js('window.__relogio.avancar(31 * 1000)'); // 121 s depois do fim da busca
+    const t = await esperar((x) => !x.includes('Atualizado agora'), 'volta do botão a "Atualizar" depois de 2 min');
     igual((await botao('Atualizar'))?.desabilitado, false, 'depois de 60 s o botão volta a funcionar');
     await clicarBotao('Atualizar');
     await esperar(async () => (await rotaN('A', 'buscar')) === 2, 'segunda busca depois da liberação');
