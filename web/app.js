@@ -1126,10 +1126,15 @@
     function desfazer(seq) {
       api(p.token, 'POST', '/empresas/' + encodeURIComponent(p.empresa) + '/historico/' + seq + '/desfazer')
         .then(function () { setMsg('Ação desfeita e registrada.'); setRecarga(recarga + 1); })
-        .catch(function (e) { setMsg(e.status === 409 ? (e.message || 'Não foi possível desfazer.') : e.message); });
+        .catch(function (e) {
+          var livres = e.dados && Array.isArray(e.dados.disponibilidade) ? e.dados.disponibilidade.reduce(function (t, a) { return t.concat(a.mesas.map(function (m) { return m.id; })); }, []) : [];
+          setMsg(e.status === 409 && e.dados && e.dados.status === 'indisponivel'
+            ? 'Não dá para desfazer: a mesa já foi ocupada por outra reserva nesse horário.' + (livres.length ? ' Mesas livres: ' + livres.join(', ') + '.' : '') + ' Mude a reserva para outro horário ou mesa.'
+            : e.message);
+        });
     }
-    var desfeitos = {};
-    (lista || []).forEach(function (e) { if (e.acao === 'desfeita') desfeitos[e.refSeq] = true; });
+    var desfeitos = {}, excluidas = {};
+    (lista || []).forEach(function (e) { if (e.acao === 'desfeita') desfeitos[e.refSeq] = true; if (e.entidade === 'reserva' && e.acao === 'reserva_excluida') excluidas[e.entidadeId] = true; });
     return h('section', { className: 'painel k1-stack' },
       h('h2', null, 'Histórico de modificações'),
       h('div', { className: 'rotulo' }, 'Nada é apagado. Desfazer cria um novo registro.'),
@@ -1144,7 +1149,7 @@
             h('td', null, (e.operador ? e.operador + ' · ' : '') + (PAPEL[e.papel] || e.papel) + (e.usuarioEmail ? ' · ' + e.usuarioEmail : '')),
             h('td', null, objeto(e) + ' · ' + (ROTULO[e.acao] || e.acao) + (e.refSeq ? ' (#' + e.refSeq + ')' : '')),
             h('td', { className: 'mono', style: { fontSize: 12 } }, e.acao === 'excluida' && e.entidade === 'conhecimento' ? 'removido: ' + e.antes.titulo : e.acao === 'criada' && e.entidade === 'reserva' ? 'pessoas ' + e.depois.pessoas + ', ' + fmt.data(e.depois.data) + ' ' + fmt.hora(e.depois.horario) + ', ' + e.depois.mesaId + ', ' + fmt.marcacao(e.depois.criadaEm) : mudancas(e, fmt)),
-            h('td', null, e.entidade === 'reserva' && !desfeitos[e.seq] && h(K.Button, { variant: 'secondary', onClick: function () { desfazer(e.seq); } }, 'Desfazer')));
+            h('td', null, e.entidade === 'reserva' && !desfeitos[e.seq] && !excluidas[e.entidadeId] && e.acao !== 'reserva_excluida' && h(K.Button, { variant: 'secondary', onClick: function () { desfazer(e.seq); } }, 'Desfazer')));
         }))),
       excluidas.length > 0 && h('div', { className: 'k1-stack', style: { borderTop: '1px solid var(--border)', paddingTop: 16 } },
         h('h2', null, 'Empresas excluídas'),
