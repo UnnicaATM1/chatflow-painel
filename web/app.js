@@ -276,7 +276,7 @@
     function reservar(mesaId) {
       api(p.token, 'POST', '/empresas/' + encodeURIComponent(p.empresa) + '/reservas', { data: data, horario: hora, pessoas: Number(pessoas), mesaId: mesaId, chave: chaveNova(), nomeCliente: nomeCli.trim() || undefined, contato: contatoCli.trim() || undefined, observacao: obsCli.trim() || undefined })
         .then(function (r) {
-          if (r.status === 'confirmada') { setMsg('Reserva confirmada na mesa ' + r.mesa + '.'); setDisp(null); setObsCli(''); p.aoReservar(data); }
+          if (r.status === 'confirmada') { setMsg('Reserva confirmada na mesa ' + r.mesa + '.'); setDisp(null); setObsCli(''); setNomeCli(''); setContatoCli(''); p.aoReservar(data); }
           else { setMsg('Mesa já reservada. Disponibilidade atualizada.'); setDisp({ ambientes: r.disponibilidade }); }
         }).catch(function (e) { setMsg(e.message); });
     }
