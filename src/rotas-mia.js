@@ -174,20 +174,28 @@ export async function rotasMia(c) {
   // Parâmetros: o que a empresa quer saber das conversas. A chave da empresa (fluxo) lê só os ativos.
   if (sub === 'parametros' && partes.length === 4 && (metodo === 'GET' || metodo === 'PUT')) {
     if (!miaPode(c.papel, metodo === 'GET' ? 'lerParametros' : 'salvarParametros')) return negar();
-    const corpoDe = (lista) => ({ parametros: lista.map(parametroPublico), instrucao: instrucaoDe(lista) });
+    // versao = resumo da lista completa: quem salva por cima de uma lista velha excluiria o que outra pessoa criou.
+    const versaoDe = (lista) => c.plat.sha256Hex(JSON.stringify(lista.map(parametroPublico)));
+    const corpoDe = async (lista) => ({ parametros: lista.map(parametroPublico), instrucao: instrucaoDe(lista), versao: await versaoDe(lista) });
     if (metodo === 'GET') {
       const lista = await store.miaParametrosListar(empresaId);
-      return resp(200, corpoDe(miaPode(c.papel, 'salvarParametros') ? lista : lista.filter((p) => p.ativo)));
+      if (miaPode(c.papel, 'salvarParametros')) return resp(200, await corpoDe(lista));
+      const ativos = lista.filter((p) => p.ativo);
+      return resp(200, { parametros: ativos.map(parametroPublico), instrucao: instrucaoDe(ativos) });
     }
-    const v = validarParametros(await c.lerCorpo(req));
+    const corpoEnviado = await c.lerCorpo(req);
+    const v = validarParametros(corpoEnviado);
     if (v.erro) return resp(400, { erro: v.erro });
     const antes = (await store.miaParametrosListar(empresaId)).map(parametroPublico);
+    if (corpoEnviado.versao !== undefined && corpoEnviado.versao !== await versaoDe(antes)) {
+      return resp(409, { erro: 'As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar.' });
+    }
     const r = await store.miaParametrosSalvar(empresaId, v.parametros, agoraIso());
     if (!r.ok) {
       if (r.motivo === 'tem_respostas') return resp(409, { erro: 'Este item já tem respostas. Crie outro no lugar.' });
       return resp(400, { erro: r.motivo === 'id_desconhecido' ? `parametros: id desconhecido${r.id ? ` (${r.id})` : ''}` : 'parametros: lista recusada' });
     }
-    const corpo = corpoDe(r.parametros);
+    const corpo = await corpoDe(r.parametros);
     if (JSON.stringify(antes) !== JSON.stringify(corpo.parametros)) {
       await auditar('mia_parametros_alterados', 'parametros', { parametros: antes }, { parametros: corpo.parametros });
     }

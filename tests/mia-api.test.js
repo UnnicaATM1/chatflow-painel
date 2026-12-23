@@ -182,7 +182,8 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     const salvar = (parametros, token = gestor, e = e1) => chamar('PUT', rota(e), { token, corpo: { parametros } });
     assert.equal((await ler(gestor)).status, 404, 'MIA desligada');
     await ligar(e1); await ligar(e2);
-    assert.deepEqual((await ler(gestor)).corpo, { parametros: [], instrucao: '' });
+    const vazia = (await ler(gestor)).corpo;
+    assert.deepEqual({ ...vazia, versao: typeof vazia.versao }, { parametros: [], instrucao: '', versao: 'string' });
 
     const p1 = { nome: 'Área externa', pergunta: 'Pediu mesa na área externa?', tipo: 'sim_nao' };
     const p2 = { nome: 'Lugar', pergunta: 'Qual lugar preferiu?', tipo: 'opcoes', opcoes: ['Salão', 'Balcão'], ativo: false };
@@ -212,9 +213,16 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     }
     assert.deepEqual((await ler(gestor)).corpo, criado.corpo, 'recusado não grava nada');
 
+    // Duas pessoas editando: a lista velha não passa por cima da nova.
+    const comVersao = (versao) => chamar('PUT', rota(e1), { token: gestor, corpo: { parametros: criado.corpo.parametros, versao } });
+    assert.deepEqual(await comVersao(vazia.versao), { status: 409, corpo: { erro: 'As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar.' } });
+    assert.deepEqual((await ler(gestor)).corpo, criado.corpo, 'versão velha não grava nada');
+    assert.equal((await comVersao(criado.corpo.versao)).status, 200);
+
     const semP2 = await salvar([criado.corpo.parametros[0], p2]);
     assert.deepEqual(semP2.corpo.parametros.map((p) => p.id), ['p1', 'p3'], 'id excluído não volta');
     assert.equal((await chamar('POST', rota(e1, 'conversas'), { token: chaveE1, corpo: { conversas: [conv('r1', { respostas: { p1: 'sim' } })] } })).status, 200);
+    assert.notEqual(semP2.corpo.versao, criado.corpo.versao);
     const [a, b] = semP2.corpo.parametros;
     assert.deepEqual(await salvar([{ ...a, tipo: 'texto' }, b]), { status: 409, corpo: { erro: 'Este item já tem respostas. Crie outro no lugar.' } });
     assert.equal((await salvar([b, { ...a, nome: 'Fora', pergunta: 'Quis ficar fora?', ativo: false }])).status, 200, 'nome, pergunta, ativo e ordem são livres');

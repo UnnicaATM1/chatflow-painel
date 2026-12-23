@@ -108,12 +108,13 @@
     var sv = useState(false), salvando = sv[0], setSalvando = sv[1];
     var sm = useState(null), msg = sm[0], setMsg = sm[1]; // { erro, texto }
     var sx = useState(null), excluindo = sx[0], setExcluindo = sx[1]; // chave do item que espera confirmação
-    var montado = R.useRef(false), ocupado = R.useRef(false), seq = R.useRef(0);
+    var montado = R.useRef(false), ocupado = R.useRef(false), seq = R.useRef(0), versao = R.useRef(undefined);
     function receber(r) {
       if (!r || !Array.isArray(r.parametros)) throw new Error('resposta sem a lista');
       var lista = r.parametros.map(function (x) {
         return { chave: ++seq.current, id: x.id, nome: x.nome, pergunta: x.pergunta, tipo: x.tipo, opcoes: (x.opcoes || []).join('\n'), ativo: x.ativo !== false };
       });
+      versao.current = r.versao; // o servidor recusa salvar por cima de uma lista que outra pessoa mudou
       setItens(lista); setSalvos(lista); setMudou(false); setExcluindo(null);
     }
     useEffect(function () { montado.current = true; return function () { montado.current = false; }; }, []);
@@ -135,7 +136,7 @@
     function salvar() {
       if (ocupado.current) return;
       ocupado.current = true; setSalvando(true); setMsg(null);
-      var corpo = { parametros: itens.map(function (x) {
+      var corpo = { versao: versao.current, parametros: itens.map(function (x) {
         var opcoes = x.tipo === 'opcoes' ? x.opcoes.split('\n').map(function (o) { return o.trim(); }).filter(Boolean) : [];
         return Object.assign(x.id ? { id: x.id } : {}, { nome: x.nome.trim(), pergunta: x.pergunta.trim(), tipo: x.tipo, opcoes: opcoes, ativo: x.ativo });
       }) };
@@ -143,7 +144,7 @@
         if (!montado.current) return;
         receber(r); setMsg({ texto: 'Salvo.' }); p.aoSalvar();
       }).catch(function (e) {
-        if (montado.current) setMsg({ erro: true, texto: motivoDoErro(e, 'Não foi possível salvar agora. O que você digitou continua aqui.').replace(/^parametros\[(\d+)\]/, function (t, n) { return 'Pergunta ' + (Number(n) + 1); }) });
+        if (montado.current) setMsg({ erro: true, conflito: e.status === 409, texto: motivoDoErro(e, 'Não foi possível salvar agora. O que você digitou continua aqui.').replace(/^parametros\[(\d+)\]/, function (t, n) { return 'Pergunta ' + (Number(n) + 1); }) });
       }).then(function () { ocupado.current = false; if (montado.current) setSalvando(false); });
     }
     function item(x, i) {
@@ -186,7 +187,8 @@
         h('div', { className: 'k1-row' },
           h(K.Button, { variant: 'primary', disabled: salvando || !mudou, onClick: salvar }, salvando ? 'Salvando…' : 'Salvar perguntas'),
           mudou && h(K.Button, { variant: 'ghost', onClick: function () { setItens(salvos); setMudou(false); setExcluindo(null); setMsg(null); } }, 'Descartar alterações'))),
-      msg && h('div', msg.erro ? { role: 'alert', className: 'erro' } : { role: 'status' }, msg.texto));
+      msg && h('div', msg.erro ? { role: 'alert', className: 'erro' } : { role: 'status' }, msg.texto),
+      msg && msg.conflito && h('div', { className: 'k1-row' }, h(K.Button, { variant: 'secondary', onClick: function () { setItens(null); setMsg(null); setTentativa(tentativa + 1); } }, 'Recarregar e perder o que digitei')));
   }
 
   // Um cartão por parâmetro. Busca à parte dos números da tela: se falhar, só este trecho mostra o erro.
@@ -444,7 +446,6 @@
         atualizadoEm && h('span', { className: 'rotulo', role: 'status', title: 'Atualiza sozinha a cada 20 minutos com a tela aberta.' }, 'Última atualização: ' + p.fmt.instante(atualizadoEm.toISOString())),
         r.ultimaRecebidaEm && h('span', { className: 'rotulo', title: 'Quando chegou a conversa mais recente, em qualquer período ou canal.' }, 'Últimos dados recebidos em ' + p.fmt.instante(r.ultimaRecebidaEm))),
       avisoBusca,
-      p.nivel === 'adm' && !p.buscaLigada && h('div', { style: { fontSize: 13, color: 'var(--ink-muted)' } }, 'Para trazer as conversas na hora, falta cadastrar a chave desta empresa.'),
       erro && h('div', { role: 'alert', className: 'erro' }, 'Não foi possível atualizar agora: ' + erro),
       f.total === 0 && h(K.EmptyState, null, r.ultimaRecebidaEm ? 'Nenhuma conversa neste período.' : 'Ainda não chegaram conversas. Os números aparecem aqui assim que o fluxo de atendimento começar a enviar as conversas.'),
       h('div', { className: 'mia-grade' },

@@ -12,7 +12,7 @@ O fluxo do ChatFlow lê as perguntas logo antes de analisar a conversa. Usa `ins
 
 ### GET /empresas/{id}/mia/parametros
 
-ADM e Gestor recebem `{ parametros, instrucao }` com a lista completa na ordem salva. A chave da empresa recebe só os ativos. A Equipe recebe 403. A instrução traz uma linha por item ativo com ID, pergunta e formato, seguida das regras de privacidade e de um exemplo de JSON. Sem itens ativos, é uma string vazia. A IA deve omitir o que não foi mencionado.
+ADM e Gestor recebem `{ parametros, instrucao, versao }` com a lista completa na ordem salva. A chave da empresa recebe só os ativos. A Equipe recebe 403. A instrução traz uma linha por item ativo com ID, pergunta e formato, seguida das regras de privacidade e de um exemplo de JSON. Sem itens ativos, é uma string vazia. A IA deve omitir o que não foi mencionado.
 
 ### PUT /empresas/{id}/mia/parametros
 
@@ -25,6 +25,7 @@ ADM e Gestor enviam a lista inteira na ordem desejada. Equipe e chave da empresa
 - Até 10 itens por empresa. Nome de 1 a 40 caracteres e pergunta de 1 a 300. Tipos `sim_nao`, `opcoes` e `texto`. Só `opcoes` recebe de 2 a 10 alternativas de 1 a 40 caracteres, sem repetição mesmo com diferença de maiúsculas.
 - Sem `id`, o servidor cria um identificador estável, como `p1`, que não reutiliza. Mantenha os IDs dos itens existentes. **Omitir um item da lista exclui o item e todas as respostas dele.** Use `ativo: false` para preservar o histórico.
 - Sucesso retorna 200 com o mesmo formato do GET do ADM, incluindo IDs e inativos. Alterações geram o evento `mia_parametros_alterados` com a lista anterior e a nova. Salvar sem mudanças não gera evento.
+- Envie também a `versao` recebida no GET. Se outra pessoa mudou a lista depois disso, a resposta é 409 com “As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar.” e nada é gravado. Sem `versao`, não há essa conferência. A chave da empresa não recebe `versao`.
 - Formato ou limites inválidos e IDs repetidos ou desconhecidos retornam 400 sem gravar. Alterar tipo ou opções de um item já respondido retorna 409 com “Este item já tem respostas. Crie outro no lugar.” Nome, pergunta, ordem e ativação podem mudar.
 
 ### GET /empresas/{id}/mia/respostas

@@ -42,6 +42,8 @@ O filtro de canal não muda **Por que desistiram** nem **Do que reclamaram**. Es
 
 Para interromper uma pergunta e manter o histórico, desmarque **Ligada** e clique em **Salvar perguntas**. Se já houver respostas, crie outro item para mudar o tipo ou as opções.
 
+Se aparecer **As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar.**, copie o que você digitou, clique em **Recarregar e perder o que digitei** e refaça a mudança.
+
 **Excluir um item apaga também as respostas dele.** Para excluir uma pergunta já salva, clique em **Excluir**, confira o nome e escolha **Confirmar exclusão**. Ao clicar em **Salvar perguntas**, a exclusão será definitiva. Para cancelar antes de confirmar, clique em **Voltar**.
 
 ## Conferir as respostas
@@ -97,7 +99,7 @@ Se a primeira data é de agora e a segunda é antiga, a tela está em dia, mas n
 4. Se aparecer **Nenhuma conversa neste período.**, escolha um período maior ou volte para **Todos os canais**.
 5. Se aparecer **Ainda não chegaram conversas.**, a empresa ainda não recebeu nenhuma conversa. Avise o ADM.
 
-A busca direta está suspensa. **Atualizar** recarrega os dados enviados pelo fluxo do ChatFlow. Se o ADM vir um aviso sobre a falta de chave, deixe a busca desligada. Usar as duas formas de entrada pode duplicar as conversas.
+A busca direta está suspensa. **Atualizar** recarrega os dados enviados pelo fluxo do ChatFlow. Usar as duas formas de entrada pode duplicar as conversas.
 
 ## Ver a lista de conversas
 

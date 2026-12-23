@@ -109,7 +109,9 @@ function objetoDe(bruto) {
   let v = bruto;
   if (typeof v === 'string') {
     if (v.length > LIMITES_PARAMETROS.brutoMax) return null;
-    try { v = JSON.parse(v.trim().replace(/^```\w*\s*/, '').replace(/```$/, '')); } catch { return null; }
+    const texto = v.trim();
+    const cercado = /^```\w*([\s\S]*)```$/.exec(texto); // só em par: cerca solta é saída truncada
+    try { v = JSON.parse(cercado ? cercado[1] : texto); } catch { return null; }
   }
   return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
 }

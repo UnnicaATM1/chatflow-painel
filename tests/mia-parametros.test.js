@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { limparTexto, validarParametros, instrucaoDe, lerRespostas } = require('../src/mia-parametros');
+const { limparTexto, validarParametros, instrucaoDe, lerRespostas, parametroPublico, respostaPublica, LIMITES_PARAMETROS } = require('../src/mia-parametros');
 
 const sim = { id: 'p1', nome: 'Varanda', pergunta: 'Pediu varanda?', tipo: 'sim_nao', opcoes: [], ativo: true };
 const lista = { ...sim, id: 'p2', nome: 'Lugar', pergunta: 'Qual lugar?', tipo: 'opcoes', opcoes: ['Sofá', 'Sofa', 'Salão'] };
@@ -87,9 +87,11 @@ test('instrução: uma linha por item ativo na ordem, seguida de privacidade e e
   assert.match(linhas[2], /texto.*200/);
   assert.ok(!instrucao.includes(inativo.pergunta));
   const regras = instrucao.slice(instrucao.indexOf(linhas[2]) + linhas[2].length);
-  for (const termo of ['conversa', 'de fora', 'nome', 'telefone', 'e-mail', 'documento', 'endereço', 'pagamento', 'JSON']) {
+  for (const termo of ['conversa', 'nome', 'telefone', 'e-mail', 'documento', 'endereço', 'pagamento', 'JSON']) {
     assert.ok(regras.includes(termo), termo);
   }
+  assert.match(regras, /omit|de fora|não (inclua|informe|responda)/iu);
+  assert.match(regras, /(?:nunca|não|proibid|evit)[^\n]*(?:telefone|dados pessoais)/iu);
   assert.deepEqual(JSON.parse(regras.match(/\{.*\}/)[0]), { p1: 'sim' });
 });
 
@@ -113,7 +115,7 @@ test('JSON quebrado, ilegível ou fora do formato preserva o anterior e soma uma
 });
 
 test('texto com lista JSON ou sobra inválida não substitui respostas', () => {
-  for (const v of ['[{"p1":true}]', '{"p1":true}}', '{} texto']) {
+  for (const v of ['[{"p1":true}]', '{"p1":true}}', '{} texto', 'texto {}']) {
     assert.deepEqual(ler(v), aceitas(undefined, 1), v);
   }
 });
@@ -124,6 +126,37 @@ test('objeto, JSON e cercas de código com ou sem linguagem produzem as mesmas r
   const cerca = '\x60'.repeat(3);
   for (const v of [objeto, json, cerca + 'json\n' + json + '\n' + cerca, cerca + '\r\n' + json + '\r\n' + cerca]) {
     assert.deepEqual(ler(v), aceitas({ p1: 'nao', p2: 'Salão', p3: 'Mais mesas' }));
+  }
+});
+
+test('cerca incompleta não transforma saída truncada em substituição vazia', () => {
+  const cerca = '\x60'.repeat(3);
+  for (const v of [cerca + 'json\n{}', '{}\n' + cerca]) {
+    assert.deepEqual(ler(v), aceitas(undefined, 1), v);
+  }
+});
+
+test('parâmetro público expõe só os campos de configuração', () => {
+  assert.deepEqual(parametroPublico({ ...lista, empresaId: 'a', ordem: 1, criadoEm: 'interno' }), lista);
+});
+
+test('resposta pública de texto oculta valores da Equipe e remove campos internos para a gestão', () => {
+  assert.equal(LIMITES_PARAMETROS.ultimas, 10);
+  const base = { id: texto.id, nome: texto.nome, tipo: texto.tipo, respondidas: 1 };
+  const ultima = { valor: 'Mais mesas', dia: '2026-12-23' };
+  const r = { ...base, empresaId: 'a', ultimas: [{ ...ultima, conversaId: 'interna' }] };
+  assert.deepEqual(respostaPublica(r, { comTexto: false }), base);
+  assert.deepEqual(respostaPublica(r, { comTexto: true }), { ...base, ultimas: [ultima] });
+});
+
+test('resposta pública de lista e sim ou não traz só os valores e contagens', () => {
+  for (const p of [lista, sim]) {
+    const base = { id: p.id, nome: p.nome, tipo: p.tipo, respondidas: 2 };
+    const valor = { valor: p.opcoes[0] || 'sim', n: 2 };
+    const r = { ...base, empresaId: 'a', valores: [{ ...valor, interno: true }] };
+    for (const comTexto of [true, false]) {
+      assert.deepEqual(respostaPublica(r, { comTexto }), { ...base, valores: [valor] });
+    }
   }
 });
 
