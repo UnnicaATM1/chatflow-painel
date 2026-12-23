@@ -14,7 +14,7 @@ worker-sites: 97%
 usuarios-camadas: 92%
 cardapio-link: 85%
 reversa-docs: 90%
-mia-analise: 85%
+mia-analise: 90%
 geral: 85%
 <!-- STATUS_END -->
 
@@ -30,12 +30,15 @@ Regras deste bloco, sempre seguir:
 
 ## 📍 Onde paramos
 
-MIA (feature 008) publicada em produção em 22/12/2026: versão 0.3.1, commit `6fa849b`, migrações 0009 e 0010 aplicadas no D1 `chatflow-prod`. O ADM liga por empresa em Configuração > Recursos desta empresa; ainda não chegam conversas, porque o envio não foi montado no fluxo.
+MIA (feature 008) publicada em produção em 22/12/2026: versão 0.3.1, commit `6fa849b`, migrações 0009 e 0010 aplicadas no D1 `chatflow-prod`. O ADM liga por empresa em Configuração > Recursos desta empresa. A Park Foz (`empresa_1`) já está com a MIA ligada.
+Envio das conversas montado em RASCUNHO no canal `f321777`: fluxo `f321777s5285977` "MIA - Enviar conversa ao painel" e tarefa de IA `f321777at1068143`. Testado em 23/12/2026 com contato falso: 5 envios aceitos em produção, desfecho e motivo certos, sem reenvio quando não há mensagem nova. Não publicado nem ligado ao fluxo de conversa `f321777s5215545`.
 Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. Passaram os 432 testes JS. Aba MIA não conferida com login real de ADM em produção. Rust e Postgres não têm a MIA (Postgres responde 501). Guia: `docs/mia.md`.
 
 ## ✅ Pendências ativas
 
-- [ ] MIA (008): montar no fluxo do NicoChat o nó HTTP que envia as conversas (`docs/mia.md`) e provar com uma empresa; o João liga a MIA nessa empresa, confere a aba com login de ADM e revisa as 6 premissas em `_reversa_forward/008-mia-modo-inteligente-analise/questions.md`.
+- [ ] MIA (008): com o ok do João, publicar `f321777s5285977` e ligá-lo em `f321777s5215545`: gravar `mia_inicio` na entrada e seguir para ele depois do bloco do agente `f321777n453400733` (hoje encerra por 24 h de inatividade). Depois, conferir um encerramento real por inatividade e uma falha do painel (não testados).
+- [ ] MIA (008): apagar de `chatflow-prod` as 5 conversas de teste da `empresa_1` (`conversa_id` começa com `f321777u1120603767-`), com o ok do João.
+- [ ] MIA (008): o João confere a aba com login de ADM e revisa as 6 premissas em `_reversa_forward/008-mia-modo-inteligente-analise/questions.md`.
 - [ ] MIA fase 2: Postgres (precisa liberar `db/postgres/migrations/**`), leitura automática da API do NicoChat, classificação por IA, exportação.
 - [ ] Validar no iFrame de teste o formato salvo por empresa e a marcação em uma reserva antiga e outra nova.
 - [ ] Validar no navegador o Mapa em datas passadas e futuras, as ações da mesa e a revalidação do painel após recarregar.
@@ -110,6 +113,8 @@ Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. P
 
 ## 🧠 Aprendizados importantes
 
+- Ao sair do bloco do agente, o canal troca `ai_messages` por um resumo único e acumulado ("- **User**: ..."). O envio da MIA guarda o já analisado em `mia_anterior` e a IA separa a parte nova; nesse caso `mensagens` vai 0.
+- Variável JSON do canal com texto simples dentro é lida como vazia em `js_function`: lista devolvida por tarefa de IA vai em variável de texto (`mia_palavras`).
 - Marca: nenhum texto visível no painel usa NicoChat, sempre ChatFlow (decisão do João, 22/12/2026). No código interno pode ficar.
 
 - A 0009 guarda o instante da marcação com o deslocamento do fuso original. Reservas anteriores mantêm criadaEm nulo.
