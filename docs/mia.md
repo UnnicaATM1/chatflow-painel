@@ -79,6 +79,8 @@ O fluxo envia `{}`. Somente a chave da empresa pode chamar esta rota e a de fim.
 
 A leitura começa no `ate` da última rodada concluída com sucesso. Na primeira vez, começa um intervalo antes do horário atual. O limite retroativo é de 24 horas. Na abertura, o fluxo também lê o que chegou fora do horário, respeitando esse limite.
 
+Se a configuração mudar várias vezes durante a chamada, a rota retorna 503 com “A configuração está mudando agora. Tente de novo.” e nada é reservado. Em erro de rede ou 5xx, o fluxo não deve encerrar: a vez pode já ter sido gravada. Ele espera o intervalo configurado e chama de novo.
+
 ### POST /empresas/{id}/mia/vigia/fim
 
 O fluxo envia `rodada` com o código recebido em texto e `ok` com o valor booleano `true` ou `false`. Se faltar algum campo ou o tipo estiver incorreto, a rota retorna 400. Ao aceitar a confirmação, retorna 200 com `{ ok }`.
