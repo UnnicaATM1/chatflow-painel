@@ -1,9 +1,7 @@
 'use strict';
 
 // TASK-037 — segurança segundo o plano e as revisões 7705f97 e 697a98f.
-// DÚVIDAS
-// - O plano nomeia miaRespostasResumo, sem especificar a assinatura ou o
-//   formato vazio. Usamos o filtro por período e verificamos coleções vazias.
+// Contrato do repositório confirmado pelo T002 (02efcf2).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
@@ -215,7 +213,7 @@ for (const modo of ['memoria', 'sqlite']) {
     assert.deepEqual(depois.ultimas.map(u => u.valor), ['Vigente']);
   });
 
-  caso('exclusão da empresa remove parâmetros, conversas e respostas sem atingir a outra', async ({ a, empresa, store, arquivo }) => {
+  caso('exclusão da empresa remove parâmetros, conversas e respostas sem atingir a outra', async ({ a, empresa, store, arquivo, ok }) => {
     const b = await empresa('Beta');
     for (const e of [a, b]) {
       await e.salvar([parametro()]);
@@ -223,10 +221,17 @@ for (const modo of ['memoria', 'sqlite']) {
       contagens((await e.respostas())[0], { sim: 1 });
       persistidas(arquivo, e.id, ['sim']);
     }
+    const periodo = { de: '2026-12-01', ate: '2026-12-22' };
+    const [antes] = await store.miaParametrosListar(a.id);
+    assert.equal(antes.id, 'p1');
+    assert.equal(antes.temRespostas, true);
+    contagens((await store.miaRespostasResumo(a.id, periodo))[0], { sim: 1 });
     await store.empresaExcluir(a.id, { empresaId: a.id, entidade: 'empresa', entidadeId: a.id,
       acao: 'excluida', papel: 'adm', antes: {}, depois: null });
     assert.deepEqual(await store.miaParametrosListar(a.id), []);
-    assert.equal((await store.miaConversasListar(a.id, { de: '2026-12-01', ate: '2026-12-22' })).total, 0);
+    assert.deepEqual(await store.miaRespostasResumo(a.id, periodo), []);
+    assert.equal((await store.miaConversasListar(a.id, periodo)).total, 0);
+    assert.equal(await store.miaAcessoObter(a.id), null);
     if (arquivo) {
       const db = new DatabaseSync(arquivo, { readOnly: true });
       try {
@@ -236,19 +241,17 @@ for (const modo of ['memoria', 'sqlite']) {
           assert.equal(db.prepare(sql).get(b.id).total, 1, tabela + ' da outra empresa');
         }
       } finally { db.close(); }
-    } else {
-      const resumo = await store.miaRespostasResumo(a.id, { de: '2026-12-01', ate: '2026-12-22' });
-      assert.ok(resumo && typeof resumo === 'object');
-      const vazio = v => v instanceof Map ? v.size === 0 : Array.isArray(v) ? v.length === 0
-        : v != null && typeof v === 'object' && Object.values(v).every(vazio);
-      assert.ok(vazio(resumo), 'respostas da empresa excluída ainda em memória');
     }
-    const recriada = await empresa('Alfa');
-    assert.deepEqual((await recriada.ler()).parametros, []);
-    const salvos = await recriada.salvar([parametro()]);
+    // O POST de empresas pode gerar outro id. Recriamos exatamente a identidade excluída.
+    await store.empresaCriar({ id: a.id, nome: 'Alfa', agente: {}, ambientes: [], reservas: [] });
+    await ok('PUT', a.mia + 'acesso', { ativo: true, retencaoDias: 30 });
+    assert.deepEqual((await a.ler()).parametros, []);
+    const salvos = await a.salvar([parametro()]);
     assert.equal(salvos.parametros[0].id, 'p1');
-    await recriada.enviar([conv('igual')]);
-    assert.equal((await recriada.respostas())[0].respondidas, 0);
+    await a.enviar([conv('igual')]);
+    assert.equal((await a.respostas())[0].respondidas, 0);
+    assert.equal((await store.miaParametrosListar(a.id))[0].temRespostas, false);
+    persistidas(arquivo, a.id, []);
     contagens((await b.respostas())[0], { sim: 1 });
     persistidas(arquivo, b.id, ['sim']);
   });
