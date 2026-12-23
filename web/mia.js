@@ -144,7 +144,7 @@
         if (!montado.current) return;
         receber(r); setMsg({ texto: 'Salvo.' }); p.aoSalvar();
       }).catch(function (e) {
-        if (montado.current) setMsg({ erro: true, conflito: e.status === 409, texto: motivoDoErro(e, 'Não foi possível salvar agora. O que você digitou continua aqui.').replace(/^parametros\[(\d+)\]/, function (t, n) { return 'Pergunta ' + (Number(n) + 1); }) });
+        if (montado.current) setMsg({ erro: true, conflito: e.status === 409 && /outra pessoa/.test(e.message), texto: motivoDoErro(e, 'Não foi possível salvar agora. O que você digitou continua aqui.').replace(/^parametros\[(\d+)\]/, function (t, n) { return 'Pergunta ' + (Number(n) + 1); }) });
       }).then(function () { ocupado.current = false; if (montado.current) setSalvando(false); });
     }
     function item(x, i) {

@@ -96,7 +96,7 @@ Um nó **Requisição HTTP** no fim do fluxo (ao concluir, desistir ou reclamar)
 
 ### Respostas enviadas pelo fluxo
 
-Em cada conversa, `respostas` aceita um objeto por ID de pergunta ou o texto desse JSON, com ou sem cercas de código. Ao reenviar o mesmo ID de conversa, um objeto válido substitui as respostas anteriores. **`{}` apaga todas as respostas daquela conversa.** Campo ausente, nulo, vazio ou ilegível preserva as anteriores.
+Em cada conversa, `respostas` aceita um objeto por ID de pergunta ou o texto desse JSON, com ou sem cercas de código. Ao reenviar o mesmo ID de conversa, um objeto válido substitui as respostas anteriores. **`{}` apaga todas as respostas daquela conversa.** Isso inclui a resposta de uma pergunta já desligada, se a mesma conversa for reenviada. Campo ausente, nulo, vazio ou ilegível preserva as anteriores.
 
 - `sim_nao` aceita sim e não com variações de caixa e acento, além de booleanos. Grava `sim` ou `nao`.
 - `opcoes` preserva a grafia cadastrada. A comparação aceita variações de caixa e acento, distinguindo alternativas como “Sofá” e “Sofa”.

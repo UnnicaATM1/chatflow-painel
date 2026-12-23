@@ -206,6 +206,10 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     assert.equal((await eventos()).length, 1);
     assert.equal((await salvar(criado.corpo.parametros)).status, 200);
     assert.equal((await eventos()).length, 1, 'salvar sem mudança não audita');
+    const [evento] = await eventos();
+    assert.deepEqual([evento.entidade, evento.entidadeId], ['mia', 'parametros']);
+    const nomes = (l) => (l?.parametros ?? l ?? []).map((p) => p.nome);
+    assert.deepEqual([nomes(evento.antes), nomes(evento.depois)], [[], ['Área externa', 'Lugar']], 'a auditoria guarda a lista antes e depois');
     for (const lista of [[{ id: 'p9', ...p1 }], [{ ...p1, nome: ' ' }], [criado.corpo.parametros[0], criado.corpo.parametros[0]], Array(11).fill(p1), 'x']) {
       const r = await salvar(lista);
       assert.equal(r.status, 400);
@@ -226,6 +230,8 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     const [a, b] = semP2.corpo.parametros;
     assert.deepEqual(await salvar([{ ...a, tipo: 'texto' }, b]), { status: 409, corpo: { erro: 'Este item já tem respostas. Crie outro no lugar.' } });
     assert.equal((await salvar([b, { ...a, nome: 'Fora', pergunta: 'Quis ficar fora?', ativo: false }])).status, 200, 'nome, pergunta, ativo e ordem são livres');
+    const respostas = (await chamar('GET', rota(e1, 'respostas'), { token: gestor })).corpo.parametros;
+    assert.deepEqual(respostas.map((p) => [p.id, p.respondidas]), [['p1', 1]], 'desligado aparece quando tem respostas; desligado sem respostas, não');
     assert.deepEqual((await ler(su.token, e2)).corpo.parametros, [], 'outra empresa não é afetada');
   });
 
@@ -260,6 +266,11 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     const depois = await resumo();
     assert.deepEqual(depois[0].valores, [{ valor: 'sim', n: 2 }]);
     assert.deepEqual([depois[1].respondidas, depois[2].respondidas], [0, 0]);
+    await enviar(e1, [conv('c5', { canal: 'instagram', desfecho: 'desistiu', respostas: { p1: 'não' } })]);
+    const filtrado = async (q) => (await chamar('GET', `/empresas/${e1}/mia/respostas?${q}`, { token: gestor })).corpo.parametros[0].valores;
+    assert.deepEqual(await filtrado('canal=instagram'), [{ valor: 'nao', n: 1 }]);
+    assert.deepEqual(await filtrado('desfecho=desistiu'), [{ valor: 'nao', n: 1 }]);
+    assert.deepEqual(await filtrado('de=2026-12-01&ate=2026-12-02'), []);
     assert.equal((await chamar('GET', `/empresas/${e1}/mia/respostas?de=x`, { token: gestor })).status, 400);
   });
 
