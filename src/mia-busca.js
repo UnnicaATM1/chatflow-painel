@@ -6,7 +6,7 @@ import { parede } from './tempo.js';
 export const BASE_PADRAO = 'https://app.nicochat.com/api'; // não usar o domínio .com.br: ele redireciona e a chave se perderia
 export const LIMITES_BUSCA = Object.freeze({
   contatosPorPagina: 20, leiturasSimultaneas: 5, mensagensPorLeitura: 100, leiturasPorContato: 3,
-  chamadasPorPagina: 80, tempoMs: 10000, prazoMs: 25000, paginaMax: 10, textosMax: 20, textoMax: 2000, idMax: 80, conversasMax: 50,
+  chamadasPorPagina: 45, leiturasExtrasPorPagina: 24, tempoMs: 10000, prazoMs: 25000, paginaMax: 10, textosMax: 20, textoMax: 2000, idMax: 80, conversasMax: 50,
 });
 
 const MENSAGENS = Object.freeze({
@@ -53,7 +53,6 @@ export function baseValida(base = BASE_PADRAO) {
 // Erros viram ErroBusca.
 async function lerJson(ctx, caminho, params) {
   if (ctx.encerrada) throw new ErroBusca('indisponivel');
-  if (ctx.chamadas >= ctx.orcamento) throw new ErroBusca('limite'); // protege a cota da plataforma
   ctx.chamadas++;
   const { chave } = ctx;
   const url = `${ctx.base}${caminho}?${new URLSearchParams(params)}`;
@@ -101,6 +100,12 @@ async function lerMensagens(ctx, userNs, desdeS) {
   let inicio = desdeS;
   let direcao = null;
   for (let i = 0; i < LIMITES_BUSCA.leiturasPorContato; i++) {
+    // A 1ª leitura de cada contato sempre acontece. As extras (2ª e 3ª) gastam o saldo da página (24; total 1 + 20 + 24 = 45 chamadas,
+    // abaixo das 50 chamadas externas por pedido do plano gratuito da Cloudflare). Sem saldo, o contato fica com o que já foi lido, sem erro.
+    if (i > 0) {
+      if (ctx.extras >= LIMITES_BUSCA.leiturasExtrasPorPagina || ctx.chamadas >= ctx.orcamento) break;
+      ctx.extras++;
+    }
     const params = { user_ns: userNs, include_bot: '1', start_time: String(inicio), limit: String(LIMITES_BUSCA.mensagensPorLeitura) };
     if (fim !== null) params.end_time = String(fim);
     const lote = (await lerJson(ctx, '/subscriber/chat-messages', params)).filter(valida);
@@ -158,7 +163,7 @@ export async function buscarPagina({ chave, pagina = 1, agora, fuso, buscar, bas
   if (typeof chave !== 'string' || !chave.trim() || /[\r\n\0]/.test(chave)) throw new ErroBusca('chave');
   const endereco = baseValida(base);
   if (!Number.isInteger(pagina) || pagina < 1 || pagina > LIMITES_BUSCA.paginaMax) throw new RangeError('pagina inválida');
-  const ctx = { buscar, chave, base: endereco, tempoMs, orcamento, chamadas: 0, encerrada: false, controle: new AbortController() };
+  const ctx = { buscar, chave, base: endereco, tempoMs, orcamento, chamadas: 0, extras: 0, encerrada: false, controle: new AbortController() };
   const prazo = setTimeout(() => { ctx.encerrada = true; ctx.controle.abort(); }, prazoMs); // prazo total da página
   try {
     const hoje = parede(agora, fuso).data;

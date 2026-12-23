@@ -122,26 +122,32 @@ test('base: https ou http só para 127.0.0.1/localhost; qualquer outra é recusa
   assert.doesNotMatch(fonte, /env\b|environ/i);
 });
 
-test('cota: no máximo 3 leituras por contato e orçamento de chamadas por página; estourou = limite', async () => {
+test('cota: 1ª leitura de cada contato sempre; extras (2ª e 3ª) somam 24 por página; total no máximo 45', async () => {
   assert.equal(busca.LIMITES_BUSCA.leiturasPorContato, 3);
-  assert.equal(busca.LIMITES_BUSCA.chamadasPorPagina, 80);
-  // contato com muito mais mensagens que 3 leituras alcançam: para na terceira
+  assert.equal(busca.LIMITES_BUSCA.leiturasExtrasPorPagina, 24);
+  assert.equal(busca.LIMITES_BUSCA.chamadasPorPagina, 45);
+  // um contato com muito mais mensagens que 3 leituras alcançam: para na terceira
   const muitas = Array.from({ length: 1000 }, (_, i) => ({ id: i + 1, type: 'in', content: `m${i}`, ts: S('2026-12-22T10:00:00Z') + i }));
   const p = plataforma({ subs: [sub(1)], msgs: { f1u1: muitas } });
   const r = await rodar(p);
   assert.equal(p.chamadas.filter((c) => c.caminho.endsWith('chat-messages')).length, 3);
   assert.equal(r.chamadas, 4, 'lista + 3 leituras');
-  // 20 contatos x 3 leituras + a lista = 61: cabe no padrão de 80
+  // 20 contatos com mais de 300 mensagens: 1 lista + 20 primeiras + 24 extras = 45; os 20 contatos voltam, sem erro
   const msgs = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f1u${i + 1}`, muitas]));
   const cheio = plataforma({ subs: Array.from({ length: 20 }, (_, i) => sub(i + 1)), msgs });
-  assert.equal((await rodar(cheio)).chamadas, 61);
-  // orçamento menor: estoura com limite, sem passar do orçamento e sem a chave
+  const rc = await rodar(cheio);
+  assert.equal(rc.chamadas, 45);
+  assert.equal(cheio.chamadas.length, 45);
+  assert.equal(rc.contatos, 20);
+  assert.equal(rc.conversas.length, 20, 'os 20 contatos devolvem conversa, mesmo os que ficaram sem leitura extra');
+  // orçamento menor: as primeiras leituras sempre acontecem (21) e as extras param ao alcançá-lo, sem erro
   const curto = plataforma({ subs: Array.from({ length: 20 }, (_, i) => sub(i + 1)), msgs });
-  const e = await erroDe(curto, { orcamento: 10 });
-  assert.equal(e.codigo, 'limite');
-  assert.equal(curto.chamadas.length, 10);
-  semChave(e);
-  assert.equal((await erroDe(plataforma({ subs: [sub(1)] }), { orcamento: 0 })).codigo, 'limite');
+  const rcurto = await rodar(curto, { orcamento: 10 });
+  assert.ok(curto.chamadas.length >= 21 && curto.chamadas.length < 45, `chamadas: ${curto.chamadas.length}`);
+  assert.equal(rcurto.conversas.length, 20);
+  // sem saldo, o contato fica com o que já foi lido e nenhum erro é lançado
+  const so1 = plataforma({ subs: [sub(1)], msgs: { f1u1: muitas } });
+  assert.equal((await rodar(so1, { orcamento: 0 })).conversas.length, 1);
 });
 
 test('prazo total da página (padrão 25 s): estourou = indisponivel, mesmo com chamadas lentas que ignoram o sinal', async () => {
