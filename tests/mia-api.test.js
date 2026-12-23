@@ -206,6 +206,30 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     assert.equal(await total(), 1, 'a conversa de outubro passa de 30 dias e já foi apagada');
   });
 
+  test(`MIA: resumo traz ultimaRecebidaEm (null sem conversa, avança no reenvio, ignora período e canal, Equipe vê) (${modo})`, async (t) => {
+    const { chamar, relogio, e1, e2, su, equipe, ligar, enviar } = await preparar(modo, t);
+    await ligar(e1); await ligar(e2);
+    const ler = async (caminho = '', token = su.token) => (await chamar('GET', `/empresas/${e1}/mia/resumo${caminho}`, { token })).corpo;
+    const vazio = await ler();
+    assert.equal(vazio.ultimaRecebidaEm, null, 'sem conversa a data é null');
+    assert.ok('ultimaRecebidaEm' in vazio);
+    assert.equal((await enviar(e1, [conv('u1')])).status, 200);
+    const primeira = (await ler()).ultimaRecebidaEm;
+    assert.equal(typeof primeira, 'string');
+    assert.ok(!Number.isNaN(Date.parse(primeira)));
+    relogio.agora += 60 * 60 * 1000;
+    assert.equal((await enviar(e1, [conv('u1')])).status, 200);
+    const segunda = (await ler()).ultimaRecebidaEm;
+    assert.ok(Date.parse(segunda) > Date.parse(primeira), 'reenviar o mesmo id avança a data');
+    assert.equal((await ler('?de=2020-01-01&ate=2020-01-02')).ultimaRecebidaEm, segunda, 'período sem conversas não muda a data');
+    assert.equal((await ler('?canal=instagram')).ultimaRecebidaEm, segunda, 'canal sem conversas não muda a data');
+    assert.equal((await ler('', equipe)).ultimaRecebidaEm, segunda, 'a Equipe também recebe o campo');
+    const outra = (await chamar('GET', `/empresas/${e2}/mia/resumo`, su)).corpo;
+    assert.equal(outra.ultimaRecebidaEm, null, 'outra empresa não interfere');
+    const { ultimaRecebidaEm, ...resto } = await ler();
+    assert.ok(['periodo', 'funil', 'taxas', 'canais', 'usuarios', 'serie', 'acoes'].every((k) => k in resto), 'campos atuais continuam');
+  });
+
   test(`MIA: rotas atuais seguem iguais (empresa e lista sem campo novo) (${modo})`, async (t) => {
     const { chamar, e1, su, ligar } = await preparar(modo, t);
     const antes = JSON.stringify((await chamar('GET', `/empresas/${e1}`, su)).corpo) + JSON.stringify((await chamar('GET', '/empresas', su)).corpo);

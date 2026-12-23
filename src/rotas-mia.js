@@ -94,15 +94,15 @@ export async function rotasMia(c) {
     const p = periodo();
     if (p.erro) return resp(400, { erro: p.erro });
     const base = { de: p.de, ate: p.ate, ...(p.canal ? { canal: p.canal } : {}) };
-    const [funil, canais, usuarios, serie, acoes] = await Promise.all([
+    const [funil, canais, usuarios, serie, acoes, ultimaRecebidaEm] = await Promise.all([
       store.miaFunil(empresaId, base), store.miaCanais(empresaId, base), store.miaUsuarios(empresaId, base),
-      store.miaSerie(empresaId, base), store.miaAcaoContagem(empresaId),
+      store.miaSerie(empresaId, base), store.miaAcaoContagem(empresaId), store.miaUltimaRecebida(empresaId),
     ]);
     return resp(200, {
       periodo: { de: p.de, ate: p.ate }, funil, taxas: taxasDoFunil(funil), canais,
       usuarios: { distintos: usuarios.distintos, novos: usuarios.novos, recorrentes: usuarios.recorrentes,
         ranking: usuarios.ranking.map((u) => ({ contato: contatoMascarado(u.contatoFinal), conversas: u.conversas, mensagens: u.mensagens })) },
-      serie: completarSerie(serie, p.de, p.ate), acoes,
+      serie: completarSerie(serie, p.de, p.ate), acoes, ultimaRecebidaEm: ultimaRecebidaEm ?? null,
     });
   }
 

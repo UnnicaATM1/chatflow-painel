@@ -41,6 +41,10 @@ Um nó **Requisição HTTP** no fim do fluxo (ao concluir, desistir ou reclamar)
 - Pedido de exclusão: aba MIA > **Apagar dados de um contato** (Gestor ou ADM), ou `POST .../mia/contatos/apagar {"contato":"+55..."}`.
 - Excluir a empresa apaga a MIA junto. O ambiente de teste não recebe dados da MIA ao espelhar a produção.
 
+## Quando chegaram os últimos dados
+
+`GET /empresas/{id}/mia/resumo` devolve também `ultimaRecebidaEm`: texto ISO com a atualização mais recente entre todas as conversas da empresa, ou `null` se não houver nenhuma. Ela não depende do período nem do canal escolhidos, e reenviar o mesmo id avança a data. Quem já vê o resumo vê o campo, inclusive a Equipe. A tela mostra "Últimos dados recebidos em DD/MM/AAAA HH:MM" ao lado de "Última atualização", que é só quando o painel foi buscar. Sem data, o texto some. Com data e nenhuma conversa no período, a tela diz "Nenhuma conversa neste período."
+
 ## Quem vê o quê
 
 | Camada | Pode |
