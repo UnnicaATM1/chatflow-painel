@@ -100,7 +100,9 @@ const HARNESS = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><
       }
       if (rota === 'buscar') {
         const pg = corpo.pagina;
-        if (cfg.modoBusca === 'limite3' && pg === 3) { const e = new Error('Muitas buscas seguidas. Tente de novo em alguns minutos.'); e.status = 503; return erro(e); }
+        if (cfg.modoBusca === 'vazia') return ok({ pagina: pg, proxima: null, contatos: 0, recebidas: 0, criadas: 0, atualizadas: 0 });
+        if (cfg.modoBusca === 'falha') return erro(new Error('Falha de rede na busca (falsa)'));
+        if (cfg.modoBusca === 'limite' || (cfg.modoBusca === 'limite3' && pg === 3)) { const e = new Error('Muitas buscas seguidas. Tente de novo em alguns minutos.'); e.status = 503; return erro(e); }
         return ok({ pagina: pg, proxima: cfg.modoBusca === 'curta' ? null : pg + 1, contatos: 20, recebidas: 20, criadas: 2, atualizadas: 1 });
       }
       if (rota === 'palavras') return ok({ palavras: [] });
@@ -201,6 +203,23 @@ const verdade = (v, msg) => { if (!v) throw new Error(msg); };
 const semMarcaAntiga = (t) => verdade(!/nico\s*chat/i.test(t), 'a tela mostra o nome do produto antigo; a marca é ChatFlow');
 const HORA_INICIAL = '23/12/2026 13:00';
 
+const avancarMinutos = (min) => js('window.__relogio.avancar(' + min + ' * 60000)');
+async function abrirAutomatica(idade, modoBusca = 'curta') {
+  const ultimaHaMin = idade === null ? {} : { A: idade };
+  await paginaNova({ resumo: { A: window_resumo(5, { ultimaRecebidaEm: null }) }, cfg: { buscaLigada: true, ultimaHaMin, modoBusca } });
+  await js('window.__montar("A")');
+  await esperar(x => x.includes('Última atualização: ' + HORA_INICIAL), 'carga inicial da atualização automática');
+  igual(await contar('A'), 1, 'uma leitura na abertura');
+  igual(await rotaN('A', 'buscar'), 0, 'sem busca na abertura');
+}
+
+async function conferirRodada(esperado, contexto) {
+  await esperar(x => x.includes('Última atualização: 23/12/2026 13:20'), contexto + ': atualização aos 20 min');
+  // Descarta só o resumo da abertura. Conferir a ordem também evita aceitar busca anterior à releitura.
+  const ordem = await js('window.__cfg.chamadas.filter(c => c.empresa === "A" && ["resumo", "buscar"].includes(c.rota)).slice(1).map(c => c.rota).join(",")');
+  igual(ordem, esperado, contexto + ': sequência de leituras e buscas');
+}
+
 // ---------- casos ----------
 const casos = [
   { n: 1, nome: 'botão Atualizar refaz a busca e muda a hora', async rodar() {
@@ -295,25 +314,40 @@ const casos = [
     verdade(t.includes('Ainda não chegaram conversas'), 'sem data e total zero: deveria manter "Ainda não chegaram conversas"');
     verdade(!t.includes('Nenhuma conversa neste período.'), 'sem data e total zero: não deveria dizer "Nenhuma conversa neste período."');
   } },
-  { n: 7, nome: 'atualização automática aos 20 min só busca se a última conversa recebida tiver 20 min ou mais', requer: 'Buscando conversas', async rodar() {
-    // recente: só recarrega os números
-    await paginaNova({ resumo: { A: window_resumo(5) }, cfg: { buscaLigada: true, ultimaHaMin: { A: -10 } } }); // última conversa às 13:10: no minuto 20 (13:20) tem só 10 min
-    await js('window.__montar("A")');
-    await esperar((x) => x.includes('Última atualização: ' + HORA_INICIAL), 'primeira carga (recente)');
-    const b0 = await rotaN('A', 'buscar'); const r0 = await contar('A');
-    await js('window.__relogio.avancar(21 * 60 * 1000)');
-    await esperar((x) => x.includes('Última atualização: 23/12/2026 13:20'), 'recarga automática (recente)');
-    igual(await rotaN('A', 'buscar'), b0, 'última conversa recente: a atualização automática não pode buscar na plataforma');
-    igual(await contar('A'), r0 + 1, 'a recarga dos números aconteceu');
-    // antiga (2 h): busca e depois recarrega
-    await paginaNova({ resumo: { A: window_resumo(5) }, cfg: { buscaLigada: true, ultimaHaMin: { A: 120 } } });
-    await js('window.__montar("A")');
-    await esperar((x) => x.includes('Última atualização: ' + HORA_INICIAL), 'primeira carga (antiga)');
-    const b1 = await rotaN('A', 'buscar'); const r1 = await contar('A');
-    await js('window.__relogio.avancar(21 * 60 * 1000)');
-    await esperar((x) => x.includes('Última atualização: 23/12/2026 13:20'), 'recarga automática (antiga)');
-    igual(await rotaN('A', 'buscar'), b1 + 1, 'última conversa com 20 min ou mais: busca uma vez na plataforma');
-    igual(await contar('A'), r1 + 1, 'e recarrega os números depois da busca');
+  { n: 7, nome: 'automática relê o resumo e só busca se a data estiver vencida', requer: 'Buscando conversas', async rodar() {
+    await abrirAutomatica(-10); // às 13:20 o resumo informa dados de 13:10
+    await avancarMinutos(20);
+    await conferirRodada('resumo', 'data recente');
+
+    await abrirAutomatica(120);
+    await avancarMinutos(20);
+    await conferirRodada('resumo,buscar,resumo', 'data antiga');
+  } },
+  { n: '7b', nome: 'outra tela atualizou desde a abertura: a releitura recente evita a busca', requer: 'Buscando conversas', async rodar() {
+    await abrirAutomatica(120);
+    await avancarMinutos(10);
+    await js('window.__cfg.ultimaHaMin.A = -10'); // outra tela recebeu dados às 13:10
+    await avancarMinutos(10);
+    await conferirRodada('resumo', 'data antiga na abertura e recente na releitura');
+  } },
+  { n: '7c', nome: 'data nula na releitura exige busca na plataforma', requer: 'Buscando conversas', async rodar() {
+    await abrirAutomatica(null);
+    await avancarMinutos(20);
+    await conferirRodada('resumo,buscar,resumo', 'sem data');
+  } },
+  { n: '7d', nome: 'busca vazia, falha de rede ou 503: só tenta de novo após 20 minutos', requer: 'Buscando conversas', async rodar() {
+    for (const modo of ['vazia', 'falha', 'limite']) {
+      await abrirAutomatica(120, modo); // a resposta não muda a data de recebimento
+      await avancarMinutos(20);
+      await conferirRodada('resumo,buscar,resumo', modo);
+      let anterior = 0;
+      for (const minuto of [1, 5, 19, 20]) {
+        await avancarMinutos(minuto - anterior);
+        anterior = minuto;
+        if (minuto === 20) await esperar(async () => (await rotaN('A', 'buscar')) >= 2, modo + ': nova tentativa aos 20 min');
+        igual(await rotaN('A', 'buscar'), minuto === 20 ? 2 : 1, modo + ': total de buscas após ' + minuto + ' min');
+      }
+    }
   } },
   { n: 8, nome: 'clique sempre busca; botão desabilitado durante a busca e por 60 s, com "Atualizado agora"', requer: 'Atualizado agora', async rodar() {
     await paginaNova({ resumo: { A: window_resumo(5) }, cfg: { buscaLigada: true, ultimaHaMin: { A: 5 }, atrasoBusca: 400 } });
@@ -369,7 +403,7 @@ async function principal() {
   for (const c of casos) {
     const t0 = Date.now();
     if (c.requer && !fonteMia.includes(c.requer)) {
-      console.log('  [PULADO] caso ' + c.n + ' - ' + c.nome + '\n           AVISO: esta tela ainda não tem o texto "' + c.requer + '" (depende da branch mia-ultima-tela, TASK-023). Caso NÃO verificado.');
+      console.log('  [PULADO] caso ' + c.n + ' - ' + c.nome + '\n           AVISO: esta tela ainda não tem o texto "' + c.requer + '". Caso NÃO verificado.');
       res.push('pulado'); continue;
     }
     try {
