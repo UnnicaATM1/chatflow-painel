@@ -91,7 +91,8 @@ function valorDe(p, bruto) {
     const v = typeof bruto === 'string' ? semAcento(bruto) : '';
     return v === 'sim' || v === 'nao' ? v : null;
   }
-  if (typeof bruto !== 'string' && typeof bruto !== 'number') return null;
+  // Número vale como texto (a IA às vezes não põe aspas). De 1e21 em diante viraria "1e+21" e esconderia os dígitos.
+  if (typeof bruto !== 'string' && !(typeof bruto === 'number' && Math.abs(bruto) < 1e21)) return null;
   if (p.tipo === 'opcoes') {
     const igual = p.opcoes.find((o) => minusculo(o) === minusculo(bruto));
     if (igual !== undefined) return igual;

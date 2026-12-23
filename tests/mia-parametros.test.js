@@ -201,3 +201,10 @@ test('descarta e-mail e oito ou mais dígitos, inclusive após o limite de corte
     }
   }
 });
+
+test('texto curto: número finito vira texto; 8 dígitos ou mais e outros tipos são ignorados', () => {
+  const texto = [{ id: 'p1', nome: 'Pessoas', pergunta: 'Quantas pessoas?', tipo: 'texto', opcoes: [], ativo: true }];
+  const ler1 = (json) => lerRespostas(`{"p1":${json}}`, texto);
+  for (const [json, valor] of [['123', '123'], ['0', '0'], ['-1.5', '-1.5']]) assert.deepEqual(ler1(json), { respostas: { p1: valor }, ignoradas: 0 }, json);
+  for (const json of ['12345678', '5511987654321', '1e21', '1e999', 'true', 'false', 'null', '{}', '[1]']) assert.deepEqual(ler1(json), { respostas: {}, ignoradas: 1 }, json);
+});
