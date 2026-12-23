@@ -403,7 +403,7 @@
     var sm = useState(''), msg = sm[0], setMsg = sm[1];
     function enviar(metodo, corpo) {
       api(p.token, metodo, base, corpo).then(function () { setMsg(''); setEditando(false); setConfCancelar(false); p.aoMudar(corpo && corpo.data ? corpo.data : null, corpo && corpo.horario ? corpo.horario : null); })
-        .catch(function (e) { setMsg(e.status === 409 ? 'A mesa não está livre nessa data e horário, ou não comporta essas pessoas. Escolha outro horário ou mude de mesa na aba Reservas.' : e.message); });
+        .catch(function (e) { setMsg(e.status === 409 ? 'A mesa não está livre nessa data e horário, ou não comporta essas pessoas. Escolha outro horário ou mude de mesa na aba Workspace.' : e.message); });
     }
     return h('div', { className: 'k1-stack' },
       h('div', { className: 'k1-row' },
@@ -595,7 +595,7 @@
     var plural = lista.length > 1;
     return 'Não dá para remover ' + oQue + ': há reserva' + (plural ? 's' : '') + ' ativa' + (plural ? 's' : '')
       + (lista.length ? ' (' + lista.map(function (x) { return '#' + (x && typeof x === 'object' ? x.id : x); }).join(', ') + ')' : '')
-      + '. Cancele ' + (plural ? 'essas reservas' : 'a reserva') + ' na aba Reservas e tente de novo.';
+      + '. Cancele ' + (plural ? 'essas reservas' : 'a reserva') + ' na aba Workspace e tente de novo.';
   }
 
   // Uma linha que descreve o local da mesa (até 150 caracteres). Aparece no mapa, na reserva e na consulta de disponibilidade.
