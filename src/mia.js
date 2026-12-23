@@ -26,6 +26,7 @@ export function nivelMia(papel) {
 const ACOES = Object.freeze({
   ligar: ['adm'],
   enviar: ['adm', 'gestor', 'ingestao'],
+  buscar: ['adm', 'gestor'],
   ver: ['adm', 'gestor', 'equipe'],
   conversas: ['adm', 'gestor'],
   acoes: ['adm', 'gestor'],

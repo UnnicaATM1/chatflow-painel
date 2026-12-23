@@ -347,6 +347,10 @@ export function criarContexto(opcoes = {}) {
   return {
     store, plat, tokens,
     armazenamento: opcoes.armazenamento || null, // Backblaze B2 (src/armazenamento-b2.js); sem ele o envio de arquivo responde 503
+    // Busca de conversas da MIA (src/mia-busca.js). CHATFLOW_CONVERSAS_CHAVES: JSON { "<id da empresa>": "<chave do canal>" }, segredo.
+    conversasChaves: opcoes.conversasChaves || null,
+    conversasBase: opcoes.conversasBase || null, // só para teste: endereço da plataforma falsa
+    conversasBuscar: opcoes.conversasBuscar || ((url, o) => fetch(url, o)),
     mailer: opcoes.mailer || mailerNulo(), // entrega de convite e redefinição (src/mailer.js); o padrão não envia nada
     frameAncestors: fontesDeFrame(opcoes.frameAncestors), // CHATFLOW_FRAME_ANCESTORS: quem pode embutir o painel em iFrame
     versao: versaoDe(opcoes.versao), // gravada no build (Worker) ou calculada ao iniciar (Node): GET /api/versao
