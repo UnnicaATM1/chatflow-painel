@@ -16,7 +16,7 @@ Cobertura do ponta a ponta: busca duas vezes não duplica; outra empresa sem cha
 
 ## Revisão de segurança
 
-Confirmado: só GET, `redirect: error`, chave só no cabeçalho, erros com mensagem fixa, base fixa em https (parâmetro de base só por `criarContexto`, nunca por variável de ambiente), `buscaLigada` expõe só sim ou não, chave por empresa isolada.
+Confirmado: só GET, `redirect: manual`, chave só no cabeçalho, erros com mensagem fixa, base fixa em https (parâmetro de base só por `criarContexto`, nunca por variável de ambiente), `buscaLigada` expõe só sim ou não, chave por empresa isolada.
 
 Corrigido a pedido nosso pelo T002: limite de leituras por contato (3), orçamento de 80 chamadas por página, prazo total de 25 s, teto de 10 páginas, base só https (ou http local).
 
@@ -33,3 +33,11 @@ Corrigido a pedido nosso pelo T002: limite de leituras por contato (3), orçamen
 - Só Chrome do Windows.
 - Suíte completa: não rodada por mim, por pedido do T00 (a máquina está sem memória). A suíte do T004 e a do T00 cobrem.
 - A varredura não prova fluxo indireto por aliases nem valores reais.
+
+## Atualização final (revisão do T004)
+
+- **Defeito achado na revisão final:** o motor da Cloudflare recusa `redirect: 'error'` (TypeError em `new Request` e em `fetch`); toda busca real daria 502. O módulo passou a `redirect: 'manual'` (`d23d93f`). Os testes anteriores usavam o fetch do Node, que aceita o valor, e por isso não pegaram.
+- **Prova nova dentro do motor:** `tests/mia-busca-miniflare.test.js` (`267ca02`, 4 de 4): resposta normal, 302 sem seguir e sem chave no erro, Authorization só na base esperada, e regressão que falha com `redirect: error`.
+- **Varredura:** `a1aa0d6` exige `redirect: manual`; mutações error, follow e campo ausente falham. T004 rodou o arquivo completo: 16 de 16 (`084c633`).
+- **Limite por empresa no servidor:** implementado pelo T004 (2 minutos entre inícios da página 1, 503); o ponta a ponta usa relógio falso e tem teste do limite (`bb570c5`).
+- **Ainda sem verificar:** chamada real à plataforma (aguarda a chave do João) e staging autenticado.

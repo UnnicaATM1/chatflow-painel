@@ -154,8 +154,9 @@ test('MIA | tela sem segredo e com teto de 10 páginas por busca', () => {
 function telaComTempos() {
   let fonte = codigo(tela).replace(/(\d)_(?=\d)/g, '$1')
     .replace(/\b20\s*\*\s*60\s*\*\s*1000\b/g, '1200000')
+    .replace(/\b2\s*\*\s*60\s*\*\s*1000\b/g, '120000')
     .replace(/\b60\s*\*\s*1000\b/g, '60000');
-  for (const [, nome, ms] of fonte.matchAll(/\b(?:const|var|let)\s+(\w+)\s*=\s*(60000|1200000)\s*;/g)) {
+  for (const [, nome, ms] of fonte.matchAll(/\b(?:const|var|let)\s+(\w+)\s*=\s*(60000|120000|1200000)\s*;/g)) {
     fonte = fonte.replace(new RegExp('\\b' + nome + '\\b', 'g'), ms);
   }
   return fonte;
@@ -177,7 +178,7 @@ test('MIA | busca automática verifica a idade de ultimaRecebidaEm', () => {
     tela + ' deve comparar a idade de ultimaRecebidaEm com 20 minutos (>= para buscar ou < para evitar a busca)');
 });
 
-test('MIA | botão bloqueado durante a busca e por 60 segundos depois', () => {
+test('MIA | botão bloqueado durante a busca e por 2 minutos depois', () => {
   const fonte = telaComTempos();
   const botao = chamadas(fonte, /\bh\s*\(\s*(?=K\.Button\b)/g)
     .find(args => /['"]Atualizado agora['"]/.test(args));
@@ -187,9 +188,9 @@ test('MIA | botão bloqueado durante a busca e por 60 segundos depois', () => {
     tela + ' deve desabilitar o botão enquanto busca');
   assert.ok(/\|\|/.test(desabilitado) && /\b\w*(?:espera|pausa|bloque|intervalo|cooldown|recente|atualizadoAgora|aguard|trava)\w*\b/i.test(desabilitado),
     tela + ' deve manter o botão desabilitado após a busca');
-  assert.ok(chamadas(fonte, /\bsetTimeout\s*\(/g).some(args => /,\s*60000\s*$/.test(args))
-    || /Date\.now\(\)\s*\+\s*60000\b/.test(fonte),
-    tela + ' precisa de um bloqueio de 60 segundos após a busca');
+  assert.ok(chamadas(fonte, /\bsetTimeout\s*\(/g).some(args => /,\s*120000\s*$/.test(args))
+    || /Date\.now\(\)\s*\+\s*120000\b/.test(fonte),
+    tela + ' precisa de um bloqueio de 2 minutos após a busca');
 });
 
 test('MIA | 503 interrompe a paginação da busca', () => {
