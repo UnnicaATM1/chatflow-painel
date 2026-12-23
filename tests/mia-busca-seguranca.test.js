@@ -56,14 +56,14 @@ function chamadas(fonte, padrao) {
   });
 }
 
-test('MIA | plataforma usa somente GET, redirect error e Authorization Bearer', () => {
+test('MIA | plataforma usa somente GET, redirect manual e Authorization Bearer', () => {
   const fonte = codigo(modulo);
   assert.ok(!/\b(?:POST|PUT|PATCH|DELETE)\b/.test(fonte), 'Método de escrita no módulo');
   assert.ok(!/\bmethod["']?\s*:\s*(?!\s*['"]GET['"]\s*[,}])/.test(fonte), 'method diferente de GET');
   const leituras = chamadas(fonte, /\b(?:buscar|fetch)\s*\(/g);
   assert.ok(leituras.length, 'Nenhuma chamada buscar/fetch encontrada');
   for (const args of leituras) {
-    for (const [campo, valor] of [['method', 'GET'], ['redirect', 'error']]) {
+    for (const [campo, valor] of [['method', 'GET'], ['redirect', 'manual']]) {
       const propriedades = [...args.matchAll(new RegExp('["\\x27]?\\b' + campo + '["\\x27]?\\s*:\\s*([^,}]+)', 'g'))];
       assert.ok(propriedades.length === 1 && ['"' + valor + '"', "'" + valor + "'"].includes(propriedades[0][1].trim()),
         'Cada leitura precisa de ' + campo + ' literal igual a ' + valor);
