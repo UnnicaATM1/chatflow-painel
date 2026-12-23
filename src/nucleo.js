@@ -351,6 +351,7 @@ export function criarContexto(opcoes = {}) {
     conversasChaves: opcoes.conversasChaves || null,
     conversasBase: opcoes.conversasBase || null, // só para teste: endereço da plataforma falsa
     conversasBuscar: opcoes.conversasBuscar || ((url, o) => fetch(url, o)),
+    inicioBuscaMia: new Map(), // empresa -> início da última busca; em memória, vale só nesta instância
     mailer: opcoes.mailer || mailerNulo(), // entrega de convite e redefinição (src/mailer.js); o padrão não envia nada
     frameAncestors: fontesDeFrame(opcoes.frameAncestors), // CHATFLOW_FRAME_ANCESTORS: quem pode embutir o painel em iFrame
     versao: versaoDe(opcoes.versao), // gravada no build (Worker) ou calculada ao iniciar (Node): GET /api/versao

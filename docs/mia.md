@@ -25,11 +25,14 @@ Só o João configura o segredo `CHATFLOW_CONVERSAS_CHAVES` em cada ambiente. O 
 | 409 | A busca de conversas ainda não está ligada nesta empresa. |
 | 502 | O ChatFlow recusou a chave desta empresa. |
 | 503 | Muitas buscas seguidas. Tente de novo em alguns minutos. |
+| 503 | Esta empresa acabou de ser atualizada. Tente de novo em 2 minutos. |
 | 502 | Não foi possível buscar as conversas agora. Inclui indisponibilidade ou espera superior a 10 segundos por chamada ou a 25 segundos na página. |
 
 A tela segue `proxima` até receber `null` ou completar 10 páginas de 20 contatos. Com 20 contatos na página 10, a resposta indica `proxima: 11` para a tela avisar que pode haver mais contatos. A rota rejeita a página 11 com HTTP 400 sem consultar a plataforma. São até 200 contatos por busca, com até 5 leituras simultâneas. A ordem da lista não é garantida. Uma nova busca começa na primeira página. A cota padrão é de 1.000 chamadas por hora. Uma busca cheia usa cerca de 210 chamadas e pode usar mais se houver várias páginas de mensagens. Em caso de 503, a tela interrompe a busca e recarrega os dados já gravados.
 
 Para contatos com interação nas últimas 24 horas, a leitura começa à meia-noite de ontem no fuso da empresa. Cada dia com fala do cliente gera uma conversa por contato. Comandos como `#one` não contam. Repetir a busca atualiza o mesmo ID por contato e dia. A MIA conta palavras sem guardar o texto original. A busca **não classifica o desfecho**. Registra `em_andamento`, sem motivo nem resumo.
+
+A rota recusa a página 1 a menos de 2 minutos do último início de busca da mesma empresa, mesmo que a anterior tenha falhado. As páginas 2 a 10 e as outras empresas não entram no limite. O controle fica na memória e vale por instância do Worker: é uma proteção parcial, porque outra instância ou um reinício não conhece a busca anterior.
 
 Com a busca ligada, o clique em **Atualizar** do ADM ou Gestor consulta o canal mesmo com dados recentes. O botão fica desabilitado durante a busca. Depois, mostra **Atualizado agora** e permanece desabilitado por 60 segundos, inclusive em caso de erro.
 
