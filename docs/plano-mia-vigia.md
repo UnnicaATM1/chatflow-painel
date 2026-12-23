@@ -50,3 +50,10 @@ Bloco "Leitura automática das conversas": ligado/desligado, "Começa às", "Ter
 ## Fora desta entrega
 
 Fluxo no ChatFlow (T00). A busca direta (`/mia/buscar`) e o Vigia não podem ficar ligados na mesma empresa, porque contam em dobro: com o Vigia ativo, `/mia/buscar` responde 409.
+
+## Revisão 1 (lacunas apontadas pelo T003)
+
+1. Repetir o `fim` da mesma rodada já concluída com `ok: true`: 200, sem mudar nada. Rodada desconhecida ou substituída: 409.
+2. `ultimaLeituraEm` é o instante em que chegou o `fim` com sucesso. O `desde` da rodada seguinte usa o `ate` da rodada concluída.
+3. Só uma alteração real da configuração limpa a `proximaEm` guardada. `PUT` idêntico não muda nada e não audita.
+4. Desligado, mesmo dentro do horário: `proximaEm` é a próxima abertura (às 20h, amanhã às 16h).
