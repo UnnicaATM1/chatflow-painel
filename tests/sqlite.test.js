@@ -430,7 +430,7 @@ test('SQLite: aplica 0002 sobre a versão 1, só uma vez, e reverte uma migraç�
   const db = abrirSql();
   const pasta = dirname(caminho);
   const versao = db.prepare('PRAGMA user_version');
-  assert.equal(versao.get().user_version, 12);
+  assert.equal(versao.get().user_version, 13);
   writeFileSync(join(pasta, '0001_inicial.sql'), 'SELECT 1;');
   writeFileSync(join(pasta, '0002_reserva_mesa_nula.sql'), 'SELECT 1;');
   writeFileSync(join(pasta, '0003_usuarios.sql'), 'SELECT 1;');
@@ -443,16 +443,17 @@ test('SQLite: aplica 0002 sobre a versão 1, só uma vez, e reverte uma migraç�
   writeFileSync(join(pasta, '0010_mia.sql'), 'SELECT 1;');
   writeFileSync(join(pasta, '0011_mia_apagados.sql'), 'SELECT 1;');
   writeFileSync(join(pasta, '0012_mia_parametros.sql'), 'SELECT 1;');
-  writeFileSync(join(pasta, '0013_prova.sql'), "CREATE TABLE prova (nome TEXT); INSERT INTO prova VALUES ('uma vez');");
+  writeFileSync(join(pasta, '0013_mia_vigia.sql'), 'SELECT 1;');
+  writeFileSync(join(pasta, '0014_prova.sql'), "CREATE TABLE prova (nome TEXT); INSERT INTO prova VALUES ('uma vez');");
   aplicarMigracoesSqlite(db, pasta);
   aplicarMigracoesSqlite(db, pasta);
-  assert.equal(versao.get().user_version, 13);
+  assert.equal(versao.get().user_version, 14);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM prova').get().n, 1);
   assert.equal(db.prepare('SELECT nome FROM empresas WHERE id = ?').get(empresa.id).nome, empresa.nome);
 
-  writeFileSync(join(pasta, '0014_falha.sql'), "INSERT INTO prova VALUES ('rollback'); INSERT INTO inexistente VALUES (1);");
-  assert.throws(() => aplicarMigracoesSqlite(db, pasta), /Falha na migração SQLite 0014_falha\.sql/);
-  assert.equal(versao.get().user_version, 13);
+  writeFileSync(join(pasta, '0015_falha.sql'), "INSERT INTO prova VALUES ('rollback'); INSERT INTO inexistente VALUES (1);");
+  assert.throws(() => aplicarMigracoesSqlite(db, pasta), /Falha na migração SQLite 0015_falha\.sql/);
+  assert.equal(versao.get().user_version, 14);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM prova').get().n, 1);
 });
 
