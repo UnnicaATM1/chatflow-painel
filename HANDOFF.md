@@ -32,11 +32,14 @@ Regras deste bloco, sempre seguir:
 
 MIA (feature 008) publicada em produção em 22/12/2026: versão 0.3.1, commit `6fa849b`, migrações 0009 e 0010 aplicadas no D1 `chatflow-prod`. O ADM liga por empresa em Configuração > Recursos desta empresa. A Park Foz (`empresa_1`) já está com a MIA ligada.
 Envio das conversas montado em RASCUNHO no canal `f321777`: fluxo `f321777s5285977` "MIA - Enviar conversa ao painel" e tarefa de IA `f321777at1068143`. Testado em 23/12/2026 com contato falso: 5 envios aceitos em produção, desfecho e motivo certos, sem reenvio quando não há mensagem nova. Não publicado nem ligado ao fluxo de conversa `f321777s5215545`.
+Aba MIA com botão "Atualizar", "Última atualização" com data e hora e nova busca a cada 20 minutos com a tela aberta: no staging, falta produção. Conferido no Chrome com dados falsos; 433 testes passaram.
 Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. Passaram os 432 testes JS. Aba MIA não conferida com login real de ADM em produção. Rust e Postgres não têm a MIA (Postgres responde 501). Guia: `docs/mia.md`.
 
 ## ✅ Pendências ativas
 
 - [ ] MIA (008): com o ok do João, publicar `f321777s5285977` e ligá-lo em `f321777s5215545`: gravar `mia_inicio` na entrada e seguir para ele depois do bloco do agente `f321777n453400733` (hoje encerra por 24 h de inatividade). Depois, conferir um encerramento real por inatividade e uma falha do painel (não testados).
+- [ ] MIA (008): o João quer os dados a cada 20 minutos. Proposto baixar `idle_minutes` do bloco do agente de 1440 para 20 junto com a publicação; efeito: depois de 20 min parado, a conversa sai do agente e hoje precisa de `#one`/`#park` para voltar. Aguarda o ok.
+- [ ] MIA (008): publicar em produção o botão "Atualizar" (subir a versão, ex. 0.3.2), só com pedido do João.
 - [ ] MIA (008): apagar de `chatflow-prod` as 5 conversas de teste da `empresa_1` (`conversa_id` começa com `f321777u1120603767-`), com o ok do João.
 - [ ] MIA (008): o João confere a aba com login de ADM e revisa as 6 premissas em `_reversa_forward/008-mia-modo-inteligente-analise/questions.md`.
 - [ ] MIA fase 2: Postgres (precisa liberar `db/postgres/migrations/**`), leitura automática da API do NicoChat, classificação por IA, exportação.

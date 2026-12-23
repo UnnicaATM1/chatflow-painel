@@ -36,6 +36,7 @@
   var DESFECHOS = { concluiu: 'Concluiu', desistiu: 'Desistiu', reclamou: 'Reclamou', em_andamento: 'Em andamento' };
   var CANAIS = { whatsapp: 'WhatsApp', instagram: 'Instagram', messenger: 'Messenger', web: 'Site', outro: 'Outro' };
   var PERIODOS = [['7 dias', 7], ['30 dias', 30], ['90 dias', 90]];
+  var INTERVALO_MS = 20 * 60 * 1000; // a aba aberta busca os números de novo a cada 20 minutos
   var rotuloCanal = function (c) { return CANAIS[c] || c; };
 
   function dois(n) { return String(n).padStart(2, '0'); }
@@ -151,7 +152,7 @@
       p.api(p.token, 'GET', caminho(p.empresa, 'conversas', { de: p.de, ate: p.ate, canal: p.canal, desfecho: filtro, pagina: pagina }))
         .then(function (x) { if (vivo) setR(x); }).catch(function () { if (vivo) setR({ total: 0, itens: [], porPagina: 50 }); });
       return function () { vivo = false; };
-    }, [p.empresa, p.token, p.de, p.ate, p.canal, filtro, pagina]);
+    }, [p.empresa, p.token, p.de, p.ate, p.canal, filtro, pagina, p.versao]);
     var paginas = r ? Math.max(1, Math.ceil(r.total / r.porPagina)) : 1;
     return h('section', { className: 'painel k1-stack' },
       h('div', { className: 'k1-row' }, h('h2', { style: { margin: 0 } }, 'Histórico das conversas'),
@@ -199,22 +200,36 @@
     var sm = useState(''), erro = sm[0], setErro = sm[1];
     var sv = useState(0), versao = sv[0], setVersao = sv[1];
     var smo = useState(''), motivoSel = smo[0], setMotivoSel = smo[1];
+    var sa = useState(null), atualizadoEm = sa[0], setAtualizadoEm = sa[1];
+    var sc = useState(false), carregando = sc[0], setCarregando = sc[1];
     var iv = intervalo(dias);
+    var filtros = dias + '|' + canal;
+    function atualizar() { setVersao(function (v) { return v + 1; }); }
+    // Só busca com a aba do navegador visível; ao voltar para ela, busca na hora se os números já passaram do prazo.
+    useEffect(function () {
+      if (!atualizadoEm) return undefined;
+      function seVencido() { if (!document.hidden && Date.now() - atualizadoEm.getTime() >= INTERVALO_MS) atualizar(); }
+      var relogio = setInterval(seVencido, 60 * 1000);
+      document.addEventListener('visibilitychange', seVencido);
+      return function () { clearInterval(relogio); document.removeEventListener('visibilitychange', seVencido); };
+    }, [atualizadoEm]);
     useEffect(function () {
       var vivo = true;
       var par = { de: iv.de, ate: iv.ate, canal: canal };
-      setErro('');
+      setErro(''); setCarregando(true);
       Promise.all([
         p.api(p.token, 'GET', caminho(p.empresa, 'resumo', par)),
         p.api(p.token, 'GET', caminho(p.empresa, 'palavras', par)),
         p.api(p.token, 'GET', caminho(p.empresa, 'motivos', { tipo: 'desistiu', de: iv.de, ate: iv.ate })),
         p.api(p.token, 'GET', caminho(p.empresa, 'motivos', { tipo: 'reclamou', de: iv.de, ate: iv.ate })),
-      ]).then(function (r) { if (vivo) setDados({ resumo: r[0], palavras: r[1].palavras, desistiu: r[2].motivos, reclamou: r[3].motivos }); })
-        .catch(function (e) { if (vivo) setErro(e.message); });
+      ]).then(function (r) { if (vivo) { setDados({ filtros: filtros, resumo: r[0], palavras: r[1].palavras, desistiu: r[2].motivos, reclamou: r[3].motivos }); setAtualizadoEm(new Date()); setCarregando(false); } })
+        .catch(function (e) { if (vivo) { setErro(e.message); setCarregando(false); } });
       return function () { vivo = false; };
     }, [p.empresa, p.token, dias, canal, versao]);
     var gestor = p.nivel !== 'equipe';
-    if (erro) return h('div', { role: 'alert', className: 'erro' }, erro);
+    var botaoAtualizar = h(K.Button, { variant: 'secondary', disabled: carregando, onClick: atualizar }, carregando ? 'Atualizando…' : 'Atualizar');
+    // Falha ao atualizar mantém na tela os números que já estavam certos para este filtro.
+    if (erro && (!dados || dados.filtros !== filtros)) return h('div', { className: 'k1-row' }, h('div', { role: 'alert', className: 'erro' }, erro), botaoAtualizar);
     if (!dados) return h('div', { className: 'rotulo', role: 'status' }, 'Carregando análise…');
     var r = dados.resumo, f = r.funil, t = r.taxas;
     var motivoLista = function (lista, tom) {
@@ -230,7 +245,10 @@
         h(K.Segmented, { items: PERIODOS.map(function (x) { return x[0]; }), value: PERIODOS.filter(function (x) { return x[1] === dias; })[0][0], onChange: function (n) { setDias(PERIODOS.filter(function (x) { return x[0] === n; })[0][1]); } }),
         h('select', { className: 'mia-campo', value: canal, 'aria-label': 'Filtrar por canal', onChange: function (e) { setCanal(e.target.value); } },
           [h('option', { key: '', value: '' }, 'Todos os canais')].concat(Object.keys(CANAIS).map(function (c) { return h('option', { key: c, value: c }, CANAIS[c]); }))),
-        h('span', { className: 'rotulo' }, p.fmt.data(iv.de) + ' a ' + p.fmt.data(iv.ate))),
+        h('span', { className: 'rotulo' }, p.fmt.data(iv.de) + ' a ' + p.fmt.data(iv.ate)),
+        botaoAtualizar,
+        atualizadoEm && h('span', { className: 'rotulo', role: 'status', title: 'Atualiza sozinha a cada 20 minutos com a tela aberta.' }, 'Última atualização: ' + p.fmt.instante(atualizadoEm.toISOString()))),
+      erro && h('div', { role: 'alert', className: 'erro' }, 'Não foi possível atualizar agora: ' + erro),
       f.total === 0 && h(K.EmptyState, null, 'Ainda não chegaram conversas. Os números aparecem aqui assim que o fluxo de atendimento começar a enviar as conversas.'),
       h('div', { className: 'mia-grade' },
         h(Cartao, { valor: f.total, rotulo: 'Conversas' }),
@@ -254,10 +272,10 @@
       h('div', { className: 'mia-duas' },
         h('section', { className: 'painel k1-stack' }, h('h2', null, 'Por que desistiram'), motivoLista(dados.desistiu, 'perigo'), porMotivo(dados.desistiu)),
         h('section', { className: 'painel k1-stack' }, h('h2', null, 'Do que reclamaram'), motivoLista(dados.reclamou, 'perigo'), porMotivo(dados.reclamou))),
-      gestor && h(Acoes, { key: 'a' + motivoSel, empresa: p.empresa, token: p.token, api: p.api, motivo: motivoSel, sugestao: motivoSel ? 'Melhorar: ' + motivoSel : '', aoMudar: function () { setVersao(versao + 1); } }),
+      gestor && h(Acoes, { key: 'a' + motivoSel, empresa: p.empresa, token: p.token, api: p.api, motivo: motivoSel, sugestao: motivoSel ? 'Melhorar: ' + motivoSel : '', aoMudar: atualizar }),
       !gestor && h('section', { className: 'painel' }, h('div', { className: 'rotulo' }, 'Ações de melhoria: ' + r.acoes.abertas + ' abertas, ' + r.acoes.feitas + ' feitas')),
-      gestor && h(Conversas, { empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, de: iv.de, ate: iv.ate, canal: canal }),
-      gestor && h(ApagarContato, { empresa: p.empresa, token: p.token, api: p.api, aoMudar: function () { setVersao(versao + 1); } }));
+      gestor && h(Conversas, { empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, de: iv.de, ate: iv.ate, canal: canal, versao: versao }),
+      gestor && h(ApagarContato, { empresa: p.empresa, token: p.token, api: p.api, aoMudar: atualizar }));
   }
 
   // Props: empresa, token, api(token, metodo, caminho, corpo), fmt (formatos de data), ehAdm, papel.
@@ -275,7 +293,7 @@
     return h('div', { className: 'k1-stack' },
       p.ehAdm && estado.ativo && h(AjustesMia, { empresa: p.empresa, token: p.token, api: p.api, estado: estado, aoMudar: function (novo) { setEstado(novo); } }),
       estado.ativo
-        ? h(Analise, { empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel })
+        ? h(Analise, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel })
         : h(K.EmptyState, null, p.ehAdm ? 'A MIA está desligada nesta empresa. Ligue em Configuração, em "MIA nesta empresa".' : 'A MIA não está liberada para esta empresa.'));
   }
 
