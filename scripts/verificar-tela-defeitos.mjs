@@ -129,6 +129,11 @@ async function digitar(rotuloAria, valor) {
   await js('(() => { const e = document.querySelector("[aria-label=" + JSON.stringify(' + JSON.stringify(rotuloAria) + ') + "]"); if (!e) throw new Error("campo não achado: ' + rotuloAria + '"); e.focus(); e.select && e.select(); return true; })()');
   await cdp('Input.insertText', { text: valor });
 }
+// Define o valor de um campo controlado pelo React (campo de data, por exemplo) e avisa a página.
+const definir = (rotuloAria, valor) => js('(() => { const e = document.querySelector("[aria-label=" + JSON.stringify(' + JSON.stringify(rotuloAria) + ') + "]"); if (!e) throw new Error("campo não achado: ' + rotuloAria + '"); const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), "value").set; set.call(e, ' + JSON.stringify(valor) + '); e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return true; })()');
+// Clica no botão com o rótulo dentro da linha de tabela cujo texto contém o trecho.
+const clicarNaLinha = (trecho, rotulo) => js('(() => { const l = [...document.querySelectorAll("tr")].find((x) => x.innerText.includes(' + JSON.stringify(trecho) + ') && [...x.querySelectorAll("button")].some((b) => b.innerText.trim() === ' + JSON.stringify(rotulo) + ')); if (!l) throw new Error("linha com botão não achada: ' + trecho + ' / ' + rotulo + '"); [...l.querySelectorAll("button")].find((b) => b.innerText.trim() === ' + JSON.stringify(rotulo) + ').click(); return true; })()');
+const linhasCom = (trecho) => js('[...document.querySelectorAll("tr")].filter((x) => x.innerText.includes(' + JSON.stringify(trecho) + ')).map((x) => [...x.querySelectorAll("button")].map((b) => b.innerText.trim()))');
 const valorDe = (rotuloAria) => js('document.querySelector("[aria-label=" + JSON.stringify(' + JSON.stringify(rotuloAria) + ') + "]")?.value ?? null');
 
 // ---------- casos ----------
@@ -136,7 +141,89 @@ const AMANHA = (() => { const d = new Date(Date.now() + 86400000); return d.getF
 export const reservaFalsa = (extra = {}) => ({ data: AMANHA, horario: '19:00', pessoas: 2, mesaId: 'S1', chave: 'k' + Math.random().toString(36).slice(2), nomeCliente: 'Cliente Falso', contato: '+55 11 90000-0001', ...extra });
 const casos = [];
 export const caso = (n, nome, rodar) => casos.push({ n, nome, rodar });
-export const ferramentas = { chamar, usuario, abrir, clicar, existeBotao, digitar, valorDe, esperar, texto, js, igual, verdade, semMarcaAntiga, espera, TOKENS, SENHA_ADMIN, RAIZ, AMANHA };
+export const ferramentas = { definir, clicarNaLinha, linhasCom, chamar, usuario, abrir, clicar, existeBotao, digitar, valorDe, esperar, texto, js, igual, verdade, semMarcaAntiga, espera, TOKENS, SENHA_ADMIN, RAIZ, AMANHA };
+
+
+caso(1, 'avisos citam a aba Workspace, não "Reservas"', async () => {
+  const fonte = readFileSync(join(RAIZ, 'web', 'app.js'), 'utf8');
+  const achados = fonte.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => /aba Reservas/.test(l)).map(([i]) => i);
+  verdade(achados.length === 0, 'web/app.js ainda cita "aba Reservas" nas linhas ' + achados.join(', '));
+  verdade(/na aba Workspace/.test(fonte), 'os avisos deveriam citar a aba Workspace');
+});
+
+caso(2, 'Workspace: "Cancelar" pede confirmação no próprio botão antes de cancelar', async () => {
+  const c = await chamar('POST', '/empresas/loja_a/reservas', { token: TOKENS.chat, corpo: reservaFalsa({ horario: '18:00', nomeCliente: 'Cancelavel Falso', mesaId: 'S2' }) });
+  verdade(c.status === 201, 'não criou a reserva falsa');
+  const id = c.corpo.reservaId;
+  await abrir(TOKENS.integracao, { aba: 'Workspace' });
+  await definir('Data', AMANHA);
+  await esperar((t) => t.includes('Cancelavel Falso'), 'reserva na lista');
+  await clicarNaLinha('Cancelavel Falso', 'Cancelar');
+  await espera(600);
+  const lista = (await chamar('GET', '/empresas/loja_a/reservas?data=' + AMANHA)).corpo;
+  igual(lista.find((r) => r.id === id).status, 'confirmada', 'o primeiro clique em Cancelar já cancelou a reserva');
+  const t = await texto();
+  verdade(/Confirmar cancelamento/.test(t), 'depois do primeiro clique deveria aparecer "Confirmar cancelamento"');
+  await clicarNaLinha('Cancelavel Falso', 'Confirmar cancelamento');
+  await espera(800);
+  igual((await chamar('GET', '/empresas/loja_a/reservas?data=' + AMANHA)).corpo.find((r) => r.id === id).status, 'cancelada', 'o segundo clique deveria cancelar');
+});
+
+caso(3, 'Nova reserva: nome e contato do cliente anterior não ficam no formulário', async () => {
+  await abrir(TOKENS.integracao, { aba: 'Workspace' });
+  await definir('Data da reserva', AMANHA); await definir('Horário da reserva', '20:30');
+  await digitar('Nome do cliente', 'Maria Anterior'); await digitar('Contato do cliente', '+55 11 98888-0002'); await digitar('Observação da reserva', 'aniversário');
+  await clicar('Ver disponibilidade');
+  await esperar((t) => /reservar/.test(t), 'mesas livres');
+  await js('(() => { const b = document.querySelector("button.mesa"); b.click(); return true; })()');
+  await esperar((t) => /reserva confirmada/i.test(t), 'reserva confirmada');
+  igual(await valorDe('Nome do cliente'), '', 'nome do cliente anterior continua no formulário');
+  igual(await valorDe('Contato do cliente'), '', 'contato do cliente anterior continua no formulário');
+  igual(await valorDe('Observação da reserva'), '', 'observação continua no formulário');
+});
+
+caso(4, 'Histórico: "Desfazer" com a mesa ocupada mostra o motivo; reserva excluída não oferece "Desfazer"', async () => {
+  const mk = (extra) => chamar('POST', '/empresas/loja_a/reservas', { token: TOKENS.chat, corpo: reservaFalsa({ ...extra }) });
+  const a = await mk({ horario: '12:00', mesaId: 'S1', nomeCliente: 'Desfaz Um' });
+  await chamar('DELETE', '/empresas/loja_a/reservas/' + a.corpo.reservaId);
+  const b = await mk({ horario: '12:00', mesaId: 'S1', nomeCliente: 'Ocupa Mesa' }); // a mesa foi tomada por outra reserva
+  verdade(b.status === 201, 'não criou a reserva que ocupa a mesa');
+  const e = await mk({ horario: '14:00', mesaId: 'S2', nomeCliente: 'Excluida Falsa' });
+  await chamar('DELETE', '/empresas/loja_a/reservas/' + e.corpo.reservaId);
+  verdade((await chamar('DELETE', '/empresas/loja_a/reservas/' + e.corpo.reservaId + '?definitivo=1')).status === 200, 'não excluiu em definitivo');
+  await abrir(TOKENS.integracao, { aba: 'Histórico' });
+  await esperar((t) => t.includes('#' + a.corpo.reservaId) || t.includes(a.corpo.reservaId), 'histórico carregado');
+  // reserva excluída: nenhuma linha dela oferece Desfazer
+  const doExcluida = await linhasCom(e.corpo.reservaId);
+  verdade(doExcluida.length >= 3, 'as linhas da reserva excluída deveriam estar no histórico');
+  verdade(doExcluida.every((bs) => !bs.includes('Desfazer')), 'reserva excluída ainda oferece "Desfazer": ' + JSON.stringify(doExcluida));
+  // mesa ocupada: o motivo aparece, não "Erro 409"
+  await clicarNaLinha(a.corpo.reservaId + ' · Cancelada', 'Desfazer');
+  const t = await esperar((x) => /Erro 409|ocupad|indispon|já está reservad|não está livre/i.test(x), 'mensagem do desfazer');
+  verdade(!/Erro 409/.test(t), 'mostrou só "Erro 409"');
+  verdade(/ocupad|indispon|reservad|livre/i.test(t), 'a mensagem não explica o motivo');
+});
+
+caso(99, 'exploração (não faz parte da suíte)', async () => {
+  const T = TOKENS;
+  const r1 = await chamar('POST', '/empresas/loja_a/reservas', { token: T.chat, corpo: reservaFalsa() });
+  console.log('criar', r1.status, JSON.stringify(r1.corpo));
+  const id = r1.corpo.reservaId;
+  console.log('cancelar', JSON.stringify(await chamar('DELETE', '/empresas/loja_a/reservas/' + id)));
+  const r2 = await chamar('POST', '/empresas/loja_a/reservas', { token: T.chat, corpo: reservaFalsa() });
+  console.log('criar2', r2.status);
+  const h = await chamar('GET', '/empresas/loja_a/historico');
+  console.log(JSON.stringify(h.corpo.map((e) => [e.seq, e.entidade, e.acao])));
+  const cancel = h.corpo.find((e) => e.acao === 'cancelada');
+  console.log('desfazer', JSON.stringify(await chamar('POST', '/empresas/loja_a/historico/' + cancel.seq + '/desfazer')));
+  const ex = await chamar('POST', '/empresas/loja_a/reservas', { token: T.chat, corpo: reservaFalsa({ horario: '21:00' }) });
+  await chamar('DELETE', '/empresas/loja_a/reservas/' + ex.corpo.reservaId);
+  console.log('excluir', JSON.stringify(await chamar('DELETE', '/empresas/loja_a/reservas/' + ex.corpo.reservaId + '?definitivo=1')));
+  const h2 = await chamar('GET', '/empresas/loja_a/historico');
+  console.log(JSON.stringify(h2.corpo.map((e) => [e.seq, e.entidade, e.entidadeId, e.acao])));
+  const fo = h2.corpo.find((e) => e.acao === 'criada' && e.entidadeId === String(ex.corpo.reservaId));
+  console.log('desfazer da excluida', JSON.stringify(await chamar('POST', '/empresas/loja_a/historico/' + fo.seq + '/desfazer')));
+});
 
 caso(0, 'ponto de partida: o painel abre com dados falsos e mostra a aba Workspace', async () => {
   await abrir(TOKENS.integracao);
