@@ -162,6 +162,11 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     relogio.agora = sp('22 16:00');
     assert.deepEqual(await juntas(), [1, 1]);
     assert.deepEqual(await juntas(), [0, 0]);
+    // A menos de 60 s do fim, a próxima leitura (o fim) não basta como trava.
+    relogio.agora = sp('23 01:59') + 1000;
+    assert.deepEqual(await juntas(), [1, 1]);
+    relogio.agora = sp('23 02:00') + 1000; // a cadeia que levou a vez volta 1 minuto depois e faz a leitura final
+    assert.deepEqual(await juntas(), [1, 1]);
   });
 
   test(`Vigia: ativo desliga a busca direta e avisa a tela (${modo})`, async (t) => {

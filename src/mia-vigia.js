@@ -7,6 +7,9 @@ const MIN = 60000;
 const DIA = 24 * 60 * MIN;
 const TOLERANCIA_MS = 5 * MIN; // a leitura final pode chegar um pouco depois do fim
 const TRAVA_MS = MIN; // chamada mais adiantada que isso é de uma segunda cadeia do fluxo
+// Perto do fim a próxima leitura fica a menos de 60 s e a trava acima não segura. Quem segue a resposta espera ao menos 1 minuto (esperaMin):
+// chamada antes disso depois do início da última rodada também é de outra cadeia. Um pouco menos de 60 s, para nunca parar a cadeia certa.
+const RODADA_RECENTE_MS = 55 * 1000;
 const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export const INTERVALOS = Object.freeze([20, 30, 60]);
@@ -86,7 +89,11 @@ export function horaLocal(ms, fuso) {
 export const esperaMin = (proximaMs, agora) => String(Math.max(1, Math.ceil((proximaMs - agora) / MIN)));
 
 // Já existe outra cadeia do fluxo esperando a próxima leitura?
-export const travada = (guardado, agora) => Boolean(guardado?.proximaEm) && Date.parse(guardado.proximaEm) - agora > TRAVA_MS;
+export function travada(guardado, agora) {
+  if (!guardado?.proximaEm) return false; // nunca rodou ou a configuração mudou: caminho livre
+  if (Date.parse(guardado.proximaEm) - agora > TRAVA_MS) return true;
+  return Boolean(guardado.rodadaAte) && agora - Date.parse(guardado.rodadaAte) < RODADA_RECENTE_MS;
+}
 
 // O que a rodada de agora deve fazer. `guardado` = registro do banco ou null.
 export function planejarRodada(guardado, agora, fuso) {

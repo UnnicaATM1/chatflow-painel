@@ -73,7 +73,7 @@ O fluxo envia `{}`. Somente a chave da empresa pode chamar esta rota e a de fim.
 | `esperaMin` | Minutos inteiros até `proximaEm`, arredondados para cima e enviados como texto, por exemplo `"20"`. O mínimo é `"1"`. O fluxo aguarda esse número de minutos antes da próxima chamada. Se `reagendar` for `false`, o valor é `null`. |
 | `instrucao` | Mesma instrução de análise de `/mia/parametros`. |
 
-1. **Trava de agendamento.** Se a chamada chegar mais de 60 segundos antes do horário guardado, o painel devolve `executar: false` e `reagendar: false`, sem gravar nada. Em chamadas simultâneas, a gravação condicional permite que só uma receba `executar: true`.
+1. **Trava de agendamento.** Se a chamada chegar mais de 60 segundos antes do horário guardado, o painel devolve `executar: false` e `reagendar: false`, sem gravar nada. O mesmo vale para uma chamada a menos de 55 segundos do início da última rodada, para a leitura final não se repetir. Em chamadas simultâneas, a gravação condicional permite que só uma receba `executar: true`.
 2. **Dentro da janela com o Vigia ligado.** O painel libera a execução e calcula a próxima chamada somando o intervalo ao horário atual. Se passar do fechamento, agenda a leitura final para o fechamento. Essa leitura ainda pode começar até 5 minutos depois do fim. A próxima chamada fica para a abertura seguinte.
 3. **Fora da janela ou com o Vigia desligado.** Salvo a tolerância da leitura final com o Vigia ligado, o painel devolve `executar: false`, `reagendar: true` e a próxima abertura em `proximaEm`. Com o Vigia desligado, essa regra vale mesmo dentro do horário. Por exemplo, se a janela diária vai das 16:00 às 02:00 e a chamada chega às 20:00, o fluxo recebe a abertura das 16:00 do dia seguinte.
 

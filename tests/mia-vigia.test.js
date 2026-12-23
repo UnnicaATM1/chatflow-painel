@@ -69,6 +69,12 @@ test('Vigia: trava de 60 segundos', () => {
   assert.equal(travada(em(60000), agora), false);
   assert.equal(travada(em(60001), agora), true);
   assert.equal(travada(em(-3600000), agora), false);
+  // Rodada que acabou de começar: a próxima (o fim) está a menos de 60 s, mas a vez já foi tomada.
+  const comecou = (ms, proximaEm = em(30000).proximaEm) => ({ proximaEm, rodadaAte: new Date(agora - ms).toISOString() });
+  assert.equal(travada(comecou(0), agora), true);
+  assert.equal(travada(comecou(54000), agora), true);
+  assert.equal(travada(comecou(60000), agora), false);
+  assert.equal(travada(comecou(0, null), agora), false); // configuração alterada no meio
 });
 
 test('Vigia: espera em minutos inteiros, para cima', () => {
