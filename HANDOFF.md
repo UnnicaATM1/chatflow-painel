@@ -33,6 +33,7 @@ Regras deste bloco, sempre seguir:
 MIA (feature 008) publicada em produção em 22/12/2026: versão 0.3.1, commit `6fa849b`, migrações 0009 e 0010 aplicadas no D1 `chatflow-prod`. O ADM liga por empresa em Configuração > Recursos desta empresa. A Park Foz (`empresa_1`) já está com a MIA ligada.
 Envio das conversas montado em RASCUNHO no canal `f321777`: fluxo `f321777s5285977` "MIA - Enviar conversa ao painel" e tarefa de IA `f321777at1068143`. Testado em 23/12/2026 com contato falso: 5 envios aceitos em produção, desfecho e motivo certos, sem reenvio quando não há mensagem nova. Não publicado nem ligado ao fluxo de conversa `f321777s5215545`.
 No staging desde 23/12/2026, aba MIA: com a chave cadastrada, "Atualizar" busca as conversas novas na hora (ADM e Gestor) e repete sozinha a cada 20 minutos com a tela aberta. Sem chave, só recarrega os números. Contato apagado não volta na busca (migração `0011_mia_apagados`, só tabela nova). Falta produção e falta provar com conversas reais. Também no staging: correções de tela da TASK-031 e mesa bloqueada identificada no Mapa (TASK-033). 546 testes e 21 casos de tela no Chrome, com dados falsos, passaram.
+Perguntas por empresa no staging (23/12/2026): na aba MIA, ADM e Gestor escrevem até 10 perguntas; o painel entrega o texto pronto ao fluxo e mostra as respostas (migração `0012_mia_parametros`, só tabelas novas). A Equipe deixou de ver controles do Gestor na aba MIA; em produção (0.3.1) esse defeito continua até a próxima publicação.
 Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. Passaram os 432 testes JS. Aba MIA não conferida com login real de ADM em produção. Rust e Postgres não têm a MIA (Postgres responde 501). Guia: `docs/mia.md`.
 
 ## ✅ Pendências ativas
@@ -40,9 +41,10 @@ Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. P
 - [ ] Acesso: a rota de contexto de acesso revela se um e-mail existe. Decidir se responde igual nos dois casos.
 - [ ] LGPD, decisão do João: apagar um contato limpa só a MIA; nome e contato da reserva continuam no Histórico mesmo depois de excluir a reserva, e não há caminho para apagar.
 - [ ] MIA (008): o envio pelo fluxo (`f321777s5285977`, rascunho) volta a ser o caminho principal. Falta ler os parâmetros da empresa, testar no staging e publicar com o ok do João.
-- [ ] MIA (008), em andamento: parâmetros por empresa, o que cada uma quer saber das conversas (`docs/plano-mia-parametros.md`): T002 banco, T004 API e tela, T003 testes e estudo do botão "Atualizar" acionando o fluxo.
+- [ ] MIA (008): fazer o fluxo do ChatFlow ler `GET /mia/parametros` (campo `instrucao`), passar como variável do prompt e enviar `respostas`. Depende do conector nicochat, fora do ar em 23/12/2026. Testar com contato falso no staging.
+- [ ] MIA (008), fase 2: botão "Atualizar" aciona a análise por `send-sub-flow`. Antes, provar com contato falso que o cliente continua com o agente (H1 em `docs/estudo-mia-acionar-analise.md`).
 - [ ] MIA (008): a chave `CHATFLOW_CONVERSAS_CHAVES` NÃO deve ser cadastrada por enquanto. Decisão do João (23/12/2026): quem resume e classifica é a IA do fluxo no ChatFlow. Busca direta e fluxo juntos contam em dobro.
-- [ ] MIA (008): publicar em produção a busca, o botão "Atualizar", a migração 0011 e as correções de tela (subir a versão, ex. 0.3.2), só com pedido do João.
+- [ ] MIA (008): publicar em produção as perguntas por empresa, o botão "Atualizar", as migrações 0011 e 0012 e as correções de tela (subir a versão, ex. 0.3.2), só com pedido do João.
 - [ ] MIA (008): apagar de `chatflow-prod` as 5 conversas de teste da `empresa_1` (`conversa_id` começa com `f321777u1120603767-`), com o ok do João.
 - [ ] MIA (008): o João confere a aba com login de ADM e revisa as 6 premissas em `_reversa_forward/008-mia-modo-inteligente-analise/questions.md`.
 - [ ] MIA fase 2: Postgres (precisa liberar `db/postgres/migrations/**`), leitura automática da API do NicoChat, classificação por IA, exportação.
