@@ -1120,6 +1120,7 @@
   // MIA (feature 008): tela opcional em web/mia.js. A ponte entrega a api() e o formatador de datas da empresa.
   function Mia(p) {
     var fmt = R.useContext(Formato);
+    if (!p.papel) return h('div', { className: 'rotulo', role: 'status' }, 'Carregando…'); // sem o papel, a tela mostraria à Equipe o que é do Gestor
     return h(window.ChatFlowMia.Tela, { empresa: p.empresa, token: p.token, api: api, fmt: fmt, ehAdm: p.ehAdm, papel: p.papel });
   }
 
@@ -1955,7 +1956,7 @@
           sessaoUsuario && h(MinhaConta, { token: token }),
           h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')),
         h(FormatosEmpresa, { key: empresa, empresa: empresa, token: token },
-          h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeExcluir: Boolean(papelEu) && papelEu !== 'equipe', podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoMiaMudar: function (ativo) { setMiaPorEmpresa(function (m) { var n = Object.assign({}, m); n[empresa] = ativo; return n; }); }, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })))));
+          h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeExcluir: Boolean(papelEu) && papelEu !== 'equipe', podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, papel: papelEu, aoMiaMudar: function (ativo) { setMiaPorEmpresa(function (m) { var n = Object.assign({}, m); n[empresa] = ativo; return n; }); }, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })))));
   }
 
   ReactDOM.createRoot(document.getElementById('root')).render(h(App));
