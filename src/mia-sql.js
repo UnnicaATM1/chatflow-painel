@@ -37,7 +37,16 @@ export function operacoesMiaSql({ obter, listar, gravar, lote }) {
     },
 
     // conversas: já validadas e com `contatoHash` e `contatoFinal` no lugar do contato bruto. Reenviar a mesma id atualiza.
-    async miaIngerir(empresa, conversas, agoraIso) {
+    async miaIngerir(empresa, todas, agoraIso) {
+      // Contato apagado: ignora a conversa iniciada antes ou no instante do pedido (comparação por instante, não por texto).
+      const hashes = [...new Set(todas.map((c) => c.contatoHash))];
+      const apagados = new Map();
+      if (hashes.length) {
+        for (const l of await listar(`SELECT contato_hash, apagado_em FROM mia_apagados WHERE empresa_id = ?
+          AND contato_hash IN (${hashes.map(() => '?').join(', ')})`, empresa, ...hashes)) apagados.set(l.contato_hash, Date.parse(l.apagado_em));
+      }
+      const conversas = todas.filter((c) => !(apagados.has(c.contatoHash) && Date.parse(c.inicio) <= apagados.get(c.contatoHash)));
+      if (!conversas.length) return { criadas: 0, atualizadas: 0 };
       const ids = conversas.map((c) => c.id);
       const existentes = new Set((await listar(`SELECT conversa_id FROM mia_conversas WHERE empresa_id = ?
         AND conversa_id IN (${ids.map(() => '?').join(', ')})`, empresa, ...ids)).map((l) => l.conversa_id));
@@ -63,7 +72,9 @@ export function operacoesMiaSql({ obter, listar, gravar, lote }) {
     },
 
     // Apaga até `maximo` conversas mais velhas que o dia limite (retenção). Devolve quantas.
-    async miaRetencaoAplicar(empresa, diaLimite, maximo = LIMITES.retencaoPorChamada) {
+    async miaRetencaoAplicar(empresa, diaLimite, maximo = LIMITES.retencaoPorChamada, agoraIso = new Date().toISOString()) {
+      await gravar('DELETE FROM mia_apagados WHERE empresa_id = ? AND apagado_em < ?', empresa,
+        new Date(Date.parse(agoraIso) - LIMITES.apagadosDias * 86400000).toISOString());
       const velhas = `SELECT conversa_id FROM mia_conversas WHERE empresa_id = ? AND dia < ? ORDER BY dia, conversa_id LIMIT ?`;
       const r = await lote([
         [`DELETE FROM mia_termos WHERE empresa_id = ? AND conversa_id IN (${velhas})`, empresa, empresa, diaLimite, maximo],
@@ -71,11 +82,14 @@ export function operacoesMiaSql({ obter, listar, gravar, lote }) {
       ]);
       return r[1];
     },
-    async miaContatoApagar(empresa, contatoHash) {
+    // Apaga e registra o pedido na mesma transação, mesmo sem conversa. Apagar de novo avança apagado_em.
+    async miaContatoApagar(empresa, contatoHash, agoraIso = new Date().toISOString()) {
       const dele = 'SELECT conversa_id FROM mia_conversas WHERE empresa_id = ? AND contato_hash = ?';
       const r = await lote([
         [`DELETE FROM mia_termos WHERE empresa_id = ? AND conversa_id IN (${dele})`, empresa, empresa, contatoHash],
         ['DELETE FROM mia_conversas WHERE empresa_id = ? AND contato_hash = ?', empresa, contatoHash],
+        [`INSERT INTO mia_apagados (empresa_id, contato_hash, apagado_em) VALUES (?, ?, ?)
+          ON CONFLICT (empresa_id, contato_hash) DO UPDATE SET apagado_em = excluded.apagado_em`, empresa, contatoHash, agoraIso],
       ]);
       return r[1];
     },

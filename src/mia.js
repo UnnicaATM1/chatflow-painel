@@ -11,7 +11,7 @@ export const LIMITES = Object.freeze({
   termosPorConversa: 30, termosEnviados: 50, termoMin: 3, termoMax: 40, textosMax: 20, textoMax: 2000, contagemMax: 1000,
   periodoMaxDias: 365, periodoPadraoDias: 30, retencaoMin: 30, retencaoMax: 730, retencaoPadrao: 180,
   descricaoAcaoMax: 500, responsavelMax: 80, paginaConversas: 50, rankingUsuarios: 10, palavrasPadrao: 30, palavrasMax: 100,
-  retencaoPorChamada: 500,
+  retencaoPorChamada: 500, apagadosDias: 40,
 });
 
 // ---------- níveis de acesso (a MIA tem a sua tabela: não mexe em src/permissoes.js nem em permissoes.rs) ----------

@@ -11,6 +11,7 @@ export function criarMiaMemoria() {
   const acessos = new Map(); // empresa -> { ativo, retencaoDias, salt, liberadoEm, liberadoPor }
   const conversas = new Map(); // empresa -> Map(id -> conversa { ..., contatoHash, contatoFinal, termos: Map })
   const acoes = new Map(); // empresa -> Map(id -> ação)
+  const apagados = new Map(); // empresa -> Map(contatoHash -> instante (ms) do pedido de apagar)
   const daEmpresa = (mapa, empresa) => { if (!mapa.has(empresa)) mapa.set(empresa, new Map()); return mapa.get(empresa); };
 
   const filtrar = (empresa, { de, ate, canal, desfecho, motivo }) => [...(conversas.get(empresa)?.values() ?? [])].filter((c) =>
@@ -30,9 +31,12 @@ export function criarMiaMemoria() {
 
     async miaIngerir(empresa, lote, agoraIso) {
       const mapa = daEmpresa(conversas, empresa);
+      const pedidos = apagados.get(empresa);
       let criadas = 0;
       let atualizadas = 0;
       for (const c of lote) {
+        // Contato apagado: ignora a conversa iniciada antes ou no instante do pedido (por instante, não por texto).
+        if (pedidos?.has(c.contatoHash) && Date.parse(c.inicio) <= pedidos.get(c.contatoHash)) continue;
         if (mapa.has(c.id)) atualizadas += 1; else criadas += 1;
         mapa.set(c.id, { id: c.id, canal: c.canal, inicio: c.inicio, fim: c.fim, dia: c.dia, mensagens: c.mensagens, desfecho: c.desfecho,
           motivo: c.motivo, resumo: c.resumo, contatoHash: c.contatoHash, contatoFinal: c.contatoFinal, atualizadaEm: agoraIso,
@@ -40,14 +44,20 @@ export function criarMiaMemoria() {
       }
       return { criadas, atualizadas };
     },
-    async miaRetencaoAplicar(empresa, diaLimite, max = LIMITES.retencaoPorChamada) {
+    async miaRetencaoAplicar(empresa, diaLimite, max = LIMITES.retencaoPorChamada, agoraIso = new Date().toISOString()) {
+      const pedidos = apagados.get(empresa);
+      if (pedidos) {
+        const corte = Date.parse(agoraIso) - LIMITES.apagadosDias * 86400000;
+        for (const [hash, em] of pedidos) if (em < corte) pedidos.delete(hash);
+      }
       const mapa = conversas.get(empresa);
       if (!mapa) return 0;
       const velhas = [...mapa.values()].filter((c) => c.dia < diaLimite).sort((a, b) => cmp(a.dia, b.dia) || cmp(a.id, b.id)).slice(0, max);
       for (const c of velhas) mapa.delete(c.id);
       return velhas.length;
     },
-    async miaContatoApagar(empresa, contatoHash) {
+    async miaContatoApagar(empresa, contatoHash, agoraIso = new Date().toISOString()) {
+      daEmpresa(apagados, empresa).set(contatoHash, Date.parse(agoraIso));
       const mapa = conversas.get(empresa);
       if (!mapa) return 0;
       const dele = [...mapa.values()].filter((c) => c.contatoHash === contatoHash);
@@ -137,6 +147,6 @@ export function criarMiaMemoria() {
   };
 
   // Mesmo efeito do ON DELETE CASCADE dos bancos SQL: a MIA some junto com a empresa.
-  const miaEmpresaExcluir = (empresa) => { acessos.delete(empresa); conversas.delete(empresa); acoes.delete(empresa); };
+  const miaEmpresaExcluir = (empresa) => { acessos.delete(empresa); conversas.delete(empresa); acoes.delete(empresa); apagados.delete(empresa); };
   return { ops, miaEmpresaExcluir };
 }
