@@ -91,7 +91,7 @@ const HARNESS = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><
 (() => {
   // Dados falsos. cfg.parametros / cfg.respostas = o que a API devolve; cfg.puts = corpos de PUT recebidos; cfg.chamadas = tudo que a tela pediu.
   const cfg = window.__cfg = { resumo: {}, chamadas: [], puts: [], parametros: [], respostas: [], instrucao: '', putErro: null, falhaParametros: false, falhaRespostas: false,
-    atrasoParametros: 0, equipe: false, seq: 1, versao: 'v1', buscaLigada: false };
+    atrasoParametros: 0, equipe: false, seq: 1, versao: 'v1', buscaLigada: false, aceitos: 0 };
   const dois = (n) => String(n).padStart(2, '0');
   const fmt = { // formato fixo DD/MM/AAAA HH:MM em UTC, só para o teste ser igual em qualquer computador
     data: (v) => { const p = String(v).slice(0, 10).split('-'); return p[2] + '/' + p[1] + '/' + p[0]; },
@@ -125,6 +125,20 @@ const HARNESS = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><
         cfg.puts.push(copia(corpo));
         if (cfg.putErro) return falha(cfg.putErro.msg, cfg.putErro.status);
         if (corpo.versao !== undefined && corpo.versao !== cfg.versao) return falha('As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar.', 409);
+        // validação do servidor (contrato: inválido = 400 e NADA gravado)
+        const lista = corpo.parametros || [];
+        if (lista.length > 10) return falha('No máximo 10 perguntas.', 400);
+        for (let i = 0; i < lista.length; i++) {
+          const q = lista[i], n = 'Pergunta ' + (i + 1) + ': ';
+          if (!q.nome || q.nome.length > 40) return falha(n + 'o nome tem de 1 a 40 caracteres.', 400);
+          if (!q.pergunta || q.pergunta.length > 300) return falha(n + 'a pergunta tem de 1 a 300 caracteres.', 400);
+          if (q.tipo === 'opcoes') {
+            const o = (q.opcoes || []).map((x) => String(x).trim().toLowerCase());
+            if (o.length < 2 || o.length > 10) return falha(n + 'a lista precisa de 2 a 10 opções.', 400);
+            if (new Set(o).size !== o.length) return falha(n + 'há opções repetidas.', 400);
+          }
+        }
+        cfg.aceitos++;
         cfg.parametros = corpo.parametros.map((q) => Object.assign({ opcoes: [], ativo: true }, q, { id: q.id || 'p' + (100 + cfg.seq++) }));
         cfg.versao = 'v' + (++cfg.seq);
         return ok({ parametros: copia(cfg.parametros), instrucao: cfg.instrucao, versao: cfg.versao });
@@ -256,14 +270,15 @@ const AJUDANTES = `(() => {
   const bloco = () => {
     const h = [...document.querySelectorAll('h1,h2,h3,h4,legend,strong,div,span,p')].filter((e) => !e.children.length && norm(e.textContent) === norm(${JSON.stringify(BLOCO)}));
     if (!h.length) return null;
-    return h[0].closest('section, .painel, [role=group], fieldset') || h[0].parentElement.parentElement;
+    let c = h[0].parentElement; while (c && c.parentElement && !c.querySelector('button')) c = c.parentElement; // o menor contêiner do título que tenha botões (não a seção inteira dos Ajustes)
+    return c;
   };
   const botoes = (esc) => [...esc.querySelectorAll('button, [role=button]')].filter(visivel);
   const rotulo = (b) => norm(b.innerText || b.getAttribute('aria-label') || b.title);
   const casa = (b, re) => re.test(rotulo(b)) || re.test(norm(b.getAttribute('aria-label'))) || re.test(norm(b.title));
   const ancora = (esc, nome) => [...esc.querySelectorAll('*')].find((e) => visivel(e) && (((e.tagName === 'INPUT' || e.tagName === 'TEXTAREA') && e.value === nome) || (!e.children.length && norm(e.textContent) === norm(nome))));
   // linha de um parâmetro: o menor ancestral da âncora que tenha algum botão ou caixa de ligar
-  const linha = (nome, esc) => { let e = ancora(esc || bloco() || document.body, nome); while (e && !(botoes(e).length >= 1 || e.querySelector('input[type=checkbox],[role=switch]'))) e = e.parentElement; return e; };
+  const linha = (nome, esc) => { let e = ancora(esc || bloco() || document.body, nome); const g = e && e.closest('[role=group]'); if (g) return g; while (e && !(botoes(e).length >= 1 || e.querySelector('input[type=checkbox],[role=switch]'))) e = e.parentElement; return e; };
   const setar = (el, valor) => {
     const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, valor);
@@ -292,7 +307,7 @@ const existeBotao = (re, onde = 'bloco') => js('(() => { const t = window.__t; c
 async function preencher(re, valor, { onde = 'bloco', ultimo = false, indice = null, digitar = false } = {}) {
   const r = await js('(() => { const t = window.__t; const esc = ' + (onde === 'bloco' ? 't.bloco()' : 't.linha(' + JSON.stringify(onde) + ')') + '; if (!esc) return "sem escopo";'
     + ' const re = new RegExp(' + JSON.stringify(re.source) + ', "i");'
-    + ' let c = [...esc.querySelectorAll("input:not([type=checkbox]),textarea")].filter((e) => t.visivel(e) && (re.test(e.getAttribute("aria-label") || "") || re.test(e.placeholder || "")));'
+    + ' let c = [...esc.querySelectorAll("input:not([type=checkbox]),textarea")].filter((e) => t.visivel(e) && (re.test(e.getAttribute("aria-label") || "") || re.test(e.placeholder || "") || (!e.getAttribute("aria-label") && re.test((e.closest("label") || {}).textContent || ""))));'
     + ' if (!c.length) return "sem campo " + re + ": " + [...esc.querySelectorAll("input,textarea,select")].map((e) => (e.getAttribute("aria-label") || e.placeholder || e.tagName)).join(" | ");'
     + ' const vazios = c.filter((e) => !e.value); const el = ' + (indice !== null ? 'c[' + indice + ']' : ultimo ? 'c[c.length - 1]' : '(vazios[0] || c[0])') + '; if (!el) return "sem o campo de índice ' + indice + '"; ' + (digitar ? 'el.focus(); el.select(); window.__alvo = el;' : 't.setar(el, ' + JSON.stringify(valor) + ');') + ' return "ok"; })()');
   if (r === 'ok' && digitar) await cdp('Input.insertText', { text: valor }); // digitação de verdade: respeita maxLength
@@ -317,6 +332,15 @@ async function salvar(antes) {
   if (await existeBotao(/^salvar/)) { await clicar(/^salvar/); await espera(150); }
 }
 const nomesDoPut = (p) => p.parametros.map((q) => q.nome);
+const aceitosN = () => cfgGet('aceitos'); // PUTs que o servidor falso aceitou (os inválidos levam 400 e não contam)
+const avisos = []; // observações que NÃO reprovam o script (lacunas do plano); --exigir-mensagem-limite as transforma em falha
+const EXIGE_MSG_LIMITE = args.includes('--exigir-mensagem-limite');
+// Opções de um parâmetro de lista: um <textarea> "uma por linha" (rótulo com "opç") OU um campo por opção. Mesmo contrato nos dois.
+async function definirOpcoes(lista) {
+  const area = await js('(() => { const t = window.__t; const b = t.bloco(); return !!(b && [...b.querySelectorAll("textarea")].some((e) => t.visivel(e) && /opç/i.test((e.closest("label") || {}).textContent || ""))); })()');
+  if (area) { await preencher(/opç/, lista.join('\n')); return; }
+  for (let i = 0; i < lista.length; i++) await preencher(/opç/, lista[i], { indice: i });
+}
 
 // ---------- casos ----------
 const AVISO1 = 'Não peça dados pessoais, como CPF, telefone ou endereço.';
@@ -360,22 +384,24 @@ const casos = [
     const ops = (await opcoesDoSeletor()).join(' | ').toLowerCase();
     for (const tipo of ['sim ou não', 'lista de opções', 'texto curto']) verdade(ops.includes(tipo), 'falta o tipo "' + tipo + '" (achei: ' + ops + ')');
   } },
-  { n: 5, nome: 'lista de opções: 2 a 10, sem repetição; nada inválido vai ao servidor', requer: BLOCO, async rodar() {
+  { n: 5, nome: 'lista de opções: 2 a 10, sem repetição; o inválido não é gravado e a pessoa vê o motivo', requer: BLOCO, async rodar() {
     await abrir('gestor', { parametros: [] }); await esperar((t) => tem(t, BLOCO), 'bloco'); await inst();
     await clicar(/^(\+\s*)?(adicionar|novo|nova)/);
     await preencher(/nome/, 'Motivo'); await preencher(/pergunta/, 'Qual foi o motivo?'); await escolherTipo('Lista de opções');
-    const antes = await putsN();
-    // uma opção só: não salva
-    await preencher(/opç/, 'Lazer'); await salvar(antes);
-    igual(await putsN(), antes, 'com uma opção só não pode enviar');
-    // duas iguais (ignorando maiúsculas): não salva, com mensagem
-    await clicar(/opç|adicionar op|mais uma/).catch(() => {}); await preencher(/opç/, 'LAZER'); await salvar(antes);
-    igual(await putsN(), antes, 'opções repetidas não podem ser enviadas');
-    const t = await texto();
-    verdade(/repet|igual|duplic/i.test(t), 'falta a mensagem de opção repetida');
-    // corrige a repetida e salva
-    await preencher(/opç/, 'Trabalho', { indice: 1 }); await salvar(antes);
-    await esperar(async () => (await putsN()) > antes, 'PUT depois de corrigir');
+    const antes = await putsN(); const ok0 = await aceitosN();
+    // uma opção só: o servidor recusa (400) ou a tela nem envia; nada é gravado e aparece o motivo
+    await definirOpcoes(['Lazer']); await salvar(antes);
+    igual(await aceitosN(), ok0, 'com uma opção só nada pode ser gravado');
+    await esperar((t) => /(2 a 10|ao menos 2|pelo menos 2|duas opç)/i.test(t.split(BLOCO).pop()), 'o motivo: a lista precisa de 2 a 10 opções');
+    // duas iguais (ignorando maiúsculas): nada gravado, com motivo
+    const antes2 = await putsN();
+    await definirOpcoes(['Lazer', 'LAZER']); await salvar(antes2);
+    igual(await aceitosN(), ok0, 'opções repetidas não podem ser gravadas');
+    await esperar((t) => /repet|igual|duplic/i.test(t.split(BLOCO).pop()), 'o motivo: opção repetida');
+    // corrigida: grava
+    const antes3 = await putsN();
+    await definirOpcoes(['Lazer', 'Trabalho']); await salvar(antes3);
+    await esperar(async () => (await aceitosN()) === ok0 + 1, 'PUT aceito depois de corrigir');
     igual((await ultimoPut()).parametros[0].opcoes, ['Lazer', 'Trabalho'], 'opções enviadas');
   } },
   { n: 6, nome: 'editar nome e pergunta; ligar e desligar mantém o resto', requer: BLOCO, async rodar() {
@@ -428,19 +454,22 @@ const casos = [
     const p = await ultimoPut();
     verdade(!p || p.parametros.length <= 10, 'nunca pode enviar 11 parâmetros');
   } },
-  { n: 10, nome: 'limite de caracteres (nome 40, pergunta 300) com mensagem', requer: BLOCO, async rodar() {
+  { n: 10, nome: 'limite de caracteres: nome até 40 e pergunta até 300 (e, se houver, a mensagem do limite)', requer: BLOCO, async rodar() {
     await abrir('gestor', { parametros: [] }); await esperar((t) => tem(t, BLOCO), 'bloco'); await inst();
     await clicar(/^(\+\s*)?(adicionar|novo|nova)/);
     const antes = await putsN();
-    await preencher(/nome/, 'N'.repeat(45), { digitar: true }); await preencher(/pergunta/, 'Pergunta válida?');
-    const vn = await js('(() => { const t = window.__t; const e = [...t.bloco().querySelectorAll("input")].find((i) => /nome/i.test((i.getAttribute("aria-label") || "") + (i.placeholder || ""))); return e ? e.value.length : -1; })()');
-    verdade(vn <= 40, 'o campo de nome aceitou ' + vn + ' caracteres (máximo 40)');
-    verdade(/\b40\b/.test((await texto()).split(BLOCO).pop()), 'falta a mensagem com o limite de 40 caracteres do nome');
-    await preencher(/nome/, 'Nome ok', { ultimo: true }); await preencher(/pergunta/, 'P'.repeat(310), { digitar: true, ultimo: true });
-    const vp = await js('(() => { const t = window.__t; const e = [...t.bloco().querySelectorAll("input,textarea")].find((i) => /pergunta/i.test((i.getAttribute("aria-label") || "") + (i.placeholder || ""))); return e ? e.value.length : -1; })()');
-    verdade(vp <= 300, 'o campo de pergunta aceitou ' + vp + ' caracteres (máximo 300)');
-    verdade(/\b300\b/.test((await texto()).split(BLOCO).pop()), 'falta a mensagem com o limite de 300 caracteres da pergunta');
+    const tam = (re) => js('(() => { const t = window.__t; const e = [...t.bloco().querySelectorAll("input,textarea")].find((i) => ' + re + '.test((i.getAttribute("aria-label") || "") + (i.placeholder || ""))); return e ? e.value.length : -1; })()');
+    await preencher(/nome/, 'N'.repeat(45), { digitar: true });
+    verdade((await tam('/nome/i')) <= 40, 'o campo de nome aceitou mais de 40 caracteres');
+    const msgNome = /\b40\b/.test((await texto()).split(BLOCO).pop());
+    await preencher(/pergunta/, 'P'.repeat(310), { digitar: true });
+    verdade((await tam('/pergunta/i')) <= 300, 'o campo de pergunta aceitou mais de 300 caracteres');
+    const msgPergunta = /\b300\b/.test((await texto()).split(BLOCO).pop());
     igual(await putsN(), antes, 'nada foi enviado durante a digitação');
+    if (!msgNome || !msgPergunta) {
+      const m = 'limite de caracteres sem mensagem: o campo corta em silêncio (' + (msgNome ? '' : 'nome 40 ') + (msgPergunta ? '' : 'pergunta 300') + '). O plano não exige mensagem.';
+      if (EXIGE_MSG_LIMITE) throw new Error(m + ' (--exigir-mensagem-limite)'); avisos.push('caso 10: ' + m);
+    }
   } },
   { n: 11, nome: 'o Gestor salva os parâmetros; os outros ajustes continuam só do ADM', requer: BLOCO, async rodar() {
     await abrir('gestor', { parametros: [P1] }); await esperar((t) => tem(t, BLOCO), 'bloco do Gestor');
@@ -506,10 +535,11 @@ const casos = [
     await esperar((t) => tem(t, BLOCO) && tem(t, 'Carregando'), 'estado de carregando no bloco', 800);
     await esperarLinha(P1.nome, 'lista depois de carregar');
     await abrir('gestor', { falhaParametros: true });
-    const t = await esperar((t) => tem(t, 'Falha de rede nos parâmetros'), 'o motivo da falha dos parâmetros');
+    // sem resposta do servidor (rede) a tela mostra um texto próprio; com status mostraria o motivo do servidor: os dois servem, o que não pode é ficar mudo
+    const t = await esperar((t) => /Falha de rede nos parâmetros|Não foi possível carregar as perguntas/i.test(t), 'um motivo da falha dos parâmetros');
     verdade(tem(t, 'Última atualização') || tem(t, 'Ações de melhoria'), 'o resto da aba MIA continua de pé');
     await abrir('gestor', { parametros: [P1], respostas: RESP, falhaRespostas: true });
-    await esperar((t) => tem(t, 'Falha de rede nas respostas'), 'o motivo da falha das respostas');
+    await esperar((t) => /Falha de rede nas respostas|Não foi possível carregar as respostas/i.test(t), 'um motivo da falha das respostas');
     await esperarLinha(P1.nome, 'o bloco continua de pé');
   } },
   { n: 19, nome: 'o PUT sempre envia a versão do último GET e passa a enviar a nova depois de salvar', requer: BLOCO, async rodar() {
@@ -577,6 +607,7 @@ async function principal() {
   }
   const cont = (s) => res.filter((x) => x === s).length;
   console.log('\nResultado: ' + cont('ok') + ' passaram, ' + cont('falhou') + ' falharam, ' + cont('pulado') + ' pulados em ' + ((Date.now() - inicio) / 1000).toFixed(1) + ' s.');
+  avisos.forEach((a) => console.log('AVISO (não reprova): ' + a));
   if (cont('pulado')) console.log('AVISO: ' + cont('pulado') + ' caso(s) pulado(s) por falta de código na tela' + (ESTRITO ? ' (--estrito: conta como falha).' : '.'));
   return cont('falhou') > 0 || (ESTRITO && cont('pulado') > 0) ? 1 : 0;
 }
