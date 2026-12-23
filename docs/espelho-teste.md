@@ -2,13 +2,18 @@
 
 O João executa este procedimento no próprio terminal. O script lê `chatflow-prod` e destina a cópia a `chatflow-staging`. A gravação substitui dados existentes no teste e encerra as sessões do acesso por workspace. Consulte o [plano de homologação](plano-ambiente-teste.md).
 
-**Situação da TASK-011** — Os 16 testes locais passaram com SQLite em memória e um dublê do Wrangler. A execução remota segue pendente. A instalação local do Wrangler 4 atual pode falhar na etapa de localização do executável, pois o pacote não exporta o caminho que o script tenta resolver. A revisão também apontou limites na validação da conta e na busca de dados em texto livre. [Manifesto do Wrangler](https://github.com/cloudflare/workers-sdk/blob/main/packages/wrangler/package.json)
+**Situação da TASK-011** — Passaram 21 testes locais com SQLite e Wrangler simulado. Na TASK-011, a verificação com `--version` confirmou o Wrangler 4.177.0 via `npm exec`. Na TASK-030, o teste local conferiu a resolução pelo diretório `node_modules/.bin` no PATH. A execução remota continua pendente.
 
 ## Comandos
 
 Use o Node.js 24 e o Wrangler autenticado na conta correta. Execute na raiz do projeto com o `wrangler.jsonc` revisado. Para uma gravação, escolha um período sem alterações no teste e guarde o ponto de recuperação descrito abaixo.
 
 ```powershell
+# Use fontes independentes. Não copie uma variável para a outra.
+# Referência confirmada pelo responsável pelo projeto.
+$env:CHATFLOW_CLOUDFLARE_ACCOUNT_ID_ESPERADO = "<ID esperado de 32 caracteres hexadecimais>"
+# Conta ativa conferida no painel Cloudflare.
+$env:CLOUDFLARE_ACCOUNT_ID = "<ID de 32 caracteres hexadecimais>"
 # 1. Dry-run padrão. Mostra as contagens previstas e as atuais do teste.
 node scripts/espelhar-para-teste.mjs --destino chatflow-staging
 
@@ -19,6 +24,12 @@ node scripts/espelhar-para-teste.mjs --destino chatflow-staging --gravar
 # Confira o dry-run no mesmo modo antes de gravar.
 node scripts/espelhar-para-teste.mjs --destino chatflow-staging --completo
 node scripts/espelhar-para-teste.mjs --destino chatflow-staging --gravar --completo
+```
+
+Se o Wrangler não estiver instalado local ou globalmente, use o comando abaixo na etapa 1. O npm pode baixar o pacote e incluir `node_modules/.bin` no PATH. O script lê o campo `bin` do manifesto do Wrangler ao lado de `.bin`. Mesmo sem `--gravar`, este comando acessa os bancos remotos.
+
+```powershell
+npm exec --package=wrangler@4.177.0 -- node scripts/espelhar-para-teste.mjs --destino chatflow-staging
 ```
 
 O dry-run exporta a origem para um arquivo temporário local e executa consultas de migrações e contagens no teste. A gravação do banco exige `--gravar`. O relatório compara as contagens previstas com as do destino antes e depois da importação. O dry-run descreve os efeitos no condicional e deixa a última coluna sem contagem de gravação.
@@ -39,7 +50,14 @@ O relatório conta os itens de conhecimento com referência a anexo. A cópia tr
 
 ## Anonimização e LGPD
 
-Por padrão, o script troca nome, contato e observação nas colunas de reserva e nos campos reconhecidos dentro do JSON do histórico. A troca percorre objetos e listas aninhados. Um evento inválido ou que não seja um objeto JSON interrompe o modo anonimizado antes de gravar. A conferência adicional procura valores originais recolhidos nos campos reconhecidos. Para valores curtos, ela compara o valor inteiro. Dados que só aparecem em outros campos ou em texto livre sem correspondência com os campos reconhecidos podem permanecer. Os dados dos membros e o conteúdo do conhecimento são copiados sem essa revisão.
+Por padrão, o script troca nome, contato e observação nas colunas de reserva e nos campos reconhecidos dentro do JSON do histórico. A troca percorre objetos e listas aninhados. Um evento inválido ou que não seja um objeto JSON interrompe o modo anonimizado antes de gravar.
+
+Antes de gravar, o modo anonimizado faz duas conferências adicionais.
+
+1. **Valores originais.** A busca por trechos de quatro ou mais caracteres ignora caixa, acentos e espaços repetidos. Para valores menores, compara o campo inteiro ou palavras isoladas compostas de letras. Para telefones com pelo menos oito dígitos, procura os últimos nove dígitos (ou os oito disponíveis) nos valores sem pontuação. Assim, mudar a formatação ou acrescentar o código do país pode preservar uma correspondência.
+2. **Texto livre suspeito.** Nos eventos de reserva, o script desconsidera datas ISO e horários ao procurar sequências com aparência de telefone. Também recusa texto em campos de cliente que a substituição não reconhece, como resumo ou mensagem. Se houver indícios, interrompe a operação antes da gravação.
+
+Em caso de recusa, revise o campo indicado e corrija a anonimização antes de repetir a simulação. Nomes comuns podem gerar falsos positivos. Conteúdo fora dos padrões verificados pode permanecer. Os dados dos membros e o conteúdo do conhecimento são copiados sem essa revisão.
 
 `--completo` conserva os dados pessoais de clientes nas tabelas copiadas, incluindo contatos e observações. Use somente se houver finalidade e base legal para o tratamento no ambiente de teste. Restrinja o acesso aos dados e defina por quanto tempo ficam no teste e nos backups. As exclusões da tabela acima e a lacuna do R2 continuam valendo.
 
@@ -47,7 +65,7 @@ Por padrão, o script troca nome, contato e observação nas colunas de reserva 
 
 Passe `--destino chatflow-staging` uma vez, com o nome exato em `env.staging.d1_databases[0].database_name` no `wrangler.jsonc`. A trava recusa nome diferente, espaço a mais, diferença de caixa, destino ausente, destino repetido e argumentos desconhecidos. Produção aceita apenas a exportação. Os comandos para o teste passam `--env staging`.
 
-O script exige `database_id` presentes e distintos e passa o caminho absoluto do `wrangler.jsonc` do projeto a cada comando. Ele usa a conta selecionada pelo Wrangler, então confirme que ela corresponde ao projeto. Se aparecer `RECUSADO`, confira o comando, o arquivo de configuração e a conta antes de repetir o dry-run. Se o destino esperado continuar recusado, envie apenas a mensagem sanitizada ao T002, sem dumps, chaves ou dados pessoais.
+O script exige `database_id` presentes e distintos e passa o caminho absoluto do `wrangler.jsonc` do projeto a cada comando. Antes de chamar o Wrangler, a CLI exige `CLOUDFLARE_ACCOUNT_ID` e compara a conta ativa com todas as referências disponíveis. Sem `account_id` na raiz ou em `env.staging` do arquivo, defina `CHATFLOW_CLOUDFLARE_ACCOUNT_ID_ESPERADO` a partir de uma fonte independente. Os IDs devem ter 32 caracteres hexadecimais e coincidir, ignorando diferenças entre maiúsculas e minúsculas. Se `CF_ACCOUNT_ID` estiver definido, ele também deve coincidir e não serve como referência independente. O script não confirma a titularidade dos bancos. Se aparecer `RECUSADO`, confira o comando, o arquivo de configuração e a conta antes de repetir o dry-run. Se o destino esperado continuar recusado, envie apenas a mensagem sanitizada ao T002, sem dumps, chaves ou dados pessoais.
 
 Se as migrações divergirem, alinhe o esquema de staging pelo procedimento de homologação e repita o dry-run. Se a origem não trouxer o histórico das migrações, o dry-run avisa e a gravação é recusada.
 

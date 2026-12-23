@@ -529,6 +529,7 @@ test('localizarWrangler: resolve via wrangler/package.json e o campo bin, sem in
   }
   // não instalado: mensagem clara
   const vazia = pastaTemp(t);
+  assert.equal(localizarWrangler(vazia, { path: join(a.pasta, 'node_modules', '.bin') }), join(a.pacote, 'bin', 'wrangler.js'));
   writeFileSync(join(vazia, 'package.json'), '{}');
   assert.throws(() => localizarWrangler(vazia, { path: '' }), /npm i -D wrangler.*nada foi executado/);
   // npm global pelo PATH (pasta do executável com node_modules ao lado)
