@@ -12,6 +12,7 @@ export function criarMiaMemoria() {
   const conversas = new Map(); // empresa -> Map(id -> conversa { ..., contatoHash, contatoFinal, termos: Map })
   const acoes = new Map(); // empresa -> Map(id -> ação)
   const parametros = new Map(); // empresa -> { lista: [{ id, nome, pergunta, tipo, opcoes, ativo, criadoEm }], ultimo }
+  const vigias = new Map(); // empresa -> { ativo, inicio, fim, dias, intervaloMin, proximaEm, rodada, rodadaAte, lidoAte, ultimaOkEm }
   const apagados = new Map(); // empresa -> Map(contatoHash -> instante (ms) do pedido de apagar)
   const daEmpresa = (mapa, empresa) => { if (!mapa.has(empresa)) mapa.set(empresa, new Map()); return mapa.get(empresa); };
 
@@ -127,6 +128,33 @@ export function criarMiaMemoria() {
       return saida;
     },
 
+    async miaVigiaObter(empresa) { const v = vigias.get(empresa); return v ? { ...v, dias: [...v.dias] } : null; },
+    async miaVigiaSalvar(empresa, { ativo, inicio, fim, dias, intervaloMin }) {
+      const antes = vigias.get(empresa);
+      vigias.set(empresa, { rodada: null, rodadaAte: null, lidoAte: null, ultimaOkEm: null, ...antes,
+        ativo: Boolean(ativo), inicio, fim, dias: [...dias], intervaloMin, proximaEm: null, controle: (antes?.controle ?? 0) + 1 });
+      return ops.miaVigiaObter(empresa);
+    },
+    async miaVigiaReservar(empresa, { controle, proximaEm, rodada = null, rodadaAte = null }) {
+      let v = vigias.get(empresa);
+      if ((v?.controle ?? 0) !== controle) return false;
+      if (!v) {
+        v = { ativo: false, inicio: '16:00', fim: '02:00', dias: [1, 2, 3, 4, 5, 6, 7], intervaloMin: 20, controle: 0, proximaEm: null,
+          rodada: null, rodadaAte: null, lidoAte: null, ultimaOkEm: null };
+        vigias.set(empresa, v);
+      }
+      v.proximaEm = proximaEm;
+      if (rodada) { v.rodada = rodada; v.rodadaAte = rodadaAte; }
+      v.controle += 1;
+      return true;
+    },
+    async miaVigiaConcluir(empresa, { rodada, ok, em }) {
+      const v = vigias.get(empresa);
+      if (!rodada || !v || v.rodada !== rodada) return false;
+      if (ok && v.lidoAte !== v.rodadaAte) { v.lidoAte = v.rodadaAte; v.ultimaOkEm = em; }
+      return true;
+    },
+
     async miaFunil(empresa, periodo) {
       const n = { concluiu: 0, desistiu: 0, reclamou: 0, em_andamento: 0 };
       for (const c of filtrar(empresa, periodo)) n[c.desfecho] += 1;
@@ -202,6 +230,6 @@ export function criarMiaMemoria() {
   };
 
   // Mesmo efeito do ON DELETE CASCADE dos bancos SQL: a MIA some junto com a empresa.
-  const miaEmpresaExcluir = (empresa) => { acessos.delete(empresa); conversas.delete(empresa); acoes.delete(empresa); apagados.delete(empresa); parametros.delete(empresa); };
+  const miaEmpresaExcluir = (empresa) => { acessos.delete(empresa); conversas.delete(empresa); acoes.delete(empresa); apagados.delete(empresa); parametros.delete(empresa); vigias.delete(empresa); };
   return { ops, miaEmpresaExcluir };
 }
