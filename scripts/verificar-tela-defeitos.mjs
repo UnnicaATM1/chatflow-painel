@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+// Conferência em navegador dos defeitos de tela (TASK-031). Fora do `npm test`.
+//
+//   node scripts/verificar-tela-defeitos.mjs [--so <n>[,<n>...]] [--chrome <caminho>]
+//
+// Sobe o servidor REAL (src/server.js, banco em memória, porta livre) com dados falsos e abre web/app.js real num Chrome
+// sem janela (CDP). Nenhuma rede externa, nenhuma chave real. Sai com 0 se todos os casos passam, 1 se algum falha.
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+const opc = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+const SO = opc('--so') ? new Set(opc('--so').split(',').map(Number)) : null;
+const CHROME = opc('--chrome') || process.env.CHROME_PATH
+  || ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((c) => existsSync(c));
+const LIMITE_TOTAL_MS = 150 * 1000;
+const fim = (cod, msg) => { if (msg) console.error(msg); process.exit(cod); };
+if (!CHROME || !existsSync(CHROME)) fim(2, 'Chrome não encontrado. Informe com --chrome <caminho> ou CHROME_PATH.');
+
+const TOKENS = { chat: 'tok-chat-falso', cliente: 'tok-cliente-falso', integracao: 'tok-adm-falso' };
+const SENHA_ADMIN = 'senha-admin-falsa-123';
+const SENHA = 'senha-forte-123';
+const pasta = mkdtempSync(join(tmpdir(), 'verificar-defeitos-'));
+let servidor = null; let chrome = null; let ws = null; let seqCdp = 0; const pend = new Map(); const excecoes = [];
+let base = '';
+
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+function matar(proc) {
+  if (!proc || proc.exitCode !== null) return;
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' }); // só processos que este script abriu
+  else proc.kill('SIGKILL');
+}
+function limpar() { try { ws && ws.close(); } catch { /* já fechado */ } matar(chrome); matar(servidor); try { rmSync(pasta, { recursive: true, force: true }); } catch { /* o Chrome pode segurar o arquivo */ } }
+const relogioMax = setTimeout(() => { limpar(); fim(1, 'TEMPO ESGOTADO: passou de ' + LIMITE_TOTAL_MS / 1000 + 's.'); }, LIMITE_TOTAL_MS);
+
+const portaLivre = () => new Promise((ok) => { const l = createServer().listen(0, () => { const p = l.address().port; l.close(() => ok(p)); }); });
+
+// ---------- servidor real com dados falsos ----------
+const SEMENTE = [{
+  id: 'loja_a', nome: 'Loja Alfa',
+  ambientes: [{ nome: 'salao', mesas: [{ id: 'S1', capacidade: 4, reservavel: true }, { id: 'S2', capacidade: 4, reservavel: true }] }],
+  agente: { descricao: 'd', personalidade: '', habilidades: '', produtos: '', restricoes: 'r' },
+}];
+async function iniciarServidor() {
+  const arq = join(pasta, 'semente.json'); writeFileSync(arq, JSON.stringify(SEMENTE));
+  const porta = await portaLivre();
+  servidor = spawn(process.execPath, [join(RAIZ, 'src', 'server.js')], { stdio: ['ignore', 'ignore', 'inherit'], env: {
+    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, PORT: String(porta),
+    CHATFLOW_BANCO: 'memoria', CHATFLOW_SEMENTE_ARQUIVO: arq, CHATFLOW_ADMIN_SENHA: SENHA_ADMIN,
+    CHATFLOW_TOKEN_CHAT: TOKENS.chat, CHATFLOW_TOKEN_CLIENTE: TOKENS.cliente, CHATFLOW_TOKEN_INTEGRACAO: TOKENS.integracao,
+  } });
+  base = 'http://127.0.0.1:' + porta;
+  for (let i = 0; i < 200; i++) { try { if ((await fetch(base + '/saude')).status === 200) return; } catch { /* subindo */ } await espera(50); }
+  throw new Error('o servidor não respondeu /saude');
+}
+export async function chamar(metodo, caminho, { token = TOKENS.integracao, corpo } = {}) {
+  const r = await fetch(base + caminho, { method: metodo, headers: { Authorization: 'Bearer ' + token, ...(corpo ? { 'content-type': 'application/json' } : {}) }, body: corpo ? JSON.stringify(corpo) : undefined });
+  let j = null; try { j = await r.json(); } catch { /* sem corpo */ }
+  return { status: r.status, corpo: j };
+}
+async function usuario(nome, papel, empresas) {
+  const email = nome.toLowerCase() + '@teste.com';
+  const c = await chamar('POST', '/usuarios', { corpo: { nome, email, papel, senha: SENHA, empresas } });
+  if (c.status !== 201) throw new Error('não criou o usuário ' + nome + ': ' + JSON.stringify(c.corpo));
+  const l = await fetch(base + '/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, senha: SENHA }) });
+  return (await l.json()).token;
+}
+
+// ---------- Chrome + CDP ----------
+function cdp(metodo, params = {}) { return new Promise((ok, erro) => { const id = ++seqCdp; pend.set(id, { ok, erro }); ws.send(JSON.stringify({ id, method: metodo, params })); }); }
+async function js(expr) {
+  const r = await cdp('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error('erro na página: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
+  return r.result.value;
+}
+async function iniciarChrome() {
+  const perfil = join(pasta, 'perfil');
+  chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + perfil, '--no-first-run', '--no-default-browser-check',
+    '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--window-size=1400,2000', 'about:blank'], { stdio: 'ignore' });
+  const arqPorta = join(perfil, 'DevToolsActivePort');
+  for (let i = 0; i < 100 && !existsSync(arqPorta); i++) await espera(100);
+  if (!existsSync(arqPorta)) throw new Error('o Chrome não abriu a porta de depuração');
+  const porta = readFileSync(arqPorta, 'utf8').split('\n')[0].trim();
+  let alvo = null;
+  for (let i = 0; i < 50 && !alvo; i++) { try { alvo = (await (await fetch('http://127.0.0.1:' + porta + '/json/list')).json()).find((t) => t.type === 'page'); } catch { /* subindo */ } if (!alvo) await espera(100); }
+  if (!alvo) throw new Error('o Chrome não expôs uma página');
+  ws = new WebSocket(alvo.webSocketDebuggerUrl);
+  await new Promise((ok, erro) => { ws.onopen = ok; ws.onerror = () => erro(new Error('falha ao conectar no Chrome')); });
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pend.has(m.id)) { const p = pend.get(m.id); pend.delete(m.id); m.error ? p.erro(new Error(m.error.message)) : p.ok(m.result); }
+    else if (m.method === 'Runtime.exceptionThrown') excecoes.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  };
+  await cdp('Page.enable'); await cdp('Runtime.enable');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1400, height: 2000, deviceScaleFactor: 1, mobile: false });
+}
+
+// ---------- utilitários de teste ----------
+const texto = () => js('document.body.innerText');
+async function esperar(cond, rotulo, ms = 5000) {
+  const ate = Date.now() + ms; let ultimo = '';
+  while (Date.now() < ate) { try { ultimo = await texto(); if (await cond(ultimo)) return ultimo; } catch { /* repete */ } await espera(50); }
+  throw new Error('não apareceu: ' + rotulo + '\n--- texto da tela ---\n' + ultimo.slice(0, 900));
+}
+const igual = (a, b, msg) => { if (a !== b) throw new Error(msg + ' (esperado ' + JSON.stringify(b) + ', veio ' + JSON.stringify(a) + ')'); };
+const verdade = (v, msg) => { if (!v) throw new Error(msg); };
+const semMarcaAntiga = (t) => verdade(!/nico\s*chat/i.test(t), 'a tela mostra o nome do produto antigo; a marca é ChatFlow');
+// Abre o painel já autenticado (token na sessão do navegador, como o painel guarda depois do login).
+async function abrir(token, { aba, empresa } = {}) {
+  await cdp('Page.navigate', { url: 'about:blank' });
+  await cdp('Page.navigate', { url: base + '/app/' });
+  for (let i = 0; i < 100; i++) { try { if (await js('document.readyState === "complete"')) break; } catch { /* navegando */ } await espera(50); }
+  await js('sessionStorage.setItem("k1token", ' + JSON.stringify(token) + '); sessionStorage.removeItem("k1operador"); true');
+  await cdp('Page.navigate', { url: base + '/app/' });
+  await esperar((t) => t.includes('Workspace') || t.includes('Configuração') || t.includes('Agentes'), 'painel carregado', 8000);
+  if (aba) await clicar(aba);
+  void empresa;
+}
+// Clica no primeiro botão ou aba cujo texto bate exatamente com o rótulo.
+const clicar = (rotulo, { nth = 0 } = {}) => js('(() => { const bs = [...document.querySelectorAll("button, [role=tab], a")].filter((x) => x.innerText.trim() === ' + JSON.stringify(rotulo) + ' && !x.disabled); const b = bs[' + nth + ']; if (!b) throw new Error("não achei o botão: ' + rotulo + '"); b.click(); return true; })()');
+const existeBotao = (rotulo) => js('[...document.querySelectorAll("button, [role=tab], a")].some((x) => x.innerText.trim() === ' + JSON.stringify(rotulo) + ')');
+async function digitar(rotuloAria, valor) {
+  await js('(() => { const e = document.querySelector("[aria-label=" + JSON.stringify(' + JSON.stringify(rotuloAria) + ') + "]"); if (!e) throw new Error("campo não achado: ' + rotuloAria + '"); e.focus(); e.select && e.select(); return true; })()');
+  await cdp('Input.insertText', { text: valor });
+}
+const valorDe = (rotuloAria) => js('document.querySelector("[aria-label=" + JSON.stringify(' + JSON.stringify(rotuloAria) + ') + "]")?.value ?? null');
+
+// ---------- casos ----------
+const AMANHA = (() => { const d = new Date(Date.now() + 86400000); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })();
+export const reservaFalsa = (extra = {}) => ({ data: AMANHA, horario: '19:00', pessoas: 2, mesaId: 'S1', chave: 'k' + Math.random().toString(36).slice(2), nomeCliente: 'Cliente Falso', contato: '+55 11 90000-0001', ...extra });
+const casos = [];
+export const caso = (n, nome, rodar) => casos.push({ n, nome, rodar });
+export const ferramentas = { chamar, usuario, abrir, clicar, existeBotao, digitar, valorDe, esperar, texto, js, igual, verdade, semMarcaAntiga, espera, TOKENS, SENHA_ADMIN, RAIZ, AMANHA };
+
+caso(0, 'ponto de partida: o painel abre com dados falsos e mostra a aba Workspace', async () => {
+  await abrir(TOKENS.integracao);
+  const t = await texto();
+  verdade(t.includes('Workspace'), 'a aba Workspace não apareceu');
+  semMarcaAntiga(t);
+});
+
+// ---------- execução ----------
+async function principal() {
+  const inicio = Date.now(); const res = [];
+  console.log('Verificação dos defeitos de tela (servidor real, dados falsos)\n  Chrome: ' + CHROME);
+  await iniciarServidor(); await iniciarChrome();
+  for (const c of casos) {
+    if (SO && !SO.has(c.n)) continue;
+    const t0 = Date.now();
+    try {
+      const n0 = excecoes.length;
+      await c.rodar();
+      if (excecoes.length > n0) throw new Error('erro de JavaScript na página: ' + excecoes[n0].split('\n')[0]);
+      console.log('  [OK]     caso ' + c.n + ' - ' + c.nome + ' (' + (Date.now() - t0) + ' ms)'); res.push('ok');
+    } catch (e) {
+      console.log('  [FALHOU] caso ' + c.n + ' - ' + c.nome + '\n           ' + String(e.message).split('\n').join('\n           ')); res.push('falhou');
+    }
+  }
+  const n = (s) => res.filter((x) => x === s).length;
+  console.log('\nResultado: ' + n('ok') + ' passaram, ' + n('falhou') + ' falharam em ' + ((Date.now() - inicio) / 1000).toFixed(1) + ' s.');
+  return n('falhou') > 0 ? 1 : 0;
+}
+let codigo = 1;
+try { codigo = await principal(); } catch (e) { console.error('ERRO NA VERIFICAÇÃO: ' + e.message); codigo = 1; }
+clearTimeout(relogioMax); limpar();
+process.exit(codigo);
