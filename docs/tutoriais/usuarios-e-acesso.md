@@ -40,8 +40,10 @@ Abra o painel pelo acesso fornecido pela empresa. Confira se você pode digitar 
 | Camada | Empresas disponíveis | O que pode fazer |
 | --- | --- | --- |
 | Equipe | Apenas as liberadas | Trabalhar com reservas, mesas, **Agentes** e **Conhecimento**, conforme os módulos ativos. |
-| Gestor | Apenas as liberadas | Fazer o que a Equipe faz, consultar o **Histórico**, desfazer alterações e gerenciar membros da Equipe e outros Gestores. |
+| Gestor | Apenas as liberadas | Fazer o que a Equipe faz, consultar o **Histórico**, desfazer alterações e gerenciar membros da Equipe e outros Gestores. Também pode excluir a empresa. |
 | ADM | Todas as empresas do workspace no acesso por convite. Todas as empresas no acesso individual direto. | Fazer o que o Gestor faz, criar empresas e administrar contas em **Usuários**. |
+
+**Cuidado:** em **Configuração**, o botão **Excluir empresa…** apaga o agente, os ambientes, as mesas, as reservas e a chave de API. Não dá para desfazer. Ele também aparece para a Equipe, mas o painel só aceita a exclusão feita por Gestor ou ADM.
 
 ## Depois de entrar
 
