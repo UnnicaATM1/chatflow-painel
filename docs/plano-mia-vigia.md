@@ -57,3 +57,9 @@ Fluxo no ChatFlow (T00). A busca direta (`/mia/buscar`) e o Vigia não podem fic
 2. `ultimaLeituraEm` é o instante em que chegou o `fim` com sucesso. O `desde` da rodada seguinte usa o `ate` da rodada concluída.
 3. Só uma alteração real da configuração limpa a `proximaEm` guardada. `PUT` idêntico não muda nada e não audita.
 4. Desligado, mesmo dentro do horário: `proximaEm` é a próxima abertura (às 20h, amanhã às 16h).
+
+## Revisão 2 (prova no ChatFlow, 23/12/2026)
+
+- Agendar por data numa variável dá erro na plataforma. A resposta da rodada ganha `esperaMin`: minutos inteiros até `proximaEm`, arredondados para cima, mínimo 1 (texto, ex. `"20"`), e o fluxo usa esse valor.
+- `/mia/estado` devolve `buscaLigada: false` com o Vigia ativo (proposta do T004, aceita).
+- A tela avisa: ligar ou antecipar o horário só vale na próxima leitura marcada.
