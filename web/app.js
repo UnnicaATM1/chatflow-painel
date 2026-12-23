@@ -1425,7 +1425,7 @@
         buscando && total > 1 && h(K.Button, { variant: 'secondary', 'aria-label': 'Resultado anterior', onClick: function () { ir(atual - 1); } }, '↑'),
         buscando && total > 1 && h(K.Button, { variant: 'secondary', 'aria-label': 'Próximo resultado', onClick: function () { ir(atual + 1); } }, '↓'),
         busca && h(K.Button, { variant: 'ghost', onClick: function () { setBusca(''); } }, 'Limpar')),
-      h('div', { className: 'rotulo' }, 'O sistema de conversa lê tudo isto de uma vez pela API: GET /empresas/' + p.empresa + '/conhecimento'),
+      p.ehAdm && h('div', { className: 'rotulo' }, 'O sistema de conversa lê tudo isto de uma vez pela API: GET /empresas/' + p.empresa + '/conhecimento'),
       h('div', { className: 'k1-row' },
         h(K.Button, { variant: 'secondary', onClick: function () { setEditando({ tipo: 'texto' }); } }, '+ Novo texto'),
         h(K.Button, { variant: 'secondary', onClick: function () { setEditando({ tipo: 'tabela' }); } }, '+ Nova tabela'),
