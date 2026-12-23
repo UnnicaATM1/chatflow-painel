@@ -80,6 +80,12 @@ export function operacoesMiaSql({ obter, listar, gravar, lote }) {
       return r[1];
     },
 
+    // Maior atualizada_em da empresa inteira (sem período nem canal); null sem conversa.
+    async miaUltimaRecebida(empresa) {
+      const l = await obter('SELECT MAX(atualizada_em) AS ultima FROM mia_conversas WHERE empresa_id = ?', empresa);
+      return l?.ultima ?? null;
+    },
+
     async miaFunil(empresa, periodo) {
       const f = filtro(empresa, periodo);
       const linhas = await listar(`SELECT c.desfecho, COUNT(*) AS n FROM mia_conversas c WHERE ${f.onde} GROUP BY c.desfecho`, ...f.args);

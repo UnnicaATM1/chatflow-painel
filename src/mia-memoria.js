@@ -55,6 +55,13 @@ export function criarMiaMemoria() {
       return dele.length;
     },
 
+    // Maior atualizadaEm da empresa inteira (sem período nem canal); null sem conversa. Comparação binária, como o MAX do SQLite.
+    async miaUltimaRecebida(empresa) {
+      let ultima = null;
+      for (const c of conversas.get(empresa)?.values() ?? []) if (ultima === null || c.atualizadaEm > ultima) ultima = c.atualizadaEm;
+      return ultima;
+    },
+
     async miaFunil(empresa, periodo) {
       const n = { concluiu: 0, desistiu: 0, reclamou: 0, em_andamento: 0 };
       for (const c of filtrar(empresa, periodo)) n[c.desfecho] += 1;
