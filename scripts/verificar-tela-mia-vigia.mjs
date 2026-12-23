@@ -11,7 +11,7 @@
 // DÚVIDAS DE CONTRATO (premissas; se a tela do T004 escolher outra coisa, o caso falha e o ajuste é só aqui):
 //  1. O bloco é achado pelo título "Leitura automática das conversas"; tudo é procurado no menor contêiner do título que tenha botões.
 //  2. A tela segue recebendo as props de hoje: ehAdm e papel ('gestor' | 'equipe'). A Equipe não vê o bloco nem pede /mia/vigia.
-//  3. Salvar: botão "Salvar" do bloco, que envia { ativo, inicio, fim, dias, intervaloMin } (exatamente essas chaves; dias em ordem crescente, 1 = segunda).
+//  3. Salvar: botão "Salvar leitura automática" (qualquer botão do bloco que comece com "Salvar"), que envia { ativo, inicio, fim, dias, intervaloMin } (exatamente essas chaves; dias em ordem crescente, 1 = segunda).
 //  4. Ligado/desligado: caixa ou interruptor (checkbox/role=switch) ou botão Ligar/Desligar, com rótulo contendo "ligad", "ativ", "ligar" ou "desligar".
 //  5. "Começa às" e "Termina às": campos (input, time ou texto, ou select) com esse rótulo (aria-label, placeholder ou <label>), valor HH:MM.
 //  6. Dias: 7 controles (botões ou caixas) com rótulo começando por seg, ter, qua, qui, sex, sáb, dom; marcado = checked/aria-pressed/aria-checked.
@@ -19,7 +19,7 @@
 //  7. Intervalo: select (opções com 20, 30, 60) ou botões/rádios com esses números; só esses três.
 //  8. Início igual ao fim: a tela mostra "O início e o fim não podem ser iguais" e não envia, OU envia e mostra o 400 do servidor (mesma frase). Nunca grava.
 //  9. Última e próxima leitura: rótulos "Última leitura" e "Próxima leitura"; valor formatado no fuso America/Sao_Paulo, 24 h, com dia da semana (a própria
-//     tela formata; o fmt do harness também é São Paulo); null = "nunca" ou traço. Aviso fixo: "Mudanças de horário valem a partir da próxima leitura."
+//     tela formata; o fmt do harness também é São Paulo); null = "nunca", "aguardando o fluxo do ChatFlow" ou traço. Aviso (conferido por trecho): "Mudanças de horário valem a partir da próxima leitura"
 // 10. 400 e 409 do servidor: a tela mostra o texto do servidor (e.message) e mantém o digitado. Carregando = texto "Carregando"; erro de rede = texto próprio ou o motivo.
 // 11. Salvar: o botão fica desabilitado (ou muda para "Salvando…") enquanto o PUT não volta, e só um PUT sai.
 // 12. Busca direta ligada (mia/estado buscaLigada true): o bloco avisa que o Vigia e a busca direta não podem ficar ligados juntos (texto com "Vigia", "busca direta" e
@@ -296,7 +296,7 @@ const aceitosN = () => cfgGet('aceitos'); // PUTs que o servidor falso aceitou (
 const avisos = []; // observações que NÃO reprovam o script (lacunas do plano)
 // ---------- utilitários do Vigia ----------
 const V = (extra) => Object.assign({ ativo: false, inicio: '16:00', fim: '02:00', dias: [1, 2, 3, 4, 5, 6, 7], intervaloMin: 20, ultimaLeituraEm: null, proximaLeituraEm: null }, extra || {});
-const AVISO_HORARIO = 'Mudanças de horário valem a partir da próxima leitura.';
+const AVISO_HORARIO = 'Mudanças de horário valem a partir da próxima leitura'; // por trecho: a frase continua ("Ligar ou antecipar também só vale na próxima leitura já marcada.")
 const FRASE_IGUAIS = 'O início e o fim não podem ser iguais';
 // Mais funções que rodam NA PÁGINA, sobre o bloco: dias, interruptor de ligado, campos.
 const AJUDANTES2 = String.raw`(() => {
@@ -426,7 +426,7 @@ const casos = [
   { n: 9, nome: 'sem leitura ainda: "nunca" ou traço na última e na próxima', requer: BLOCO, async rodar() {
     await abrir('gestor', { vigia: V() }); await esperar((t) => tem(t, 'última leitura') && tem(t, 'próxima leitura'), 'rótulos'); await inst2(); await espera(300);
     const t = await textoBloco();
-    for (const r of ['última leitura', 'próxima leitura']) { const v = trecho(t, r).slice(r.length); verdade(/nunca|—|–|(^|[\s:])-+(\s|$)/i.test(v), 'sem data, "' + r + '" deveria dizer nunca ou mostrar um traço: "' + v.replace(/\n/g, ' ') + '"'); }
+    for (const r of ['última leitura', 'próxima leitura']) { const v = trecho(t, r).slice(r.length); verdade(/nunca|aguardando o fluxo|—|–|(^|[\s:])-+(\s|$)/i.test(v), 'sem data, "' + r + '" deveria dizer nunca, "aguardando o fluxo do ChatFlow" ou mostrar um traço: "' + v.replace(/\n/g, ' ') + '"'); }
     verdade(!/null|undefined|invalid date|nan/i.test(t), 'a tela mostrou valor técnico (null, undefined, Invalid Date)');
   } },
   { n: 10, nome: 'erro 400 do servidor mostra o texto e mantém o digitado', requer: BLOCO, async rodar() {
