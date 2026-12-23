@@ -66,3 +66,7 @@ A cota padrão é de 1.000 chamadas por hora (relatório da TASK-025). O contrat
 - **O clique no botão sempre busca**, mas fica desabilitado durante a busca e por 60 segundos depois dela, com o texto "Atualizado agora".
 - Ao receber 503, a tela para de paginar, mostra o motivo e recarrega os números já gravados.
 - A tela não promete tempo real: conversas acima do teto entram só se a pessoa estiver entre os primeiros contatos da lista. A ordem da lista não é documentada.
+
+## Revisão 2: quem faz
+
+A parte da rota e da tela (TASK-027) passa do T001 para o **T004**, com T08 e T09. Mesma branch `mia-busca-tela` e pasta `chatflow-mia-busca-tela`, criadas a partir da `feature-008-mia` atual, que já traz a TASK-023 e os tutoriais. Ao terminar, tirar os trechos "Em construção" de `docs/tutoriais/mia.md` e `docs/tutoriais/adm-ligar-busca-da-mia.md`.
