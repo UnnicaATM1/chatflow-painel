@@ -164,7 +164,7 @@ test('só #one e #park são comando; #promo do cliente é fala. Mensagens idênt
     msg('2026-12-23T13:00:00Z', 'in', '#ONE'), msg('2026-12-23T13:00:01Z', 'in', '#promo'), msg('2026-12-23T13:00:02Z', 'in', '#one pizza'),
   ] } });
   const r = await rodar(p);
-  assert.deepEqual(r.conversas[0].textos, ['#promo', '#one pizza']);
+  assert.deepEqual(r.conversas[0].textos, ['#promo\n#one pizza'], 'falas juntas por quebra de linha, sem o comando');
   const iguais = Array.from({ length: 5 }, () => ({ type: 'in', content: 'oi', ts: S('2026-12-23T13:00:00Z') }));
   const p2 = plataforma({ subs: [sub(1)], msgs: { f1u1: iguais } });
   const r2 = await rodar(p2);
@@ -173,6 +173,32 @@ test('só #one e #park são comando; #promo do cliente é fala. Mensagens idênt
   const semId = Array.from({ length: 130 }, (_, i) => ({ type: 'in', content: i % 10 === 0 ? 'igual' : `x${i}`, ts: S('2026-12-23T13:00:00Z') + Math.floor(i / 3) }));
   const r3 = await rodar(plataforma({ subs: [sub(1)], msgs: { f1u1: semId } }));
   assert.equal(r3.conversas[0].mensagens, 130);
+});
+
+test('só mensagem de texto conta palavras; áudio e imagem do cliente contam em mensagens e fazem a conversa existir', async () => {
+  const midia = (iso, msg_type, content) => ({ ...msg(iso, 'in', content), msg_type });
+  const p = plataforma({ subs: [sub(1), sub(2), sub(3)], msgs: {
+    f1u1: [midia('2026-12-23T13:00:00Z', 'audio', 'https://arquivos.example.invalid/audio-secreto.ogg'), midia('2026-12-23T13:01:00Z', 'image', 'https://arquivos.example.invalid/foto.jpg'),
+      { ...msg('2026-12-23T13:02:00Z', 'in', 'quero mesa para dois'), msg_type: 'text' }, { id: 77777, type: 'in', content: 'sem tipo informado', ts: S('2026-12-23T13:03:00Z') },
+      { ...msg('2026-12-23T13:04:00Z', 'out', 'https://arquivos.example.invalid/cardapio.pdf'), msg_type: 'file' }],
+    f1u2: [midia('2026-12-23T13:00:00Z', 'audio', 'https://arquivos.example.invalid/so-audio.ogg'), midia('2026-12-23T13:01:00Z', 'video', '')],
+    f1u3: [{ ...msg('2026-12-23T13:00:00Z', 'out', 'foto do prato'), msg_type: 'image' }],
+  } });
+  const r = await rodar(p);
+  assert.deepEqual(r.conversas.map((c) => c.id), ['busca-f1u1-2026-12-23', 'busca-f1u2-2026-12-23'], 'só robô não vira conversa');
+  const [a, b] = r.conversas;
+  assert.equal(a.mensagens, 5);
+  assert.deepEqual(a.textos, ['quero mesa para dois\nsem tipo informado']);
+  assert.ok(!JSON.stringify(r).includes('arquivos.example') && !JSON.stringify(r).includes('secreto'), 'endereço de arquivo não vira palavra');
+  assert.equal(b.mensagens, 2);
+  assert.deepEqual(b.textos, [], 'dia só com áudio/imagem: conversa com textos vazio');
+  const lote = validarLote({ conversas: r.conversas }, SP);
+  assert.equal(lote.erro, undefined, 'validarLote aceita textos vazio');
+  assert.deepEqual(lote.conversas[1].termos, []);
+  // um áudio cujo content parece comando não é comando (comando só vale em texto)
+  const c = await rodar(plataforma({ subs: [sub(1)], msgs: { f1u1: [midia('2026-12-23T13:00:00Z', 'audio', '#one')] } }));
+  assert.equal(c.conversas.length, 1);
+  assert.deepEqual(c.conversas[0].textos, []);
 });
 
 test('no máximo 5 leituras de mensagens ao mesmo tempo', async () => {
@@ -241,8 +267,9 @@ test('130 mensagens do mesmo contato, do mais novo para o mais antigo e no mesmo
   assert.equal(r.conversas[0].mensagens, 130);
   assert.equal(r.conversas[0].inicio, new Date(base * 1000).toISOString());
   assert.equal(r.conversas[0].fim, new Date((base + 64) * 1000).toISOString());
-  assert.equal(r.conversas[0].textos.length, 20);
-  assert.ok(r.conversas[0].textos[0].endsWith('numero1') && r.conversas[0].textos[19].endsWith('numero20'), 'primeiras 20 falas em ordem cronológica');
+  assert.equal(r.conversas[0].textos.length, 1, '129 falas curtas cabem num bloco');
+  assert.ok(r.conversas[0].textos[0].startsWith('fala numero1\nfala numero2\n') && r.conversas[0].textos[0].endsWith('fala numero129'), 'em ordem cronológica');
+  assert.ok(r.conversas[0].textos[0].length <= 2000);
   assert.ok(p.chamadas.filter((c) => c.caminho.endsWith('chat-messages')).length <= 4);
 });
 
@@ -303,7 +330,7 @@ test('campos da conversa: contato = telefone ou user_ns, em_andamento, sem motiv
   assert.deepEqual(lote.conversas[0].termos.map((t) => t.termo), ['calabresa', 'pizza']);
 });
 
-test('20 contatos em 2 dias cabem no lote; mais de 20 falas: ficam as 20 primeiras em ordem cronológica', async () => {
+test('20 contatos em 2 dias cabem no lote; as falas viram blocos de até 2000 caracteres', async () => {
   const msgs = {};
   const subs = Array.from({ length: 20 }, (_, i) => sub(i + 1));
   for (const s of subs) msgs[s.user_ns] = [msg('2026-12-22T15:00:00Z', 'in', 'ontem'), msg('2026-12-23T15:00:00Z', 'in', 'hoje')];
@@ -312,9 +339,18 @@ test('20 contatos em 2 dias cabem no lote; mais de 20 falas: ficam as 20 primeir
   assert.equal(r.conversas.length, 40);
   const longa = r.conversas.find((c) => c.id === 'busca-f1u1-2026-12-23');
   assert.equal(longa.mensagens, 60);
-  assert.equal(longa.textos.length, 20);
-  assert.ok(longa.textos.every((t) => t.length <= 2000));
-  assert.ok(longa.textos[0].endsWith(' 0') && longa.textos[19].endsWith(' 19'), 'as primeiras 20, em ordem');
+  assert.ok(longa.textos.length > 1 && longa.textos.length <= 20 && longa.textos.every((t) => t.length <= 2000));
+  const todas = longa.textos.join('\n').split('\n');
+  assert.equal(todas.length, 60, 'todas as 60 falas contam palavras');
+  assert.ok(todas[0].endsWith(' 0') && todas[59].endsWith(' 59'), 'em ordem cronológica');
+  // muito texto: no máximo 20 blocos de 2000, o que passar disso não conta palavras mas segue em mensagens
+  const enorme = Array.from({ length: 200 }, (_, i) => ({ id: 4000 + i, type: 'in', content: `${'abcdef '.repeat(250)}${i}`, ts: S('2026-12-23T13:00:00Z') + i }));
+  const gigante = (await rodar(plataforma({ subs: [sub(1)], msgs: { f1u1: enorme } }))).conversas[0];
+  assert.equal(gigante.mensagens, 200);
+  assert.equal(gigante.textos.length, 20);
+  assert.ok(gigante.textos.every((t) => t.length <= 2000));
+  assert.ok(gigante.textos[0].startsWith('abcdef') && gigante.textos[0].includes('0'));
+  assert.equal(validarLote({ conversas: [gigante] }, SP).erro, undefined);
   assert.equal(validarLote({ conversas: r.conversas }, SP).erro, undefined);
   // id acima do limite é descartado, não derruba o lote
   const comprido = { user_ns: 'u'.repeat(80), phone: '5511' };
