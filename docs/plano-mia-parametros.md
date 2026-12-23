@@ -78,3 +78,12 @@ Rascunho `f321777s5285977`, tarefa de IA `f321777at1068143`: ler `/mia/parametro
 ## Fase 2: botão "Atualizar" aciona a análise
 
 A API pública tem `POST /subscriber/send-sub-flow` (`user_ns`, `sub_flow_ns`). O botão listaria os contatos ativos e dispararia o fluxo de análise para cada um; o resultado chega pelo envio normal, sem duplicar. Antes de programar, provar com contato falso: não tira o cliente da conversa com o agente, não troca a memória do agente, não envia mensagem ao cliente, e quanto demora. Rodar em contato real exige o ok do João.
+
+## Revisão 1: lacunas do contrato (23/12/2026)
+
+1. `PUT /mia/parametros` com sucesso: 200, com o mesmo corpo do GET do ADM (`{ parametros, instrucao }`), já com os ids e na ordem salva, incluindo os inativos.
+2. Limite ou formato inválido: 400 `{ erro: "texto" }`, nada é gravado. O texto aponta a posição, como `parametros[2]: pergunta obrigatória (até 300 caracteres)`. Os testes conferem status, `erro` em texto e nada gravado, não a frase exata. Tipo ou opções de item já respondido: 409 com a frase do plano. MIA desligada: 404. Equipe no GET e no PUT de parâmetros: 403. Chave `k1_` no PUT e em `/mia/respostas`: 403.
+3. Auditoria do PUT: entidade `mia`, `entidadeId` `parametros`, ação `mia_parametros_alterados`, com a lista antes e depois. Se nada mudou, não audita.
+4. `respostasIgnoradas` só aparece quando ao menos uma conversa do lote trouxe o campo `respostas` (então pode ser 0). Sem o campo, a resposta do POST continua idêntica à atual. JSON quebrado conta como 1 ignorada.
+5. `instrucao`: os testes conferem invariantes, não o texto literal. Uma linha por parâmetro ativo, começando por `- p1: `, com a pergunta e o formato da resposta; nenhuma quebra de linha vinda do usuário; regras fixas depois da lista, com a proibição de dados pessoais e o exemplo de JSON; `""` sem ativos.
+6. Excluir a empresa: em SQLite e D1, zero linhas dela em `mia_parametros`, `mia_parametros_seq` e `mia_respostas`. Em memória não há tabela: conferir pelos métodos `miaParametrosListar` e `miaRespostasResumo`, vazios.
