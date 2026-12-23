@@ -40,7 +40,14 @@ const RELOGIO = `(() => {
   window.Date = FakeDate;
   window.setInterval = (fn, ms) => { const id = seq++; ivs.set(id, { fn, ms, prox: agora + ms }); return id; };
   window.clearInterval = (id) => { ivs.delete(id); };
-  const solta = () => new Promise((r) => setTimeout(r, 40)); // deixa o React e a "rede" falsa assentarem
+  const setTimeoutReal = window.setTimeout.bind(window), clearTimeoutReal = window.clearTimeout.bind(window);
+  // Esperas de 1 s ou mais (ex.: o bloqueio de 60 s do botão) seguem o relógio virtual; as curtas (React, rede falsa) ficam reais.
+  window.setTimeout = (fn, ms, ...resto) => {
+    if (!(ms >= 1000)) return setTimeoutReal(fn, ms, ...resto);
+    const id = seq++; ivs.set(id, { fn: () => { ivs.delete(id); fn(...resto); }, ms, prox: agora + ms, uma: true }); return id;
+  };
+  window.clearTimeout = (id) => { if (ivs.has(id)) ivs.delete(id); else clearTimeoutReal(id); };
+  const solta = () => new Promise((r) => setTimeoutReal(r, 40)); // deixa o React e a "rede" falsa assentarem
   window.__relogio = {
     agora: () => agora,
     ativos: () => ivs.size,
@@ -49,7 +56,7 @@ const RELOGIO = `(() => {
       for (;;) {
         let prox = null; ivs.forEach((v, k) => { if (v.prox <= alvo && (!prox || v.prox < prox[1].prox)) prox = [k, v]; });
         if (!prox) break;
-        agora = prox[1].prox; prox[1].prox += prox[1].ms; prox[1].fn(); await solta();
+        agora = prox[1].prox; if (!prox[1].uma) prox[1].prox += prox[1].ms; prox[1].fn(); await solta();
       }
       agora = alvo; await solta();
     },
@@ -66,7 +73,8 @@ const HARNESS = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><
 <script>
 (() => {
   // Dados falsos. __cfg.resumo[empresa] = corpo do resumo; __cfg.falha[empresa] = true faz o resumo falhar.
-  const cfg = window.__cfg = { resumo: {}, falha: {}, chamadas: [] };
+  const cfg = window.__cfg = { resumo: {}, falha: {}, chamadas: [], buscaLigada: false, ultimaHaMin: {}, modoBusca: 'curta', atrasoBusca: 0 };
+  const T0 = Date.now(); // ultimaHaMin é em minutos antes da abertura da página (negativo = depois, para simular conversa chegando)
   const dois = (n) => String(n).padStart(2, '0');
   const fmt = { // formato fixo DD/MM/AAAA HH:MM em UTC, só para o teste ser igual em qualquer computador
     data: (v) => { const p = String(v).slice(0, 10).split('-'); return p[2] + '/' + p[1] + '/' + p[0]; },
@@ -79,22 +87,33 @@ const HARNESS = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><
     usuarios: { distintos: total, novos: total, recorrentes: 0, ranking: [] },
     canais: [], serie: [{ dia: '2026-12-23', conversas: total, mensagens: total * 3 }], acoes: { abertas: 0, feitas: 0 },
   }, extra || {});
-  const api = (token, metodo, caminho) => new Promise((ok, erro) => {
+  const api = (token, metodo, caminho, corpo) => new Promise((ok, erro) => {
     const m = /^\\/empresas\\/([^/]+)\\/mia\\/([^/?]+)/.exec(caminho); const emp = decodeURIComponent(m[1]), rota = m[2];
-    cfg.chamadas.push({ empresa: emp, rota: rota });
+    cfg.chamadas.push({ empresa: emp, rota: rota, pagina: corpo && corpo.pagina });
     setTimeout(() => {
-      if (rota === 'estado') return ok({ ativo: true, retencaoDias: 180 });
-      if (rota === 'resumo') return cfg.falha[emp] ? erro(new Error('Falha de rede (falsa)')) : ok(cfg.resumo[emp] || window.__resumo(0));
+      if (rota === 'estado') return ok({ ativo: true, retencaoDias: 180, buscaLigada: cfg.buscaLigada });
+      if (rota === 'resumo') {
+        if (cfg.falha[emp]) return erro(new Error('Falha de rede (falsa)'));
+        const r = Object.assign({}, cfg.resumo[emp] || window.__resumo(0));
+        if (cfg.ultimaHaMin[emp] !== undefined) r.ultimaRecebidaEm = new Date(T0 - cfg.ultimaHaMin[emp] * 60000).toISOString();
+        return ok(r);
+      }
+      if (rota === 'buscar') {
+        const pg = corpo.pagina;
+        if (cfg.modoBusca === 'limite3' && pg === 3) { const e = new Error('Muitas buscas seguidas. Tente de novo em alguns minutos.'); e.status = 503; return erro(e); }
+        return ok({ pagina: pg, proxima: cfg.modoBusca === 'curta' ? null : pg + 1, contatos: 20, recebidas: 20, criadas: 2, atualizadas: 1 });
+      }
       if (rota === 'palavras') return ok({ palavras: [] });
       if (rota === 'motivos') return ok({ motivos: [] });
       if (rota === 'acoes') return ok({ acoes: [] });
       if (rota === 'conversas') return ok({ total: 0, itens: [], porPagina: 50 });
       return erro(new Error('rota falsa desconhecida: ' + rota));
-    }, 5);
+    }, rota === 'buscar' ? cfg.atrasoBusca || 5 : 5);
   });
   const root = ReactDOM.createRoot(document.getElementById('root'));
   window.__montar = (empresa) => root.render(React.createElement(window.ChatFlowMia.Tela, { empresa: empresa, token: 't', api: api, fmt: fmt, ehAdm: false, papel: 'gestor' }));
   window.__resumos = (emp) => cfg.chamadas.filter((c) => c.empresa === emp && c.rota === 'resumo').length;
+  window.__rota = (emp, rota) => cfg.chamadas.filter((c) => c.empresa === emp && c.rota === rota).length;
   window.__pronto = true;
 })();
 </script></body></html>`;
@@ -165,7 +184,7 @@ async function paginaNova(config) { // recarrega do zero (relógio de volta ao i
   await cdp('Page.navigate', { url: urlBase + '?r=' + Math.random() });
   for (let i = 0; i < 100; i++) { try { if (await js('window.__pronto === true && !!window.ChatFlowMia')) break; } catch { /* navegando */ } await espera(50); }
   if (!(await js('window.__pronto === true && !!window.ChatFlowMia'))) throw new Error('a página de teste não carregou (React, bundle.js ou mia.js)');
-  await js('(' + ((c) => { Object.keys(c.resumo || {}).forEach((e) => { window.__cfg.resumo[e] = window.__resumo(c.resumo[e].__total, c.resumo[e].__extra); }); }).toString() + ')(' + JSON.stringify(config || {}) + ')');
+  await js('(' + ((c) => { Object.keys(c.resumo || {}).forEach((e) => { window.__cfg.resumo[e] = window.__resumo(c.resumo[e].__total, c.resumo[e].__extra); }); Object.assign(window.__cfg, c.cfg || {}); }).toString() + ')(' + JSON.stringify(config || {}) + ')');
 }
 const texto = () => js('document.body.innerText');
 async function esperar(cond, rotulo, ms = 4000) {
@@ -174,6 +193,8 @@ async function esperar(cond, rotulo, ms = 4000) {
   throw new Error('não apareceu: ' + rotulo + '\n--- texto da tela ---\n' + ultimo.slice(0, 700));
 }
 const contar = (empresa) => js('window.__resumos(' + JSON.stringify(empresa) + ')');
+const rotaN = (empresa, rota) => js('window.__rota(' + JSON.stringify(empresa) + ',' + JSON.stringify(rota) + ')');
+const botao = (rotulo) => js('(() => { const b = [...document.querySelectorAll("button")].find((x) => x.innerText.trim() === ' + JSON.stringify(rotulo) + '); return b ? { desabilitado: b.disabled } : null; })()');
 const clicarBotao = (rotulo) => js('(() => { const b = [...document.querySelectorAll("button")].find((x) => x.innerText.trim() === ' + JSON.stringify(rotulo) + ' && !x.disabled); if (!b) throw new Error("botão não encontrado ou desabilitado: ' + rotulo + '"); b.click(); return true; })()');
 const igual = (a, b, msg) => { if (a !== b) throw new Error(msg + ' (esperado ' + JSON.stringify(b) + ', veio ' + JSON.stringify(a) + ')'); };
 const verdade = (v, msg) => { if (!v) throw new Error(msg); };
@@ -273,6 +294,69 @@ const casos = [
     t = await esperar((x) => x.includes('Última atualização'), 'tela da empresa B');
     verdade(t.includes('Ainda não chegaram conversas'), 'sem data e total zero: deveria manter "Ainda não chegaram conversas"');
     verdade(!t.includes('Nenhuma conversa neste período.'), 'sem data e total zero: não deveria dizer "Nenhuma conversa neste período."');
+  } },
+  { n: 7, nome: 'atualização automática aos 20 min só busca se a última conversa recebida tiver 20 min ou mais', requer: 'Buscando conversas', async rodar() {
+    // recente: só recarrega os números
+    await paginaNova({ resumo: { A: window_resumo(5) }, cfg: { buscaLigada: true, ultimaHaMin: { A: -10 } } }); // última conversa às 13:10: no minuto 20 (13:20) tem só 10 min
+    await js('window.__montar("A")');
+    await esperar((x) => x.includes('Última atualização: ' + HORA_INICIAL), 'primeira carga (recente)');
+    const b0 = await rotaN('A', 'buscar'); const r0 = await contar('A');
+    await js('window.__relogio.avancar(21 * 60 * 1000)');
+    await esperar((x) => x.includes('Última atualização: 23/12/2026 13:20'), 'recarga automática (recente)');
+    igual(await rotaN('A', 'buscar'), b0, 'última conversa recente: a atualização automática não pode buscar na plataforma');
+    igual(await contar('A'), r0 + 1, 'a recarga dos números aconteceu');
+    // antiga (2 h): busca e depois recarrega
+    await paginaNova({ resumo: { A: window_resumo(5) }, cfg: { buscaLigada: true, ultimaHaMin: { A: 120 } } });
+    await js('window.__montar("A")');
+    await esperar((x) => x.includes('Última atualização: ' + HORA_INICIAL), 'primeira carga (antiga)');
+    const b1 = await rotaN('A', 'buscar'); const r1 = await contar('A');
+    await js('window.__relogio.avancar(21 * 60 * 1000)');
+    await esperar((x) => x.includes('Última atualização: 23/12/2026 13:20'), 'recarga automática (antiga)');
+    igual(await rotaN('A', 'buscar'), b1 + 1, 'última conversa com 20 min ou mais: busca uma vez na plataforma');
+    igual(await contar('A'), r1 + 1, 'e recarrega os números depois da busca');
+  } },
+  { n: 8, nome: 'clique sempre busca; botão desabilitado durante a busca e por 60 s, com "Atualizado agora"', requer: 'Atualizado agora', async rodar() {
+    await paginaNova({ resumo: { A: window_resumo(5) }, cfg: { buscaLigada: true, ultimaHaMin: { A: 5 }, atrasoBusca: 400 } });
+    await js('window.__montar("A")');
+    await esperar((x) => x.includes('Última atualização: ' + HORA_INICIAL), 'primeira carga');
+    igual(await rotaN('A', 'buscar'), 0, 'abrir a tela não busca com a última conversa recente');
+    await clicarBotao('Atualizar'); // mesmo com dados recentes, o clique busca
+    await esperar((x) => x.includes('Buscando conversas'), 'texto "Buscando conversas…"');
+    igual((await botao('Buscando conversas…'))?.desabilitado, true, 'o botão deve ficar desabilitado durante a busca');
+    await esperar((x) => x.includes('Atualizado agora'), 'texto "Atualizado agora" depois da busca');
+    igual(await rotaN('A', 'buscar'), 1, 'um clique, uma busca');
+    igual((await botao('Atualizado agora'))?.desabilitado, true, 'depois da busca o botão continua desabilitado');
+    await js('window.__relogio.avancar(30 * 1000)');
+    igual((await botao('Atualizado agora'))?.desabilitado, true, 'aos 30 s ainda desabilitado');
+    await js('window.__relogio.avancar(91 * 1000)'); // 121 s depois do fim da busca
+    const t = await esperar((x) => !x.includes('Atualizado agora'), 'volta do botão a "Atualizar" depois de 60 s');
+    igual((await botao('Atualizar'))?.desabilitado, false, 'depois de 60 s o botão volta a funcionar');
+    await clicarBotao('Atualizar');
+    await esperar(async () => (await rotaN('A', 'buscar')) === 2, 'segunda busca depois da liberação');
+    semMarcaAntiga(t);
+  } },
+  { n: 9, nome: 'mais páginas depois de 10: mostra "Busquei os primeiros 200 contatos. Ainda há mais conversas."', requer: 'Busquei os primeiros', async rodar() {
+    await paginaNova({ resumo: { A: window_resumo(5) }, cfg: { buscaLigada: true, ultimaHaMin: { A: 5 }, modoBusca: 'infinita' } });
+    await js('window.__montar("A")');
+    await esperar((x) => x.includes('Última atualização: ' + HORA_INICIAL), 'primeira carga');
+    await clicarBotao('Atualizar');
+    const t = await esperar((x) => x.includes('Busquei os primeiros 200 contatos. Ainda há mais conversas.'), 'aviso do teto de 200 contatos', 6000);
+    igual(await rotaN('A', 'buscar'), 10, 'a tela para em 10 páginas');
+    const pgs = await js('window.__cfg.chamadas.filter((c) => c.rota === "buscar").map((c) => c.pagina).join(",")');
+    igual(pgs, '1,2,3,4,5,6,7,8,9,10', 'páginas pedidas, em ordem');
+    semMarcaAntiga(t);
+  } },
+  { n: 10, nome: 'ao receber 503 a tela para de paginar, mostra o motivo e recarrega os números', requer: 'Buscando conversas', async rodar() {
+    await paginaNova({ resumo: { A: window_resumo(5) }, cfg: { buscaLigada: true, ultimaHaMin: { A: 5 }, modoBusca: 'limite3' } });
+    await js('window.__montar("A")');
+    await esperar((x) => x.includes('Última atualização: ' + HORA_INICIAL), 'primeira carga');
+    const r0 = await contar('A');
+    await clicarBotao('Atualizar');
+    const t = await esperar((x) => x.includes('Muitas buscas seguidas. Tente de novo em alguns minutos.'), 'motivo do 503 na tela');
+    igual(await rotaN('A', 'buscar'), 3, 'parou de paginar na página que recebeu 503');
+    await esperar(async () => (await contar('A')) === r0 + 1, 'recarga dos números depois do 503');
+    verdade(t.includes('Última atualização'), 'os números continuam na tela');
+    semMarcaAntiga(t);
   } },
 ];
 function window_resumo(total, extra) { return { __total: total, __extra: extra || null }; }
