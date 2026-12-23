@@ -56,3 +56,13 @@ Limite conhecido: esta busca não classifica quem concluiu, desistiu ou reclamou
 **T003, Teste (TASK-028), depois da TASK-025:** revisar a segurança (chave fora de log, erro, resposta e tela; só GET; isolamento entre empresas), criar um servidor falso da plataforma para o teste de ponta a ponta em `tests/mia-busca-ponta.test.js` e somar os casos do botão ao script da tela.
 
 Aceite geral: buscar duas vezes não duplica; outra empresa não é afetada; suíte completa sem falhas. A chamada real só pode ser provada depois de o João cadastrar a chave no ambiente de teste.
+
+## Revisão 1 do contrato: cota de chamadas
+
+A cota padrão é de 1.000 chamadas por hora (relatório da TASK-025). O contrato anterior permitia até 525 por clique. Passa a valer:
+
+- **Teto de 10 páginas por busca** (200 contatos, cerca de 210 chamadas), no lugar de 25. Se ainda houver `proxima`, a tela avisa: "Busquei os primeiros 200 contatos. Ainda há mais conversas."
+- **A atualização automática só busca na plataforma se `ultimaRecebidaEm` tiver 20 minutos ou mais.** Se for mais recente, só recarrega os números. Assim, várias telas abertas não multiplicam as chamadas.
+- **O clique no botão sempre busca**, mas fica desabilitado durante a busca e por 60 segundos depois dela, com o texto "Atualizado agora".
+- Ao receber 503, a tela para de paginar, mostra o motivo e recarrega os números já gravados.
+- A tela não promete tempo real: conversas acima do teto entram só se a pessoa estiver entre os primeiros contatos da lista. A ordem da lista não é documentada.
