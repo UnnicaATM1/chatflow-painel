@@ -1,5 +1,5 @@
 # 🔄 Handoff de Turno — ChatFlow Painel
-> Última atualização: 2026-12-15 — por: Codex
+> Última atualização: 2026-12-23 — por: Claude Code
 
 ## 📊 Status
 
@@ -30,12 +30,12 @@ Regras deste bloco, sempre seguir:
 
 ## 📍 Onde paramos
 
-Feature 008 (MIA, módulo de análise de conversas) pronta na branch local `feature-008-mia` da worktree chatflow-task013, sem push. Migração 0010 (tabelas `mia_*`), rotas `/empresas/:id/mia/*`, stores memória/SQLite/D1 e aba MIA (`web/mia.js`) só para ADM ou empresas com o módulo ligado.
-Passaram 432 testes JS, 56 Worker e 57 Worker D1; conferida no navegador local nos temas claro e escuro. Rust e Postgres não foram tocados (MIA responde 501 no Postgres). Guia: `docs/mia.md`.
+MIA (feature 008) publicada em produção em 22/12/2026: versão 0.3.1, commit `6fa849b`, migrações 0009 e 0010 aplicadas no D1 `chatflow-prod`. O ADM liga por empresa em Configuração > Recursos desta empresa; ainda não chegam conversas, porque o envio não foi montado no fluxo.
+Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. Passaram os 432 testes JS. Aba MIA não conferida com login real de ADM em produção. Rust e Postgres não têm a MIA (Postgres responde 501). Guia: `docs/mia.md`.
 
 ## ✅ Pendências ativas
 
-- [ ] MIA (008): o ADM liga em Configuração, "MIA nesta empresa" (a aba MIA só aparece nas empresas com ela ligada). Já está no staging (commit `1b396d7`, 22/12/2026; `mia.js` responde 200). O João revisa `_reversa_forward/008-mia-modo-inteligente-analise/questions.md` (6 premissas), liga a MIA numa empresa de teste pela aba MIA, monta o nó HTTP do NicoChat conforme `docs/mia.md` e só então pede a publicação na main (aplicar a 0010 no D1 de produção antes do Worker novo).
+- [ ] MIA (008): montar no fluxo do NicoChat o nó HTTP que envia as conversas (`docs/mia.md`) e provar com uma empresa; o João liga a MIA nessa empresa, confere a aba com login de ADM e revisa as 6 premissas em `_reversa_forward/008-mia-modo-inteligente-analise/questions.md`.
 - [ ] MIA fase 2: Postgres (precisa liberar `db/postgres/migrations/**`), leitura automática da API do NicoChat, classificação por IA, exportação.
 - [ ] Validar no iFrame de teste o formato salvo por empresa e a marcação em uma reserva antiga e outra nova.
 - [ ] Validar no navegador o Mapa em datas passadas e futuras, as ações da mesa e a revalidação do painel após recarregar.
@@ -109,6 +109,8 @@ Passaram 432 testes JS, 56 Worker e 57 Worker D1; conferida no navegador local n
 - [ ] Definir validade e teto de idempotência para o uso do NicoChat e planejar limpeza periódica no D1
 
 ## 🧠 Aprendizados importantes
+
+- Marca: nenhum texto visível no painel usa NicoChat, sempre ChatFlow (decisão do João, 22/12/2026). No código interno pode ficar.
 
 - A 0009 guarda o instante da marcação com o deslocamento do fuso original. Reservas anteriores mantêm criadaEm nulo.
 
