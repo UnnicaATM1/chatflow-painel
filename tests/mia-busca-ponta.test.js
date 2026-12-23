@@ -70,7 +70,13 @@ async function montar(modo, t, { contatos = [], mensagens = {}, comChave = true 
     assert.equal(r.status, 200);
     return r.corpo.itens;
   };
-  return { falsa, store, pasta, chamar, buscar, listar, corpos, e1, e2, su, gestor, equipe, chaveIngestao };
+  // GET mia/conversas devolve no máximo 50 itens por página: para contar tudo, use o campo total.
+  const totalConversas = async (empresa, de = '2026-12-01', ate = '2026-12-22') => {
+    const r = await chamar('GET', `/empresas/${empresa}/mia/conversas?de=${de}&ate=${ate}`, su);
+    assert.equal(r.status, 200);
+    return r.corpo.total;
+  };
+  return { falsa, store, pasta, chamar, buscar, listar, totalConversas, corpos, e1, e2, su, gestor, equipe, chaveIngestao };
 }
 
 const SEM_CHAVE = { erro: 'A busca de conversas ainda não está ligada nesta empresa.' };
@@ -302,7 +308,7 @@ for (const modo of ['memoria', 'sqlite']) {
     assert.ok(listagens <= 10, `listagens: ${listagens}`);
     assert.ok(historicos <= 200, `históricos: ${historicos}`);
     assert.ok(reqs.length <= 210, `chamadas na busca inteira: ${reqs.length}`);
-    assert.equal((await a.listar(a.e1)).length, 200);
+    assert.equal(await a.totalConversas(a.e1), 200, 'as 200 conversas foram gravadas (campo total; a página traz no máximo 50)');
     // DÚVIDA: com exatamente 200 contatos, a página 10 vem cheia; proxima pode ser 11 (a tela decide parar no teto) ou null.
     const r11 = await a.buscar(a.su.token, a.e1, 11);
     assert.equal(r11.status, 400, 'página 11 é recusada');
