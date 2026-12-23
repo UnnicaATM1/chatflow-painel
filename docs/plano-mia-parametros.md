@@ -87,3 +87,9 @@ A API pública tem `POST /subscriber/send-sub-flow` (`user_ns`, `sub_flow_ns`). 
 4. `respostasIgnoradas` só aparece quando ao menos uma conversa do lote trouxe o campo `respostas` (então pode ser 0). Sem o campo, a resposta do POST continua idêntica à atual. JSON quebrado conta como 1 ignorada.
 5. `instrucao`: os testes conferem invariantes, não o texto literal. Uma linha por parâmetro ativo, começando por `- p1: `, com a pergunta e o formato da resposta; nenhuma quebra de linha vinda do usuário; regras fixas depois da lista, com a proibição de dados pessoais e o exemplo de JSON; `""` sem ativos.
 6. Excluir a empresa: em SQLite e D1, zero linhas dela em `mia_parametros`, `mia_parametros_seq` e `mia_respostas`. Em memória não há tabela: conferir pelos métodos `miaParametrosListar` e `miaRespostasResumo`, vazios.
+
+## Revisão 2: edição por duas pessoas e avisos (23/12/2026)
+
+1. `GET` (ADM e Gestor) e `PUT` de `/mia/parametros` devolvem `versao`, um resumo da lista completa (com inativos e ordem) calculado na rota, sem migração. O `PUT` aceita `versao` opcional: se não bater com a lista atual, 409 com "As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar." e nada é gravado. A tela sempre envia `versao` e, no 409, mantém o que a pessoa digitou até ela recarregar. A chave `k1_` não recebe `versao`. A janela de milissegundos entre conferir e gravar é aceita.
+2. A tela esconde o aviso "Para trazer as conversas na hora, falta cadastrar a chave desta empresa." enquanto a busca direta estiver suspensa.
+3. Fluxo: o texto da IA vai no corpo HTTP com escape de aspas e quebras de linha. O teste com contato falso inclui resposta com aspas, quebra de linha e cerca de código.
