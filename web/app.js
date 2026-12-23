@@ -172,7 +172,7 @@
     }
     function esqueci() {
       setErro(''); setInfo('');
-      chamarAcesso('esqueci', corpoBase).then(function () { setInfo('Se este e-mail tem acesso, o link para criar uma senha foi enviado. Cole o código recebido abaixo.'); setModo('definir'); })
+      chamarAcesso('esqueci', corpoBase).then(function () { setInfo('Pedido recebido. Este painel ainda não envia e-mail: peça o código de acesso ao administrador do workspace e cole abaixo.'); setModo('definir'); })
         .catch(function (e) { setErro(e.message); });
     }
     if (!ctxAcesso) return h('div', { className: 'pagina' }, h(K.EmptyState, null, 'Carregando…'));
@@ -193,6 +193,7 @@
             h('input', { type: 'text', value: codigo, autoComplete: 'off', onChange: function (e) { setCodigo(e.target.value); } })),
           h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, definindo ? 'Nova senha (mínimo 10 caracteres)' : 'Senha'),
             h('input', { type: 'password', value: senha, autoComplete: definindo ? 'new-password' : 'current-password', onChange: function (e) { setSenha(e.target.value); } })),
+          definindo && h('div', { className: 'rotulo' }, 'O código de redefinição de senha vale 1 hora e o de um convite novo vale 72 horas.'),
           info && h('div', { className: 'rotulo', role: 'status' }, info),
           erro && h('div', { className: 'erro', role: 'alert' }, erro),
           h(K.Button, { type: 'submit', disabled: ocupado || !senha || (definindo && (!codigo.trim() || !nome.trim())) }, definindo ? 'Criar senha e entrar' : 'Entrar'),
@@ -276,7 +277,7 @@
     function reservar(mesaId) {
       api(p.token, 'POST', '/empresas/' + encodeURIComponent(p.empresa) + '/reservas', { data: data, horario: hora, pessoas: Number(pessoas), mesaId: mesaId, chave: chaveNova(), nomeCliente: nomeCli.trim() || undefined, contato: contatoCli.trim() || undefined, observacao: obsCli.trim() || undefined })
         .then(function (r) {
-          if (r.status === 'confirmada') { setMsg('Reserva confirmada na mesa ' + r.mesa + '.'); setDisp(null); setObsCli(''); p.aoReservar(data); }
+          if (r.status === 'confirmada') { setMsg('Reserva confirmada na mesa ' + r.mesa + '.'); setDisp(null); setObsCli(''); setNomeCli(''); setContatoCli(''); p.aoReservar(data); }
           else { setMsg('Mesa já reservada. Disponibilidade atualizada.'); setDisp({ ambientes: r.disponibilidade }); }
         }).catch(function (e) { setMsg(e.message); });
     }
@@ -313,6 +314,7 @@
     var so = useState(r.observacao || ''), obs = so[0], setObs = so[1];
     var ativa = r.status === 'confirmada';
     var sx = useState(false), confExcluir = sx[0], setConfExcluir = sx[1];
+    var scc = useState(false), confCancelar = scc[0], setConfCancelar = scc[1]; // 1º clique em Cancelar só pede confirmação, no próprio botão
     function excluirDefinitivo() {
       api(p.token, 'DELETE', base + '?definitivo=1').then(function () { p.recarregar(); })
         .catch(function (e) { setConfExcluir(false); setMsg(e.status === 409 ? 'Esta reserva está ativa. Cancele antes de excluir em definitivo.' : e.message); });
@@ -346,7 +348,9 @@
         h('td', null, h('span', { className: 'k1-pill k1-pill-' + (ativa ? 'concluida' : 'pendente') }, ativa ? 'Confirmada' : 'Cancelada')),
         h('td', null, h('span', { className: 'k1-row', style: { gap: 4 } },
           ativa && h(K.Button, { variant: 'secondary', onClick: function () { setAberto(!aberto); if (!aberto) consultar({}); } }, 'Editar'),
-          ativa && h(K.Button, { variant: 'danger', onClick: function () { enviar('DELETE'); } }, 'Cancelar'),
+          ativa && !confCancelar && h(K.Button, { variant: 'danger', onClick: function () { setConfCancelar(true); } }, 'Cancelar'),
+          ativa && confCancelar && h(K.Button, { variant: 'danger', onClick: function () { enviar('DELETE'); } }, 'Confirmar cancelamento'),
+          ativa && confCancelar && h(K.Button, { variant: 'ghost', onClick: function () { setConfCancelar(false); } }, 'Voltar'),
           !ativa && !confExcluir && h(K.Button, { variant: 'primary', onClick: function () { enviar('PATCH', { status: 'confirmada' }); } }, 'Reativar'),
           !ativa && !confExcluir && h(K.Button, { variant: 'danger', onClick: function () { setMsg(''); setConfExcluir(true); } }, 'Excluir')))),
       confExcluir && h('tr', null, h('td', { colSpan: 7 }, h('div', { className: 'k1-row', role: 'alert' },
@@ -403,7 +407,7 @@
     var sm = useState(''), msg = sm[0], setMsg = sm[1];
     function enviar(metodo, corpo) {
       api(p.token, metodo, base, corpo).then(function () { setMsg(''); setEditando(false); setConfCancelar(false); p.aoMudar(corpo && corpo.data ? corpo.data : null, corpo && corpo.horario ? corpo.horario : null); })
-        .catch(function (e) { setMsg(e.status === 409 ? 'A mesa não está livre nessa data e horário, ou não comporta essas pessoas. Escolha outro horário ou mude de mesa na aba Reservas.' : e.message); });
+        .catch(function (e) { setMsg(e.status === 409 ? 'A mesa não está livre nessa data e horário, ou não comporta essas pessoas. Escolha outro horário ou mude de mesa na aba Workspace.' : e.message); });
     }
     return h('div', { className: 'k1-stack' },
       h('div', { className: 'k1-row' },
@@ -595,7 +599,7 @@
     var plural = lista.length > 1;
     return 'Não dá para remover ' + oQue + ': há reserva' + (plural ? 's' : '') + ' ativa' + (plural ? 's' : '')
       + (lista.length ? ' (' + lista.map(function (x) { return '#' + (x && typeof x === 'object' ? x.id : x); }).join(', ') + ')' : '')
-      + '. Cancele ' + (plural ? 'essas reservas' : 'a reserva') + ' na aba Reservas e tente de novo.';
+      + '. Cancele ' + (plural ? 'essas reservas' : 'a reserva') + ' na aba Workspace e tente de novo.';
   }
 
   // Uma linha que descreve o local da mesa (até 150 caracteres). Aparece no mapa, na reserva e na consulta de disponibilidade.
@@ -738,7 +742,7 @@
       setEnviando(true);
       api(p.token, 'POST', '/empresas/' + encodeURIComponent(p.empresa) + '/excluir', { senha: senha, confirmarNome: confirmar })
         .then(function () { setSenha(''); p.aoExcluir(); })
-        .catch(function (e) { setSenha(''); setMsg(e.status === 403 && /senha/.test(e.message) ? 'Senha do administrador incorreta.' : e.message); })
+        .catch(function (e) { setSenha(''); setMsg(e.status === 403 && /senha/.test(e.message) ? (p.sessaoUsuario ? 'Sua senha está incorreta.' : 'Senha do administrador incorreta.') : e.message); })
         .then(function () { setEnviando(false); });
     }
     return h('div', { className: 'k1-stack', style: { borderTop: '1px solid var(--border)', paddingTop: 16, marginTop: 8 } },
@@ -748,8 +752,8 @@
         h('div', null, 'Excluir ', h('b', null, p.nome), ' apaga o agente, os ambientes, as mesas, as reservas e a chave de API. ', h('b', null, 'Não dá para desfazer.'), ' Fica um registro completo no histórico.'),
         h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'Digite o nome da empresa para confirmar'),
           h('input', { type: 'text', value: confirmar, autoComplete: 'off', 'aria-label': 'Nome da empresa para confirmar a exclusão', onChange: function (e) { setConfirmar(e.target.value); setMsg(''); } })),
-        h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'Senha do administrador'),
-          h('input', { type: 'password', value: senha, autoComplete: 'off', 'aria-label': 'Senha do administrador', onChange: function (e) { setSenha(e.target.value); setMsg(''); } })),
+        h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, p.sessaoUsuario ? 'Sua senha de acesso (a mesma do login)' : 'Senha do administrador do servidor'),
+          h('input', { type: 'password', value: senha, autoComplete: 'off', 'aria-label': p.sessaoUsuario ? 'Sua senha de acesso' : 'Senha do administrador', onChange: function (e) { setSenha(e.target.value); setMsg(''); } })),
         msg && h('div', { className: 'erro', role: 'alert' }, msg),
         h('div', { className: 'k1-row' },
           h(K.Button, { type: 'submit', variant: 'danger', disabled: enviando || confirmar !== p.nome || !senha }, enviando ? 'Excluindo…' : 'Excluir empresa definitivamente'),
@@ -935,7 +939,7 @@
           h(NovaMesa, { key: 'nova-' + a.nome + a.mesas.length, ambiente: a.nome, token: p.token, empresa: p.empresa, recarregar: carregar }));
       }),
       reservasOn && h(NovoAmbiente, { token: p.token, empresa: p.empresa, recarregar: carregar }),
-      est && h(ExcluirEmpresa, { key: 'ex-' + p.empresa, nome: est.nome, token: p.token, empresa: p.empresa, aoExcluir: p.aoExcluir }));
+      est && p.podeExcluir && h(ExcluirEmpresa, { key: 'ex-' + p.empresa, sessaoUsuario: p.sessaoUsuario, nome: est.nome, token: p.token, empresa: p.empresa, aoExcluir: p.aoExcluir }));
   }
 
   var CAMPOS = [
@@ -1123,10 +1127,15 @@
     function desfazer(seq) {
       api(p.token, 'POST', '/empresas/' + encodeURIComponent(p.empresa) + '/historico/' + seq + '/desfazer')
         .then(function () { setMsg('Ação desfeita e registrada.'); setRecarga(recarga + 1); })
-        .catch(function (e) { setMsg(e.status === 409 ? (e.message || 'Não foi possível desfazer.') : e.message); });
+        .catch(function (e) {
+          var livres = e.dados && Array.isArray(e.dados.disponibilidade) ? e.dados.disponibilidade.reduce(function (t, a) { return t.concat(a.mesas.map(function (m) { return m.id; })); }, []) : [];
+          setMsg(e.status === 409 && e.dados && e.dados.status === 'indisponivel'
+            ? 'Não dá para desfazer: a mesa já foi ocupada por outra reserva nesse horário.' + (livres.length ? ' Mesas livres: ' + livres.join(', ') + '.' : '') + ' Mude a reserva para outro horário ou mesa.'
+            : e.message);
+        });
     }
-    var desfeitos = {};
-    (lista || []).forEach(function (e) { if (e.acao === 'desfeita') desfeitos[e.refSeq] = true; });
+    var desfeitos = {}, excluidas = {};
+    (lista || []).forEach(function (e) { if (e.acao === 'desfeita') desfeitos[e.refSeq] = true; if (e.entidade === 'reserva' && e.acao === 'reserva_excluida') excluidas[e.entidadeId] = true; });
     return h('section', { className: 'painel k1-stack' },
       h('h2', null, 'Histórico de modificações'),
       h('div', { className: 'rotulo' }, 'Nada é apagado. Desfazer cria um novo registro.'),
@@ -1141,7 +1150,7 @@
             h('td', null, (e.operador ? e.operador + ' · ' : '') + (PAPEL[e.papel] || e.papel) + (e.usuarioEmail ? ' · ' + e.usuarioEmail : '')),
             h('td', null, objeto(e) + ' · ' + (ROTULO[e.acao] || e.acao) + (e.refSeq ? ' (#' + e.refSeq + ')' : '')),
             h('td', { className: 'mono', style: { fontSize: 12 } }, e.acao === 'excluida' && e.entidade === 'conhecimento' ? 'removido: ' + e.antes.titulo : e.acao === 'criada' && e.entidade === 'reserva' ? 'pessoas ' + e.depois.pessoas + ', ' + fmt.data(e.depois.data) + ' ' + fmt.hora(e.depois.horario) + ', ' + e.depois.mesaId + ', ' + fmt.marcacao(e.depois.criadaEm) : mudancas(e, fmt)),
-            h('td', null, e.entidade === 'reserva' && !desfeitos[e.seq] && h(K.Button, { variant: 'secondary', onClick: function () { desfazer(e.seq); } }, 'Desfazer')));
+            h('td', null, e.entidade === 'reserva' && !desfeitos[e.seq] && !excluidas[e.entidadeId] && e.acao !== 'reserva_excluida' && h(K.Button, { variant: 'secondary', onClick: function () { desfazer(e.seq); } }, 'Desfazer')));
         }))),
       excluidas.length > 0 && h('div', { className: 'k1-stack', style: { borderTop: '1px solid var(--border)', paddingTop: 16 } },
         h('h2', null, 'Empresas excluídas'),
@@ -1937,7 +1946,7 @@
           sessaoUsuario && h(MinhaConta, { token: token }),
           h(K.Button, { variant: 'ghost', onClick: function () { if (sessaoUsuario) { api(token, 'POST', '/logout').catch(function () {}); } gravarToken(''); gravarOperador(''); setToken(''); setEmpresas(null); setCfgLiberada(false); } }, 'Sair')),
         h(FormatosEmpresa, { key: empresa, empresa: empresa, token: token },
-          h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoMiaMudar: function (ativo) { setMiaPorEmpresa(function (m) { var n = Object.assign({}, m); n[empresa] = ativo; return n; }); }, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })))));
+          h(abaAtual === 'Configuração' && !ehAdm && !cfgLiberada ? SenhaConfig : tela, { sessaoUsuario: sessaoUsuario, podeExcluir: Boolean(papelEu) && papelEu !== 'equipe', podeMembros: papelEu === 'gestor' || ehAdm || papelEu === 'cliente', ehAdm: ehAdm, aoMiaMudar: function (ativo) { setMiaPorEmpresa(function (m) { var n = Object.assign({}, m); n[empresa] = ativo; return n; }); }, aoLiberar: function () { setCfgLiberada(true); }, token: token, empresa: empresa, empresas: empresas, aoRenomear: recarregarEmpresas, aoMudar: aposMudarWorkspaces, aoExcluir: aposExcluir, key: abaAtual + empresa })))));
   }
 
   ReactDOM.createRoot(document.getElementById('root')).render(h(App));
