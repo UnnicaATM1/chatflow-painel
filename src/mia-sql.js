@@ -33,6 +33,11 @@ export function operacoesMiaSql({ obter, listar, gravar, lote }) {
   const parametrosListar = async (empresa) => (await listar(`SELECT p.parametro_id, p.nome, p.pergunta, p.tipo, p.opcoes, p.ativo,
       EXISTS (SELECT 1 FROM mia_respostas r WHERE r.empresa_id = p.empresa_id AND r.parametro_id = p.parametro_id) AS tem
     FROM mia_parametros p WHERE p.empresa_id = ? ORDER BY p.ordem`, empresa)).map(parametroDe);
+  const vigiaObter = async (empresa) => {
+    const l = await obter('SELECT ativo, inicio, fim, dias, intervalo_min, controle, proxima_em, rodada, rodada_ate, lido_ate, ultima_ok_em FROM mia_vigia WHERE empresa_id = ?', empresa);
+    return l && { ativo: Boolean(l.ativo), inicio: l.inicio, fim: l.fim, dias: JSON.parse(l.dias), intervaloMin: l.intervalo_min, proximaEm: l.proxima_em ?? null,
+      rodada: l.rodada ?? null, rodadaAte: l.rodada_ate ?? null, lidoAte: l.lido_ate ?? null, ultimaOkEm: l.ultima_ok_em ?? null, controle: l.controle };
+  };
   return {
     miaAcessoObter: acessoObter,
     async miaAcessoDefinir(empresa, { ativo, retencaoDias, salt, em, por }) {
@@ -221,6 +226,39 @@ export function operacoesMiaSql({ obter, listar, gravar, lote }) {
         if (p.tipo === 'texto') return { ...base, ultimas: textos.filter((t) => t.parametro_id === p.parametro_id).map((t) => ({ valor: t.valor, dia: t.dia })) };
         return { ...base, valores: valores.filter((v) => v.parametro_id === p.parametro_id).map((v) => ({ valor: v.valor, n: v.n })) };
       });
+    },
+
+    // MIA Vigia. Sem registro: null (a rota aplica o padrão). O cálculo de horário fica fora do banco.
+    miaVigiaObter: vigiaObter,
+    // Cria ou atualiza a configuração; zera só proxima_em e preserva rodada, rodada_ate, lido_ate e ultima_ok_em. Soma 1 ao controle.
+    async miaVigiaSalvar(empresa, { ativo, inicio, fim, dias, intervaloMin }) {
+      await gravar(`INSERT INTO mia_vigia (empresa_id, ativo, inicio, fim, dias, intervalo_min, controle, proxima_em) VALUES (?, ?, ?, ?, ?, ?, 1, NULL)
+        ON CONFLICT (empresa_id) DO UPDATE SET ativo = excluded.ativo, inicio = excluded.inicio, fim = excluded.fim, dias = excluded.dias,
+          intervalo_min = excluded.intervalo_min, proxima_em = NULL, controle = mia_vigia.controle + 1`, empresa, ativo ? 1 : 0, inicio, fim, JSON.stringify(dias), intervaloMin);
+      return vigiaObter(empresa);
+    },
+    // Uma única gravação condicional: só grava se o controle atual for igual ao recebido (soma 1). controle 0 = sem registro: cria com a
+    // configuração padrão; se outra chamada criou antes, false. rodada null (fora do horário): grava só proxima_em, mantém rodada e rodada_ate.
+    async miaVigiaReservar(empresa, { controle, proximaEm, rodada = null, rodadaAte = null }) {
+      let mudou;
+      if (controle === 0) {
+        mudou = await gravar(`INSERT INTO mia_vigia (empresa_id, controle, proxima_em, rodada, rodada_ate) VALUES (?, 1, ?, ?, ?)
+          ON CONFLICT (empresa_id) DO NOTHING`, empresa, proximaEm, rodada, rodada ? rodadaAte : null);
+      } else if (rodada) {
+        mudou = await gravar('UPDATE mia_vigia SET proxima_em = ?, rodada = ?, rodada_ate = ?, controle = controle + 1 WHERE empresa_id = ? AND controle = ?',
+          proximaEm, rodada, rodadaAte, empresa, controle);
+      } else {
+        mudou = await gravar('UPDATE mia_vigia SET proxima_em = ?, controle = controle + 1 WHERE empresa_id = ? AND controle = ?', proximaEm, empresa, controle);
+      }
+      return mudou === 1;
+    },
+    // Só a rodada atual (outra, ou sem registro: false, sem gravar). ok: lido_ate = rodada_ate e ultima_ok_em = em. Sem ok: true, nada muda.
+    // Rodada já concluída: true sem mudar nada. Não apaga a rodada: repetir o fim é inofensivo.
+    async miaVigiaConcluir(empresa, { rodada, ok, em }) {
+      if (!rodada) return false;
+      // Já concluída (lido_ate = rodada_ate): true sem mudar nada, nem ultima_ok_em.
+      if (ok && await gravar('UPDATE mia_vigia SET lido_ate = rodada_ate, ultima_ok_em = ? WHERE empresa_id = ? AND rodada = ? AND lido_ate IS NOT rodada_ate', em, empresa, rodada) === 1) return true;
+      return Boolean(await obter('SELECT 1 AS x FROM mia_vigia WHERE empresa_id = ? AND rodada = ?', empresa, rodada));
     },
 
     async miaAcaoCriar(empresa, { id, motivo, descricao, responsavel, criadaEm }) {
