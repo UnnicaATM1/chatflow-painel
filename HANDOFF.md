@@ -14,7 +14,7 @@ worker-sites: 97%
 usuarios-camadas: 92%
 cardapio-link: 85%
 reversa-docs: 90%
-mia-analise: 90%
+mia-analise: 93%
 geral: 85%
 <!-- STATUS_END -->
 
@@ -32,12 +32,11 @@ Regras deste bloco, sempre seguir:
 
 MIA (feature 008) publicada em produção em 22/12/2026: versão 0.3.1, commit `6fa849b`, migrações 0009 e 0010 aplicadas no D1 `chatflow-prod`. O ADM liga por empresa em Configuração > Recursos desta empresa. A Park Foz (`empresa_1`) já está com a MIA ligada.
 Envio das conversas montado em RASCUNHO no canal `f321777`: fluxo `f321777s5285977` "MIA - Enviar conversa ao painel" e tarefa de IA `f321777at1068143`. Testado em 23/12/2026 com contato falso: 5 envios aceitos em produção, desfecho e motivo certos, sem reenvio quando não há mensagem nova. Não publicado nem ligado ao fluxo de conversa `f321777s5215545`.
-Aba MIA na branch `feature-008-mia` (23/12/2026): com a chave cadastrada, "Atualizar" busca as conversas novas na hora (ADM e Gestor) e repete sozinha a cada 20 minutos com a tela aberta. Sem chave, só recarrega os números. Contato apagado não volta na busca (migração `0011_mia_apagados`, só tabela nova). Falta produção e falta provar com conversas reais.
+No staging desde 23/12/2026, aba MIA: com a chave cadastrada, "Atualizar" busca as conversas novas na hora (ADM e Gestor) e repete sozinha a cada 20 minutos com a tela aberta. Sem chave, só recarrega os números. Contato apagado não volta na busca (migração `0011_mia_apagados`, só tabela nova). Falta produção e falta provar com conversas reais. Também no staging: correções de tela da TASK-031 e mesa bloqueada identificada no Mapa (TASK-033). 546 testes e 21 casos de tela no Chrome, com dados falsos, passaram.
 Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. Passaram os 432 testes JS. Aba MIA não conferida com login real de ADM em produção. Rust e Postgres não têm a MIA (Postgres responde 501). Guia: `docs/mia.md`.
 
 ## ✅ Pendências ativas
 
-- [ ] TASK-033 (T003): mesa bloqueada para reserva aparece livre no Mapa. Campo aditivo `reservavel` em JS e Rust, opção B de `docs/investigacao-mesa-bloqueada.md`.
 - [ ] Acesso: a rota de contexto de acesso revela se um e-mail existe. Decidir se responde igual nos dois casos.
 - [ ] LGPD, decisão do João: apagar um contato limpa só a MIA; nome e contato da reserva continuam no Histórico mesmo depois de excluir a reserva, e não há caminho para apagar.
 - [ ] MIA (008): o envio pelo fluxo (`f321777s5285977`, rascunho) fica parado, porque junto com a busca pelo painel contaria cada conversa duas vezes. Não ligar na mesma empresa.
