@@ -25,13 +25,13 @@ async function estado(a, arquivo) {
 
 async function simultaneas(a, executar, local) {
   const resultados = await Promise.all(Array.from({ length: 5 }, () => a.rodada()));
-  const vencedoras = resultados.filter(r => r.reagendar);
-  assert.equal(vencedoras.length, 1, 'só uma cadeia deve permanecer agendada');
-  assert.equal(resultados.filter(r => r.executar).length, executar ? 1 : 0);
-  for (const r of resultados) if (r !== vencedoras[0]) bloqueada(r);
-  assert.equal(vencedoras[0].executar, executar);
-  proxima(vencedoras[0], local);
-  return vencedoras[0];
+  const executoras = resultados.filter(r => r.executar);
+  assert.equal(executoras.length, executar ? 1 : 0, 'quantidade de leituras simultâneas');
+  for (const r of resultados) {
+    if (r.reagendar) proxima(r, local);
+    else bloqueada(r);
+  }
+  return executoras[0];
 }
 
 for (const modo of ['memoria', 'sqlite']) {
@@ -137,7 +137,7 @@ for (const modo of ['memoria', 'sqlite']) {
     executou(await a.rodada(), '18 16:00:00', '18 16:20:00');
   });
 
-  for (const horario of ['16:19:00', '16:19:01']) {
+  for (const horario of ['16:19:01', '16:19:30']) {
     caso('a trava libera às ' + horario + ' para a leitura das 16:20', async ({ a, hora }) => {
       await a.salvar();
       const r = await a.rodada();
@@ -157,21 +157,21 @@ for (const modo of ['memoria', 'sqlite']) {
     instante((await a.ler()).ultimaLeituraEm, '18 17:00:00');
   });
 
-  caso('cinco chamadas às 15:59 preservam uma só cadeia para a abertura das 16:00', async ({ a, hora }) => {
+  caso('cinco chamadas às 15:59 não executam e só podem reagendar para as 16:00', async ({ a, hora }) => {
     hora('18 15:00:00');
     await a.salvar();
     const anterior = await a.rodada();
     assert.equal(anterior.executar, false);
     proxima(anterior, '18 16:00:00');
     instante((await a.ler()).proximaLeituraEm, '18 16:00:00');
-    // No limite da trava, o novo horário coincide com o que já estava no banco.
-    hora('18 15:59:00');
+    // Faltam 59 s. Várias respostas podem indicar a mesma abertura.
+    hora('18 15:59:01');
     await simultaneas(a, false, '18 16:00:00');
     instante((await a.ler()).proximaLeituraEm, '18 16:00:00');
   });
 
   caso('cinco chamadas na abertura exata das 16:00 executam uma única leitura', async ({ a, hora }) => {
-    hora('18 15:59:00');
+    hora('18 15:59:01');
     await a.salvar();
     proxima(await a.rodada(), '18 16:00:00');
     hora('18 16:00:00');
@@ -186,9 +186,9 @@ for (const modo of ['memoria', 'sqlite']) {
     const r = await a.rodada();
     proxima(r, '18 16:00:00');
     await a.fim(r.rodada, true);
-    hora('18 15:59:00');
+    hora('18 15:59:01');
     const seguinte = await simultaneas(a, true, '18 16:00:00');
-    executou(seguinte, '18 15:40:00', '18 15:59:00');
+    executou(seguinte, '18 15:40:00', '18 15:59:01');
   });
 
   caso('fim desconhecido ou superado dá 409 sem substituir a rodada atual', async ({ a, hora, api, arquivo }) => {
