@@ -63,9 +63,10 @@ async function lerJson(ctx, caminho, params) {
   const timer = setTimeout(() => controle.abort(), ctx.tempoMs);
   try {
     // Mesmo que o `buscar` ignore o sinal, a chamada termina quando o tempo ou o prazo estoura.
+    // redirect: 'manual' (o motor da Cloudflare recusa 'error'): o 3xx volta sem ser seguido e cai em !ok, então a chave nunca vai a outro endereço.
     const abortou = new Promise((_, rejeitar) => controle.signal.addEventListener('abort', () => rejeitar(new ErroBusca('indisponivel'))));
     abortou.catch(() => {});
-    const resposta = await Promise.race([abortou, ctx.buscar(url, { method: 'GET', redirect: 'error', signal: controle.signal,
+    const resposta = await Promise.race([abortou, ctx.buscar(url, { method: 'GET', redirect: 'manual', signal: controle.signal,
       headers: { Authorization: `Bearer ${chave}`, Accept: 'application/json' } })]);
     if (resposta.status === 401 || resposta.status === 403) throw new ErroBusca('chave');
     if (resposta.status === 429) throw new ErroBusca('limite');
