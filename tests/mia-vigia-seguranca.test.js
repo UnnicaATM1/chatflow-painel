@@ -1,10 +1,6 @@
 'use strict';
 
 // TASK-040 — isolamento e concorrência pelo contrato de docs/plano-mia-vigia.md.
-// DÚVIDAS
-// - Acesso de chave a outra empresa pode ser 403 ou 404.
-// - A trava só especifica executar e reagendar. Verificamos também que a
-//   configuração e o direito de finalizar a rodada anterior permanecem intactos.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
@@ -25,6 +21,17 @@ function linhas(arquivo, id) {
 // da rodada atual concluindo-a depois de cada tentativa indevida.
 async function estado(a, arquivo) {
   return { config: await a.ler(), linhas: arquivo && linhas(arquivo, a.id) };
+}
+
+async function simultaneas(a, executar, local) {
+  const resultados = await Promise.all(Array.from({ length: 5 }, () => a.rodada()));
+  const vencedoras = resultados.filter(r => r.reagendar);
+  assert.equal(vencedoras.length, 1, 'só uma cadeia deve permanecer agendada');
+  assert.equal(resultados.filter(r => r.executar).length, executar ? 1 : 0);
+  for (const r of resultados) if (r !== vencedoras[0]) bloqueada(r);
+  assert.equal(vencedoras[0].executar, executar);
+  proxima(vencedoras[0], local);
+  return vencedoras[0];
 }
 
 for (const modo of ['memoria', 'sqlite']) {
@@ -142,15 +149,46 @@ for (const modo of ['memoria', 'sqlite']) {
     });
   }
 
-  caso('chamadas simultâneas têm uma única vencedora que pode concluir', async ({ a }) => {
+  caso('cinco chamadas logo após salvar deixam uma única rodada válida', async ({ a, hora }) => {
+    hora('18 17:00:00');
     await a.salvar();
-    const resultados = await Promise.all(Array.from({ length: 6 }, () => a.rodada()));
-    const vencedoras = resultados.filter(r => r.executar === true);
-    assert.equal(vencedoras.length, 1);
-    for (const r of resultados) if (r !== vencedoras[0]) bloqueada(r);
-    proxima(vencedoras[0], '18 16:20:00');
-    await a.fim(vencedoras[0].rodada, true);
+    const r = await simultaneas(a, true, '18 17:20:00');
+    await a.fim(r.rodada, true);
+    instante((await a.ler()).ultimaLeituraEm, '18 17:00:00');
+  });
+
+  caso('cinco chamadas às 15:59 preservam uma só cadeia para a abertura das 16:00', async ({ a, hora }) => {
+    hora('18 15:00:00');
+    await a.salvar();
+    const anterior = await a.rodada();
+    assert.equal(anterior.executar, false);
+    proxima(anterior, '18 16:00:00');
+    instante((await a.ler()).proximaLeituraEm, '18 16:00:00');
+    // No limite da trava, o novo horário coincide com o que já estava no banco.
+    hora('18 15:59:00');
+    await simultaneas(a, false, '18 16:00:00');
+    instante((await a.ler()).proximaLeituraEm, '18 16:00:00');
+  });
+
+  caso('cinco chamadas na abertura exata das 16:00 executam uma única leitura', async ({ a, hora }) => {
+    hora('18 15:59:00');
+    await a.salvar();
+    proxima(await a.rodada(), '18 16:00:00');
+    hora('18 16:00:00');
+    const r = await simultaneas(a, true, '18 16:20:00');
+    await a.fim(r.rodada, true);
     instante((await a.ler()).ultimaLeituraEm, '18 16:00:00');
+  });
+
+  caso('às 15:59 com janela já aberta uma só das cinco chamadas executa', async ({ a, hora }) => {
+    hora('18 15:40:00');
+    await a.salvar({ ...ligado, inicio: '15:00', fim: '16:00' });
+    const r = await a.rodada();
+    proxima(r, '18 16:00:00');
+    await a.fim(r.rodada, true);
+    hora('18 15:59:00');
+    const seguinte = await simultaneas(a, true, '18 16:00:00');
+    executou(seguinte, '18 15:40:00', '18 15:59:00');
   });
 
   caso('fim desconhecido ou superado dá 409 sem substituir a rodada atual', async ({ a, hora, api, arquivo }) => {
@@ -173,11 +211,19 @@ for (const modo of ['memoria', 'sqlite']) {
   caso('Vigia ativo impede busca direta antes de consultar a plataforma, desligado libera', async ({ a, configurarBusca, api, hora }) => {
     let chamadas = 0;
     configurarBusca(a.id, async () => { chamadas++; return Response.json({ data: [] }); });
+    const estadoBusca = async () => {
+      const r = await api('GET', a.mia + 'estado');
+      assert.equal(r.status, 200);
+      return r.corpo.buscaLigada;
+    };
+    assert.equal(await estadoBusca(), true);
     await a.salvar();
+    assert.equal(await estadoBusca(), false);
     const buscar = () => api('POST', a.mia + 'buscar', { pagina: 1 });
     assert.equal((await buscar()).status, 409);
     assert.equal(chamadas, 0);
     await a.salvar(padrao);
+    assert.equal(await estadoBusca(), true);
     hora('18 16:03:00'); // fora do intervalo de proteção da busca manual
     assert.equal((await buscar()).status, 200);
     assert.equal(chamadas, 1);

@@ -1,12 +1,6 @@
 'use strict';
 
-// TASK-040 — contrato público de docs/plano-mia-vigia.md (d1d073f).
-// DÚVIDAS
-// - Fim repetido: 409 ou sucesso idempotente? Em ambos, não pode mover os marcos.
-// - Se fim atrasar, ultimaLeituraEm é ate ou a confirmação? O cursor é sempre ate.
-// - PUT idêntico limpa o agendamento? Testamos a limpeza com mudança e a auditoria sem mudança.
-// - Desligado dentro da janela: qual a próxima abertura? Consideramos a próxima ocorrência de inicio.
-// - Para PUT e fim bem-sucedidos, não há corpo nem status exatos no plano. Aceitamos 2xx.
+// TASK-040 — contrato público do Vigia, revisões 1 e 2 (fb0d654 e 2311755).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdtempSync, rmSync } = require('node:fs');
@@ -29,6 +23,28 @@ function instante(valor, local) {
   assert.match(valor, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/);
   assert.equal(new Date(valor).toISOString(), iso(local));
 }
+function conferirRodada(r, agora) {
+  assert.equal(typeof r.executar, 'boolean');
+  assert.equal(typeof r.reagendar, 'boolean');
+  if (r.executar) {
+    assert.equal(r.reagendar, true);
+    assert.ok(typeof r.rodada === 'string' && r.rodada.length > 0);
+    assert.equal(typeof r.instrucao, 'string');
+    assert.ok(Number.isFinite(Date.parse(r.desde)) && Number.isFinite(Date.parse(r.ate)));
+    assert.equal(r.desdeUnix, Math.floor(Date.parse(r.desde) / 1000));
+  } else {
+    for (const campo of ['rodada', 'desde', 'desdeUnix', 'ate', 'instrucao']) assert.equal(r[campo], null, campo);
+  }
+  if (r.reagendar) {
+    const faltam = Date.parse(r.proximaEm) - agora;
+    assert.ok(faltam > 0, 'próxima leitura deve ser futura');
+    assert.match(r.proximaLocal, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
+    assert.equal(r.esperaMin, String(Math.max(1, Math.ceil(faltam / 60000))));
+  } else {
+    for (const campo of ['proximaEm', 'proximaLocal', 'esperaMin']) assert.equal(r[campo], null, campo);
+  }
+}
+
 function proxima(r, local) {
   assert.equal(r.reagendar, true);
   instante(r.proximaEm, local);
@@ -90,6 +106,7 @@ async function montar(modo, t) {
       async rodada() {
         const r = await api('POST', url + '/rodada', {}, chave);
         assert.equal(r.status, 200, 'POST /mia/vigia/rodada');
+        conferirRodada(r.corpo, agora);
         return r.corpo;
       },
       fim: (rodada, sucesso) => ok('POST', url + '/fim', { rodada, ok: sucesso }, chave),
@@ -116,7 +133,7 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
     for (const intervaloMin of [20, 30, 60]) {
       const config = { ...ligado, inicio: '00:00', fim: '23:59', dias: [1, 7], intervaloMin };
       await a.salvar(config);
-      conferirConfig(await a.ler(), config);
+      conferirConfig(await a.ler(), { ...config, proximaLeituraEm: null });
     }
   });
 
@@ -147,6 +164,9 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
     await a.fim(r.rodada, true);
     const antes = await a.ler();
     instante(antes.proximaLeituraEm, '18 16:20:00');
+    await a.salvar(ligado);
+    assert.deepEqual(await a.ler(), antes, 'PUT idêntico preserva a leitura e o agendamento');
+    assert.equal((await a.eventos()).length, n);
     const alterada = { ...ligado, intervaloMin: 30 };
     await a.salvar(alterada);
     const depois = await a.ler();
@@ -193,7 +213,20 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
     const r = await a.rodada();
     assert.equal(r.executar, false);
     proxima(r, '19 16:00:00');
+    assert.equal(r.esperaMin, '1380');
+    assert.equal((await a.ler()).proximaLeituraEm, null);
   });
+
+  for (const [horario, espera] of [['16:00:00', '20'], ['01:40:59', '20'], ['01:59:50', '1']]) {
+    caso('esperaMin em texto às ' + horario + ' vale ' + espera, async ({ a, hora }) => {
+      await a.salvar();
+      hora('19 ' + horario);
+      const r = await a.rodada();
+      assert.equal(r.executar, true);
+      proxima(r, horario === '16:00:00' ? '19 16:20:00' : '19 02:00:00');
+      assert.equal(r.esperaMin, espera);
+    });
+  }
 
   caso('01:50 agenda a leitura final para 02:00 e então para a próxima abertura', async ({ a, hora }) => {
     await a.salvar();
@@ -207,6 +240,7 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
     assert.notEqual(final.rodada, r.rodada);
     executou(final, '19 01:50:00', '19 02:00:00');
     proxima(final, '19 16:00:00');
+    assert.equal(final.esperaMin, '840');
   });
 
   for (const [horario, esperado] of [['02:05:00', true], ['02:06:00', false]]) {
@@ -272,10 +306,10 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
     await a.salvar();
     const r = await a.rodada();
     executou(r, '18 15:40:00', '18 16:00:00');
-    hora('18 16:03:00');
+    hora('18 16:10:00');
     await a.fim(r.rodada, true);
     const ultima = (await a.ler()).ultimaLeituraEm;
-    assert.ok([ms('18 16:00:00'), ms('18 16:03:00')].includes(Date.parse(ultima)));
+    instante(ultima, '18 16:10:00');
     hora('18 16:20:00');
     const falha = await a.rodada();
     assert.notEqual(falha.rodada, r.rodada);
@@ -296,7 +330,7 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
     instante(antes.ultimaLeituraEm, '18 16:00:00');
     hora('18 16:02:00');
     const repetido = await api('POST', a.url + '/fim', { rodada: r.rodada, ok: true }, a.chave);
-    assert.ok(repetido.status === 409 || (repetido.status >= 200 && repetido.status < 300));
+    assert.equal(repetido.status, 200);
     assert.deepEqual(await a.ler(), antes);
     hora('18 16:20:00');
     executou(await a.rodada(), '18 16:00:00', '18 16:20:00');
