@@ -142,6 +142,19 @@ test('mais de 100 mensagens: continua lendo até completar, em ordem crescente e
   }
 });
 
+test('130 mensagens do mesmo contato, do mais novo para o mais antigo e no mesmo segundo: lê em blocos e ordena por conta própria', async () => {
+  const base = S('2026-12-23T13:00:00Z');
+  const todas = Array.from({ length: 130 }, (_, i) => ({ id: 9000 + i, type: i === 0 ? 'out' : 'in', content: `fala numero${i}`, ts: base + Math.floor(i / 2) }));
+  const p = plataforma({ subs: [sub(1)], ordem: 'desc', msgs: { f1u1: todas } });
+  const r = await rodar(p);
+  assert.equal(r.conversas[0].mensagens, 130);
+  assert.equal(r.conversas[0].inicio, new Date(base * 1000).toISOString());
+  assert.equal(r.conversas[0].fim, new Date((base + 64) * 1000).toISOString());
+  assert.equal(r.conversas[0].textos.length, 20);
+  assert.ok(r.conversas[0].textos[0].endsWith('numero1') && r.conversas[0].textos[19].endsWith('numero20'), 'primeiras 20 falas em ordem cronológica');
+  assert.ok(p.chamadas.filter((c) => c.caminho.endsWith('chat-messages')).length <= 4);
+});
+
 test('sem laço infinito: servidor que ignora o filtro e devolve sempre as mesmas 100 mensagens', async () => {
   const cem = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, type: 'in', content: `x${i}`, ts: S('2026-12-22T10:00:00Z') + i }));
   const p = plataforma({ subs: [sub(1)], falha: async (u) => (u.pathname.endsWith('chat-messages') ? resposta(200, { data: cem }) : null) });
@@ -161,7 +174,7 @@ test('sem laço infinito: servidor que ignora o filtro e devolve sempre as mesma
   assert.ok(p3.chamadas.filter((c) => c.caminho.endsWith('chat-messages')).length <= busca.LIMITES_BUSCA.leiturasPorContato);
 });
 
-test('comandos (#one, #park) são ignorados; dia sem fala do cliente não vira conversa', async () => {
+test('comandos (#one, #park) não viram texto; dia sem fala do cliente (só robô, atendente ou comando) não vira conversa', async () => {
   const p = plataforma({ subs: [sub(1), sub(2), sub(3)], msgs: {
     f1u1: [msg('2026-12-23T13:00:00Z', 'in', '#one'), msg('2026-12-23T13:01:00Z', 'in', 'preciso de mesa para 4'), msg('2026-12-23T13:02:00Z', 'out', 'claro'), msg('2026-12-23T13:03:00Z', 'in', '  #park  ')],
     f1u2: [msg('2026-12-23T13:00:00Z', 'in', '#one'), msg('2026-12-23T13:01:00Z', 'out', 'bem-vindo')],
@@ -171,9 +184,9 @@ test('comandos (#one, #park) são ignorados; dia sem fala do cliente não vira c
   assert.equal(r.conversas.length, 1);
   const c = r.conversas[0];
   assert.equal(c.id, 'busca-f1u1-2026-12-23');
-  assert.equal(c.mensagens, 2, 'os comandos não contam');
-  assert.equal(c.inicio, '2026-12-23T13:01:00.000Z');
-  assert.equal(c.fim, '2026-12-23T13:02:00.000Z');
+  assert.equal(c.mensagens, 4, 'mensagens do dia = todas, inclusive comandos');
+  assert.equal(c.inicio, '2026-12-23T13:00:00.000Z');
+  assert.equal(c.fim, '2026-12-23T13:03:00.000Z');
   assert.deepEqual(c.textos, ['preciso de mesa para 4'], 'só falas do cliente, sem comando');
   assert.equal(r.contatos, 3);
 });
@@ -199,7 +212,7 @@ test('campos da conversa: contato = telefone ou user_ns, em_andamento, sem motiv
   assert.deepEqual(lote.conversas[0].termos.map((t) => t.termo), ['calabresa', 'pizza']);
 });
 
-test('20 contatos em 2 dias cabem no lote; falas longas viram até 20 blocos de 2000 caracteres', async () => {
+test('20 contatos em 2 dias cabem no lote; mais de 20 falas: ficam as 20 primeiras em ordem cronológica', async () => {
   const msgs = {};
   const subs = Array.from({ length: 20 }, (_, i) => sub(i + 1));
   for (const s of subs) msgs[s.user_ns] = [msg('2026-12-22T15:00:00Z', 'in', 'ontem'), msg('2026-12-23T15:00:00Z', 'in', 'hoje')];
@@ -208,7 +221,9 @@ test('20 contatos em 2 dias cabem no lote; falas longas viram até 20 blocos de 
   assert.equal(r.conversas.length, 40);
   const longa = r.conversas.find((c) => c.id === 'busca-f1u1-2026-12-23');
   assert.equal(longa.mensagens, 60);
-  assert.ok(longa.textos.length <= 20 && longa.textos.every((t) => t.length <= 2000));
+  assert.equal(longa.textos.length, 20);
+  assert.ok(longa.textos.every((t) => t.length <= 2000));
+  assert.ok(longa.textos[0].endsWith(' 0') && longa.textos[19].endsWith(' 19'), 'as primeiras 20, em ordem');
   assert.equal(validarLote({ conversas: r.conversas }, SP).erro, undefined);
   // id acima do limite é descartado, não derruba o lote
   const comprido = { user_ns: 'u'.repeat(80), phone: '5511' };

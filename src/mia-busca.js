@@ -83,35 +83,28 @@ async function lerMensagens(buscar, chave, userNs, desdeS, tempoMs) {
     direcao ??= Number(lote[0].ts) > Number(lote[lote.length - 1].ts) ? 'desc' : 'asc';
     if (direcao === 'desc') fim = Math.min(...tempos); else inicio = Math.max(...tempos);
   }
-  return [...vistas.values()].sort((a, b) => a.ts - b.ts);
+  // A ordem da API não é documentada: ordena por tempo (empate: id), nunca confia na ordem recebida.
+  return [...vistas.values()].sort((a, b) => a.ts - b.ts || (Number(a.id) - Number(b.id) || 0));
 }
 
-// Uma conversa por dia do fuso, só nos dias com fala do cliente.
+// Uma conversa por dia do fuso, só nos dias com fala do cliente. `mensagens` e inicio/fim contam TODAS as mensagens do dia
+// (in, out, agent, inclusive comandos); só as falas do cliente que não são comando entram em `textos`.
+// validarLote aceita no máximo 20 textos: ficam as 20 primeiras falas em ordem cronológica (o total segue em `mensagens`).
 function conversasDoContato(user_ns, contato, mensagens, fuso) {
   const porDia = new Map();
-  for (const m of mensagens) {
-    const texto = typeof m.content === 'string' ? m.content.trim() : '';
-    if (COMANDO.test(texto)) continue;
+  for (const m of mensagens) { // já em ordem cronológica
     const dia = parede(m.ts * 1000, fuso).data;
     if (!porDia.has(dia)) porDia.set(dia, []);
     porDia.get(dia).push(m);
   }
   const saida = [];
   for (const [dia, lista] of [...porDia].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
-    const falas = lista.filter((m) => m.type === 'in');
-    if (!falas.length) continue;
+    const textos = lista
+      .filter((m) => m.type === 'in' && typeof m.content === 'string' && m.content.trim() && !COMANDO.test(m.content.trim()))
+      .map((m) => m.content.trim().slice(0, LIMITES_BUSCA.textoMax));
+    if (!textos.length) continue; // sem fala do cliente (só robô, atendente ou comando): não vira conversa
     const id = `busca-${user_ns}-${dia}`;
     if (id.length > LIMITES_BUSCA.idMax) continue;
-    // validarLote aceita até 20 textos de 2000 caracteres: as falas são agrupadas em blocos, só para contar palavras.
-    const textos = [];
-    let atual = '';
-    for (const m of falas) {
-      const t = typeof m.content === 'string' ? m.content.trim().slice(0, LIMITES_BUSCA.textoMax) : '';
-      if (!t) continue;
-      if (atual && atual.length + 1 + t.length > LIMITES_BUSCA.textoMax) { textos.push(atual); atual = ''; }
-      atual = atual ? `${atual}\n${t}` : t;
-    }
-    if (atual) textos.push(atual);
     saida.push({ id, canal: 'outro', contato, desfecho: 'em_andamento', mensagens: lista.length,
       inicio: new Date(lista[0].ts * 1000).toISOString(), fim: new Date(lista[lista.length - 1].ts * 1000).toISOString(),
       textos: textos.slice(0, LIMITES_BUSCA.textosMax) });
