@@ -172,7 +172,7 @@
     }
     function esqueci() {
       setErro(''); setInfo('');
-      chamarAcesso('esqueci', corpoBase).then(function () { setInfo('Se este e-mail tem acesso, o link para criar uma senha foi enviado. Cole o código recebido abaixo.'); setModo('definir'); })
+      chamarAcesso('esqueci', corpoBase).then(function () { setInfo('Pedido recebido. Este painel ainda não envia e-mail: peça o código de acesso ao administrador do workspace e cole abaixo.'); setModo('definir'); })
         .catch(function (e) { setErro(e.message); });
     }
     if (!ctxAcesso) return h('div', { className: 'pagina' }, h(K.EmptyState, null, 'Carregando…'));
@@ -193,6 +193,7 @@
             h('input', { type: 'text', value: codigo, autoComplete: 'off', onChange: function (e) { setCodigo(e.target.value); } })),
           h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, definindo ? 'Nova senha (mínimo 10 caracteres)' : 'Senha'),
             h('input', { type: 'password', value: senha, autoComplete: definindo ? 'new-password' : 'current-password', onChange: function (e) { setSenha(e.target.value); } })),
+          definindo && h('div', { className: 'rotulo' }, 'O código de redefinição de senha vale 1 hora e o de um convite novo vale 72 horas.'),
           info && h('div', { className: 'rotulo', role: 'status' }, info),
           erro && h('div', { className: 'erro', role: 'alert' }, erro),
           h(K.Button, { type: 'submit', disabled: ocupado || !senha || (definindo && (!codigo.trim() || !nome.trim())) }, definindo ? 'Criar senha e entrar' : 'Entrar'),
