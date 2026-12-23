@@ -25,7 +25,7 @@ Só o João configura o segredo `CHATFLOW_CONVERSAS_CHAVES` em cada ambiente. O 
 | 409 | A busca de conversas ainda não está ligada nesta empresa. |
 | 502 | O ChatFlow recusou a chave desta empresa. |
 | 503 | Muitas buscas seguidas. Tente de novo em alguns minutos. |
-| 502 | Não foi possível buscar as conversas agora. Inclui indisponibilidade ou espera superior a 10 segundos por chamada. |
+| 502 | Não foi possível buscar as conversas agora. Inclui indisponibilidade ou espera superior a 10 segundos por chamada ou a 25 segundos na página. |
 
 A tela segue `proxima` até receber `null` ou completar 10 páginas de 20 contatos. Com 20 contatos na página 10, a resposta indica `proxima: 11` para a tela avisar que pode haver mais contatos. A rota rejeita a página 11 com HTTP 400 sem consultar a plataforma. São até 200 contatos por busca, com até 5 leituras simultâneas. A ordem da lista não é garantida. Uma nova busca começa na primeira página. A cota padrão é de 1.000 chamadas por hora. Uma busca cheia usa cerca de 210 chamadas e pode usar mais se houver várias páginas de mensagens. Em caso de 503, a tela interrompe a busca e recarrega os dados já gravados.
 
