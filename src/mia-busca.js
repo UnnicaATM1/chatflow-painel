@@ -115,9 +115,13 @@ async function lerMensagens(ctx, userNs, desdeS) {
   return [...vistas.values()].sort((a, b) => a.ts - b.ts || (Number(a.id) - Number(b.id) || 0));
 }
 
-// Uma conversa por dia do fuso, só nos dias com fala do cliente. `mensagens` e inicio/fim contam TODAS as mensagens do dia
-// (in, out, agent, inclusive comandos); só as falas do cliente que não são comando entram em `textos`.
-// validarLote aceita no máximo 20 textos: ficam as 20 primeiras falas em ordem cronológica (o total segue em `mensagens`).
+// Uma conversa por dia do fuso, só nos dias com fala do cliente (qualquer tipo de mensagem, menos comando).
+// `mensagens` e inicio/fim contam TODAS as mensagens do dia (in, out, agent, inclusive comandos).
+// `textos`: só as falas de TEXTO do cliente (msg_type text ou ausente; áudio e imagem podem trazer endereço de arquivo em
+// `content`), juntas por quebra de linha em até 20 blocos de até 2000 caracteres (limites do validarLote). O que passar de
+// 20 blocos (40 mil caracteres) fica sem contar palavras, mas segue em `mensagens`. Dia só com áudio/imagem: `textos` vazio.
+const ehTexto = (m) => m.msg_type === undefined || m.msg_type === null || m.msg_type === 'text';
+const ehComando = (m) => ehTexto(m) && typeof m.content === 'string' && COMANDO.test(m.content.trim());
 function conversasDoContato(user_ns, contato, mensagens, fuso) {
   const porDia = new Map();
   for (const m of mensagens) { // já em ordem cronológica
@@ -127,15 +131,21 @@ function conversasDoContato(user_ns, contato, mensagens, fuso) {
   }
   const saida = [];
   for (const [dia, lista] of [...porDia].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
-    const textos = lista
-      .filter((m) => m.type === 'in' && typeof m.content === 'string' && m.content.trim() && !COMANDO.test(m.content.trim()))
-      .map((m) => m.content.trim().slice(0, LIMITES_BUSCA.textoMax));
-    if (!textos.length) continue; // sem fala do cliente (só robô, atendente ou comando): não vira conversa
+    const falas = lista.filter((m) => m.type === 'in' && !ehComando(m));
+    if (!falas.length) continue; // sem fala do cliente (só robô, atendente ou comando): não vira conversa
     const id = `busca-${user_ns}-${dia}`;
     if (id.length > LIMITES_BUSCA.idMax) continue;
+    const textos = [];
+    let atual = '';
+    for (const m of falas) {
+      const t = ehTexto(m) && typeof m.content === 'string' ? m.content.trim().slice(0, LIMITES_BUSCA.textoMax) : '';
+      if (!t) continue;
+      if (atual && atual.length + 1 + t.length > LIMITES_BUSCA.textoMax) { textos.push(atual); atual = ''; if (textos.length >= LIMITES_BUSCA.textosMax) break; }
+      atual = atual ? `${atual}\n${t}` : t;
+    }
+    if (atual && textos.length < LIMITES_BUSCA.textosMax) textos.push(atual);
     saida.push({ id, canal: 'outro', contato, desfecho: 'em_andamento', mensagens: lista.length,
-      inicio: new Date(lista[0].ts * 1000).toISOString(), fim: new Date(lista[lista.length - 1].ts * 1000).toISOString(),
-      textos: textos.slice(0, LIMITES_BUSCA.textosMax) });
+      inicio: new Date(lista[0].ts * 1000).toISOString(), fim: new Date(lista[lista.length - 1].ts * 1000).toISOString(), textos });
   }
   return saida;
 }
