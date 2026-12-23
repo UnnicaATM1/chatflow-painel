@@ -86,7 +86,7 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
   });
 
   test(`MIA: ADM e Gestor buscam sem duplicar nem afetar outra empresa (${modo})`, async (t) => {
-    const { e1, e2, gestor, login, ligar, chamar, configurarBusca } = await preparar(modo, t);
+    const { e1, e2, gestor, login, ligar, chamar, configurarBusca, relogio } = await preparar(modo, t);
     const adm = await login('Ana', 'adm', []);
     await ligar(e1);
     await ligar(e2);
@@ -105,6 +105,7 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     const antes = await resumo(e2);
     const base = { pagina: 1, proxima: null, contatos: 1, recebidas: 1 };
     assert.deepEqual(await pedir(adm, 1), { status: 200, corpo: { ...base, criadas: 1, atualizadas: 0 } });
+    relogio.agora += 2 * 60 * 1000;
     assert.deepEqual(await pedir(gestor, 1), { status: 200, corpo: { ...base, criadas: 0, atualizadas: 1 } });
     assert.deepEqual(await pedir(gestor, 10), { status: 200, corpo: { pagina: 10, proxima: null, contatos: 0, recebidas: 0, criadas: 0, atualizadas: 0 } });
     assert.deepEqual(paginas, [1, 1, 10]);
@@ -132,6 +133,28 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     assert.equal((await pedir(11)).status, 400);
     assert.equal(chamadas, antes, 'a página 11 não pode consultar a plataforma');
     assert.equal(decima.corpo.proxima, 11, 'a tela precisa avisar que há mais contatos');
+  });
+
+  test(`MIA: nova busca da mesma empresa só depois de 2 minutos do último início (${modo})`, async (t) => {
+    const { e1, e2, su, gestor, ligar, chamar, configurarBusca, relogio } = await preparar(modo, t);
+    await ligar(e1);
+    await ligar(e2);
+    let chamadas = 0; let falhar = false;
+    configurarBusca(JSON.stringify({ [e1]: marca, [e2]: marca }), async () => { chamadas++; return falhar ? new Response(null, { status: 500 }) : Response.json({ data: [] }); });
+    const pedir = async (e, token, pagina = 1) => (await chamar('POST', `/empresas/${e}/mia/buscar`, { token, corpo: { pagina } }));
+    const recusa = { status: 503, corpo: { erro: 'Esta empresa acabou de ser atualizada. Tente de novo em 2 minutos.' } };
+    assert.equal((await pedir(e1, gestor)).status, 200);
+    assert.deepEqual(await pedir(e1, su.token), recusa, 'vale para a empresa, não para a pessoa');
+    assert.equal(chamadas, 1, 'a recusa não consulta a plataforma');
+    assert.equal((await pedir(e2, su.token)).status, 200, 'outra empresa não é afetada');
+    for (const pagina of [2, 10]) assert.equal((await pedir(e1, gestor, pagina)).status, 200, 'as páginas seguintes não entram no limite');
+    relogio.agora += 2 * 60 * 1000 - 1;
+    assert.deepEqual(await pedir(e1, gestor), recusa);
+    relogio.agora += 1;
+    falhar = true;
+    assert.equal((await pedir(e1, gestor)).status, 502, 'liberada em 2 minutos; a recusa não reinicia a contagem');
+    falhar = false;
+    assert.deepEqual(await pedir(e1, gestor), recusa, 'busca que falhou também conta como início');
   });
 
   test(`MIA: falhas da plataforma viram mensagens públicas sem a chave (${modo})`, async (t) => {

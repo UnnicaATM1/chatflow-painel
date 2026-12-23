@@ -28,7 +28,9 @@ const cliente = (n, extra = {}) => ({ user_ns: `f1-user-${n}`, phone: `551191234
 async function montar(modo, t, { contatos = [], mensagens = {}, comChave = true } = {}) {
   const falsa = await criarPlataformaFalsa({ contatos, mensagens });
   t.after(() => falsa.fechar());
-  const plat = { ...plataformaWeb(), agora: () => AGORA };
+  // Relógio falso: a rota limita a busca (página 1) a uma por empresa a cada 2 minutos; o helper buscar() avança o relógio sozinho.
+  let agora = AGORA;
+  const plat = { ...plataformaWeb(), agora: () => agora };
   let store; let pasta = null;
   if (modo === 'memoria') store = criarRepositorioMemoria({ plat });
   else {
@@ -37,7 +39,7 @@ async function montar(modo, t, { contatos = [], mensagens = {}, comChave = true 
     t.after(async () => { try { await store.fechar?.(); } catch { /* já fechado */ } rmSync(pasta, { recursive: true, force: true }); });
   }
   const tokens = { cliente: 'tcl', integracao: 'ti' };
-  const base = criarContexto({ store, plat, tokens, adminSenha: 'admin-env', agora: () => AGORA });
+  const base = criarContexto({ store, plat, tokens, adminSenha: 'admin-env', agora: () => agora });
   const corpos = []; // tudo o que a API respondeu, para procurar vazamento
   const chamarCom = (ctx) => async (metodo, caminho, { token, corpo } = {}) => {
     const bytes = corpo === undefined ? null : new TextEncoder().encode(JSON.stringify(corpo));
@@ -61,10 +63,14 @@ async function montar(modo, t, { contatos = [], mensagens = {}, comChave = true 
   assert.equal((await prep('PUT', `/empresas/${e2}/mia/acesso`, { ...su, corpo: { ativo: true } })).status, 200);
   // Contexto do app com o segredo: JSON { "<id da empresa>": "<chave>" } e o endereço base do servidor falso.
   // DÚVIDA DE CONTRATO 1: nomes das opções do criarContexto (aqui conversasChaves e conversasBase). Só esta linha muda se forem outros.
-  const ctx = criarContexto({ store, plat, tokens, adminSenha: 'admin-env', agora: () => AGORA,
+  const ctx = criarContexto({ store, plat, tokens, adminSenha: 'admin-env', agora: () => agora,
     conversasChaves: comChave ? JSON.stringify({ [e1]: CHAVE_BOA }) : '{}', conversasBase: falsa.base });
   const chamar = chamarCom(ctx);
-  const buscar = (token, empresa, pagina = 1) => chamar('POST', `/empresas/${empresa}/mia/buscar`, { token, corpo: { pagina } });
+  const buscar = (token, empresa, pagina = 1, { semAvanco = false } = {}) => {
+    if (pagina === 1 && !semAvanco) agora += 121000; // passa do intervalo mínimo de 2 minutos entre inícios
+    return chamar('POST', `/empresas/${empresa}/mia/buscar`, { token, corpo: { pagina } });
+  };
+  const avancar = (ms) => { agora += ms; };
   const listar = async (empresa, de = '2026-12-01', ate = '2026-12-22') => {
     const r = await chamar('GET', `/empresas/${empresa}/mia/conversas?de=${de}&ate=${ate}`, su);
     assert.equal(r.status, 200);
@@ -76,7 +82,7 @@ async function montar(modo, t, { contatos = [], mensagens = {}, comChave = true 
     assert.equal(r.status, 200);
     return r.corpo.total;
   };
-  return { falsa, store, pasta, chamar, buscar, listar, totalConversas, corpos, e1, e2, su, gestor, equipe, chaveIngestao };
+  return { falsa, store, pasta, chamar, buscar, avancar, listar, totalConversas, corpos, e1, e2, su, gestor, equipe, chaveIngestao };
 }
 
 const SEM_CHAVE = { erro: 'A busca de conversas ainda não está ligada nesta empresa.' };
@@ -209,6 +215,25 @@ for (const modo of ['memoria', 'sqlite']) {
     assert.equal(lista[0].inicio, '2026-12-21T12:00:00.000Z', 'a primeira mensagem do dia não ficou de fora');
     const leituras = a.falsa.estado.requisicoes.filter((q) => q.caminho === '/subscriber/chat-messages');
     assert.ok(leituras.length >= 2 && leituras.length <= 10, `leituras do contato: ${leituras.length} (continua até completar, mas sem laço)`);
+  });
+
+  test(`busca ponta a ponta: limite de 2 minutos entre inícios na mesma empresa (${modo})`, async (t) => {
+    const contatos = Array.from({ length: 25 }, (_, i) => cliente(i + 1));
+    const mensagens = Object.fromEntries(contatos.map((c, i) => [c.user_ns, [msg(`l${i}`, 'in', `pedido ${i}`, '2026-12-21T15:00:00Z')]]));
+    const a = await montar(modo, t, { contatos, mensagens });
+    const r1 = await a.buscar(a.su.token, a.e1, 1);
+    assert.equal(r1.status, 200, JSON.stringify(r1.corpo));
+    const chamadas = a.falsa.estado.requisicoes.length;
+    a.avancar(60000); // 1 minuto depois: ainda dentro do intervalo
+    const r2 = await a.buscar(a.su.token, a.e1, 1, { semAvanco: true });
+    assert.equal(r2.status, 503, 'página 1 antes de 2 minutos responde 503');
+    assert.equal(r2.corpo.erro, 'Esta empresa acabou de ser atualizada. Tente de novo em 2 minutos.');
+    assert.equal(a.falsa.estado.requisicoes.length, chamadas, 'a busca recusada não chama a plataforma');
+    // As páginas 2 a 10 da busca em andamento não são limitadas.
+    const p2 = await a.buscar(a.su.token, a.e1, 2);
+    assert.equal(p2.status, 200, JSON.stringify(p2.corpo));
+    a.avancar(61000); // passou de 2 minutos desde o início
+    assert.equal((await a.buscar(a.su.token, a.e1, 1, { semAvanco: true })).status, 200, 'depois de 2 minutos a busca volta');
   });
 
   test(`busca ponta a ponta: virada do dia no fuso da empresa (${modo})`, async (t) => {

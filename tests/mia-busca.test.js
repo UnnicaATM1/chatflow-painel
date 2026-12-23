@@ -67,7 +67,7 @@ test('uma página: só GET, chave no cabeçalho e não na URL, sem redirecioname
   for (const c of p.chamadas) {
     assert.ok(c.url.startsWith('https://app.nicochat.com/api/'), c.url);
     assert.equal(c.init.method, 'GET');
-    assert.equal(c.init.redirect, 'error');
+    assert.equal(c.init.redirect, 'manual');
     assert.equal(c.init.headers.Authorization, `Bearer ${CHAVE}`);
     assert.ok(!c.url.includes(CHAVE) && !c.url.includes('chave'));
     assert.equal(c.init.body, undefined);
@@ -386,6 +386,12 @@ test('401 e 403 = chave; 429 = limite; rede, 5xx, 404, JSON ruim e redirecioname
   // rede que cita o cabeçalho no próprio erro, redirecionamento e JSON inválido
   const rede = await erroDe(plataforma({ subs: [sub(1)], falha: async (u, init) => { throw new TypeError(`fetch failed ${init.headers.Authorization} ${u}`); } }));
   assert.equal(rede.codigo, 'indisponivel'); semChave(rede);
+  // 302 não é seguido: indisponível, uma única chamada, sem ir ao novo endereço
+  const p302 = plataforma({ subs: [sub(1)], falha: async () => ({ status: 302, ok: false, headers: { get: () => 'https://outro.example.invalid/api' }, json: async () => ({}) }) });
+  const e302 = await erroDe(p302);
+  assert.equal(e302.codigo, 'indisponivel'); semChave(e302);
+  assert.equal(p302.chamadas.length, 1);
+  assert.ok(p302.chamadas.every((c) => c.url.startsWith('https://app.nicochat.com/api')));
   const redir = await erroDe(plataforma({ subs: [sub(1)], falha: async () => { throw new TypeError('redirect mode is set to error'); } }));
   assert.equal(redir.codigo, 'indisponivel'); semChave(redir);
   for (const corpo of [null, {}, { data: 'x' }, []]) {
@@ -431,5 +437,5 @@ test('o módulo só faz GET e não depende de Node: sem import de node:, sem pro
   const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/mia-busca.js'), 'utf8');
   assert.doesNotMatch(fonte, /from 'node:|require\(|process\.|Buffer|POST|PUT|PATCH|DELETE|console\./);
   assert.match(fonte, /method: 'GET'/);
-  assert.match(fonte, /redirect: 'error'/);
+  assert.match(fonte, /redirect: 'manual'/);
 });

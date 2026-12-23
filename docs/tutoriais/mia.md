@@ -78,7 +78,7 @@ Se a primeira data é de agora e a segunda é antiga, a tela está em dia, mas n
 
 1. Clique em **Atualizar**. Mesmo com dados recentes, o painel consulta o canal. Aguarde enquanto aparece **Buscando conversas…**.
 2. Confira a contagem **N conversas novas ou atualizadas**. O número inclui conversas que já estavam no painel. Buscar de novo atualiza a mesma conversa do contato naquele dia.
-3. Depois da busca, o botão mostra **Atualizado agora** e fica desabilitado por 60 segundos, mesmo se ocorrer um erro.
+3. Depois da busca, o botão mostra **Atualizado agora** e fica desabilitado por 60 segundos, mesmo se ocorrer um erro. Entre uma busca e outra da mesma empresa, espere 2 minutos. Antes disso, pode aparecer **Esta empresa acabou de ser atualizada. Tente de novo em 2 minutos.**, mesmo que outra pessoa tenha buscado.
 4. Se aparecer **Busquei os primeiros 200 contatos. Ainda há mais conversas.**, os números podem estar incompletos. Cada busca começa do início da lista. A ordem pode mudar.
 5. Se aparecer **Muitas buscas seguidas. Tente de novo em alguns minutos.**, aguarde antes de tentar outra vez. A busca para e o painel recarrega os números já gravados.
 

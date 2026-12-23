@@ -87,7 +87,7 @@ Depois de salvo, o valor fica oculto na Cloudflare. [Fonte 3] Novas publicaçõe
 1. Envie uma mensagem ao canal com um contato de teste seu. Escreva uma frase comum: comandos como `#one` não contam.
 2. No painel de **teste**, entre como ADM, escolha a empresa e abra a aba **MIA**.
 3. Clique em **Atualizar**. Aguarde **Buscando conversas…**. Confira a contagem **N conversas novas ou atualizadas** e procure a conversa de teste no período correto.
-4. O botão fica desabilitado durante a busca. Depois, mostra **Atualizado agora** e continua desabilitado por 60 segundos, inclusive em caso de erro. Espere **Atualizar** voltar. Sem novas mensagens no canal de teste, clique outra vez. A conversa deve continuar aparecendo uma única vez.
+4. O botão fica desabilitado durante a busca. Depois, mostra **Atualizado agora** e continua desabilitado por 60 segundos, inclusive em caso de erro. Espere 2 minutos desde o primeiro clique. Sem novas mensagens no canal de teste, clique outra vez. A conversa deve continuar aparecendo uma única vez.
 
 A busca lê desde a meia-noite de ontem para contatos com interação nas últimas 24 horas. Só conta dias com fala do cliente. Ela não identifica quem concluiu, desistiu ou reclamou. O limite é de 10 páginas de 20 contatos.
 
@@ -97,6 +97,7 @@ A busca lê desde a meia-noite de ontem para contatos com interação nas últim
 | Para trazer as conversas na hora, falta cadastrar a chave desta empresa. | Confira o nome do segredo, o código da empresa e as aspas do texto. |
 | O ChatFlow recusou a chave desta empresa. | A chave está errada, foi revogada ou está sem a permissão. Crie outra e troque. |
 | Muitas buscas seguidas. Tente de novo em alguns minutos. | A busca parou. O painel recarrega os dados já gravados. Espere alguns minutos. |
+| Esta empresa acabou de ser atualizada. Tente de novo em 2 minutos. | Alguém já buscou nesta empresa. Os números já gravados aparecem na tela. Espere 2 minutos. |
 | Não foi possível buscar as conversas agora. | Tente mais tarde. Se continuar, avise o suporte. |
 
 ## Passo 7: repetir na produção

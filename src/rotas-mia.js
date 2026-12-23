@@ -10,6 +10,7 @@ import { ErroBusca, buscarPagina, chaveDaEmpresa } from './mia-busca.js';
 
 const NAO_HABILITADO = { erro: 'módulo não habilitado' };
 const PAGINAS_BUSCA = 10; // teto por busca: a plataforma tem cota de chamadas por hora
+const INTERVALO_BUSCA_MS = 2 * 60 * 1000; // entre dois inícios de busca da mesma empresa, na mesma instância
 const STATUS_BUSCA = { chave: 502, limite: 503, indisponivel: 502 };
 
 export async function rotasMia(c) {
@@ -93,6 +94,13 @@ export async function rotasMia(c) {
     if (!Number.isInteger(pagina) || pagina < 1 || pagina > PAGINAS_BUSCA) return resp(400, { erro: `pagina deve ser um número inteiro de 1 a ${PAGINAS_BUSCA}` });
     const chave = chaveBusca();
     if (!chave) return resp(409, { erro: 'A busca de conversas ainda não está ligada nesta empresa.' });
+    if (pagina === 1) { // conta o início, mesmo que a busca falhe depois; as páginas seguintes são da mesma busca
+      const agora = ctx.agora();
+      if (agora - (ctx.inicioBuscaMia.get(empresaId) ?? -Infinity) < INTERVALO_BUSCA_MS) {
+        return resp(503, { erro: 'Esta empresa acabou de ser atualizada. Tente de novo em 2 minutos.' });
+      }
+      ctx.inicioBuscaMia.set(empresaId, agora);
+    }
     let lida;
     try {
       lida = await buscarPagina({ chave, pagina, agora: ctx.agora(), fuso: ctx.fuso, buscar: ctx.conversasBuscar, ...(ctx.conversasBase ? { base: ctx.conversasBase } : {}) });
