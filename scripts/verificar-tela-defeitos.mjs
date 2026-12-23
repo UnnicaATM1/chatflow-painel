@@ -275,27 +275,6 @@ caso(6, 'Excluir empresa: some para a Equipe e o campo diz de quem é a senha', 
   semMarcaAntiga(t);
 });
 
-caso(99, 'exploração (não faz parte da suíte)', async () => {
-  const T = TOKENS;
-  const r1 = await chamar('POST', '/empresas/loja_a/reservas', { token: T.chat, corpo: reservaFalsa() });
-  console.log('criar', r1.status, JSON.stringify(r1.corpo));
-  const id = r1.corpo.reservaId;
-  console.log('cancelar', JSON.stringify(await chamar('DELETE', '/empresas/loja_a/reservas/' + id)));
-  const r2 = await chamar('POST', '/empresas/loja_a/reservas', { token: T.chat, corpo: reservaFalsa() });
-  console.log('criar2', r2.status);
-  const h = await chamar('GET', '/empresas/loja_a/historico');
-  console.log(JSON.stringify(h.corpo.map((e) => [e.seq, e.entidade, e.acao])));
-  const cancel = h.corpo.find((e) => e.acao === 'cancelada');
-  console.log('desfazer', JSON.stringify(await chamar('POST', '/empresas/loja_a/historico/' + cancel.seq + '/desfazer')));
-  const ex = await chamar('POST', '/empresas/loja_a/reservas', { token: T.chat, corpo: reservaFalsa({ horario: '21:00' }) });
-  await chamar('DELETE', '/empresas/loja_a/reservas/' + ex.corpo.reservaId);
-  console.log('excluir', JSON.stringify(await chamar('DELETE', '/empresas/loja_a/reservas/' + ex.corpo.reservaId + '?definitivo=1')));
-  const h2 = await chamar('GET', '/empresas/loja_a/historico');
-  console.log(JSON.stringify(h2.corpo.map((e) => [e.seq, e.entidade, e.entidadeId, e.acao])));
-  const fo = h2.corpo.find((e) => e.acao === 'criada' && e.entidadeId === String(ex.corpo.reservaId));
-  console.log('desfazer da excluida', JSON.stringify(await chamar('POST', '/empresas/loja_a/historico/' + fo.seq + '/desfazer')));
-});
-
 caso(0, 'ponto de partida: o painel abre com dados falsos e mostra a aba Workspace', async () => {
   await abrir(TOKENS.integracao);
   const t = await texto();
