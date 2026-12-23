@@ -502,8 +502,8 @@ const casos = [
     }
   } },
   { n: 18, nome: 'carregando e erro: o bloco mostra Carregando; falha mostra o motivo e o resto da aba continua', requer: BLOCO, async rodar() {
-    await abrir('gestor', { parametros: [P1], atrasoParametros: 1500 });
-    await esperar((t) => tem(t, BLOCO) && tem(t, 'Carregando'), 'estado de carregando no bloco', 1200);
+    await abrir('gestor', { parametros: [P1], atrasoParametros: 900 });
+    await esperar((t) => tem(t, BLOCO) && tem(t, 'Carregando'), 'estado de carregando no bloco', 800);
     await esperarLinha(P1.nome, 'lista depois de carregar');
     await abrir('gestor', { falhaParametros: true });
     const t = await esperar((t) => tem(t, 'Falha de rede nos parâmetros'), 'o motivo da falha dos parâmetros');
