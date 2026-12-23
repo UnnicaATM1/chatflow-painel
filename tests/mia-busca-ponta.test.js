@@ -294,13 +294,16 @@ for (const modo of ['memoria', 'sqlite']) {
     const contatos = Array.from({ length: 200 }, (_, i) => cliente(i + 1));
     const mensagens = Object.fromEntries(contatos.map((c, i) => [c.user_ns, [msg(`y${i}`, 'in', `pedido ${i}`, '2026-12-21T15:00:00Z')]]));
     const a = await montar(modo, t, { contatos, mensagens });
-    let pagina = 1; let total = 0;
+    let pagina = 1; let total = 0; let ultimaProxima;
     while (pagina && pagina <= 10) {
       const r = await a.buscar(a.su.token, a.e1, pagina);
       assert.equal(r.status, 200, JSON.stringify(r.corpo));
       total += r.corpo.contatos;
+      ultimaProxima = r.corpo.proxima;
       pagina = r.corpo.proxima;
     }
+    // Página 10 cheia (20 contatos): proxima é 11, para a tela poder avisar que ainda há mais conversas.
+    assert.equal(ultimaProxima, 11, 'na página 10 cheia, proxima deve ser 11');
     assert.equal(total, 200, 'as 10 páginas cobrem os 200 contatos');
     const reqs = a.falsa.estado.requisicoes;
     const listagens = reqs.filter((q) => q.caminho === '/subscribers').length;
@@ -309,7 +312,6 @@ for (const modo of ['memoria', 'sqlite']) {
     assert.ok(historicos <= 200, `históricos: ${historicos}`);
     assert.ok(reqs.length <= 210, `chamadas na busca inteira: ${reqs.length}`);
     assert.equal(await a.totalConversas(a.e1), 200, 'as 200 conversas foram gravadas (campo total; a página traz no máximo 50)');
-    // DÚVIDA: com exatamente 200 contatos, a página 10 vem cheia; proxima pode ser 11 (a tela decide parar no teto) ou null.
     const r11 = await a.buscar(a.su.token, a.e1, 11);
     assert.equal(r11.status, 400, 'página 11 é recusada');
   });
