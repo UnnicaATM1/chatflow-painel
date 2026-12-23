@@ -2,6 +2,7 @@
 
 // TASK-037 — plano 5a9069f e revisões 7705f97 e 697a98f, sem consultar a implementação.
 // DÚVIDAS
+// - O contrato não define se números são convertidos em respostas de texto.
 // - Não há ordem definida para valores nem regra para categorias sem ocorrências.
 //   Comparamos contagens positivas por valor e o conjunto das dez mais recentes.
 const test = require('node:test');
@@ -235,7 +236,7 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
   caso('JSON quebrado e respostas inválidas preservam a conversa e os pares válidos', async ({ a, ok }) => {
     await a.salvar([parametro(), lista(), texto(), parametro({ nome: 'Antigo', ativo: false })]);
     const entradas = ['{quebrado', { p999: 'sim', p1: true }, { p4: true, p1: true },
-      { p1: 'talvez', p2: 'agua' }, { p2: 'leite', p1: true }, { p3: 123, p1: true }];
+      { p1: 'talvez', p2: 'agua' }, { p2: 'leite', p1: true }];
     for (const [i, respostas] of entradas.entries()) {
       const r = await a.enviar([conv('c' + i, respostas)]);
       assert.equal(r.criadas, 1);
@@ -243,7 +244,7 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
     }
     assert.equal((await ok('GET', a.mia + 'conversas')).total, entradas.length);
     const ps = await a.respostas();
-    contagens(ps.find(p => p.id === 'p1'), { sim: 4 });
+    contagens(ps.find(p => p.id === 'p1'), { sim: 3 });
     contagens(ps.find(p => p.id === 'p2'), { 'Água': 1 });
     assert.equal(ps.find(p => p.id === 'p3').respondidas, 0);
     assert.equal(ps.find(p => p.id === 'p4')?.respondidas ?? 0, 0);

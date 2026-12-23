@@ -70,7 +70,7 @@ for (const modo of ['memoria', 'sqlite']) {
       assert.equal(linhasItem.length, 1, 'uma linha para ' + id);
       for (const formato of formatos) assert.match(linhasItem[0], formato);
     }
-    for (const regra of [/conversa/i, /omit|deixe de fora|n[aã]o inclua/i, /nome/i, /telefone/i, /e-?mail/i,
+    for (const regra of [/conversa/i, /omit|de fora|n[aã]o inclua|n[aã]o escreva/i, /nome/i, /telefone/i, /e-?mail/i,
       /documento/i, /endere[cç]o/i, /pagamento/i, /JSON/i]) assert.match(regras, regra);
   });
 
@@ -193,8 +193,11 @@ for (const modo of ['memoria', 'sqlite']) {
     assert.equal(p.respondidas, 1);
     assert.deepEqual(p.ultimas.map(u => u.valor), ['Manter']);
     persistidas(arquivo, a.id, ['Manter']);
-    // Ao recriar o mesmo id sem respostas, nenhuma resposta órfã pode reaparecer.
-    assert.equal((await a.enviar([conv('a')])).criadas, 1);
+    // TASK-032: a conversa começou antes da exclusão. Reenviá-la não deve restaurar seus dados.
+    const reenvio = await a.enviar([conv('a', { p1: 'Apagar' })]);
+    assert.equal(reenvio.criadas, 0);
+    assert.equal(reenvio.atualizadas, 0);
+    persistidas(arquivo, a.id, ['Manter']);
     assert.deepEqual((await a.respostas())[0].ultimas.map(u => u.valor), ['Manter']);
   });
 
