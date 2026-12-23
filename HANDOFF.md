@@ -37,9 +37,9 @@ Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. P
 
 ## ✅ Pendências ativas
 
-- [ ] MIA (008), onda em andamento (plano e contrato em `docs/plano-mia-atualizacao.md`): TASK-022 Banco e TASK-023 Tela mostram quando chegaram os últimos dados; TASK-024 estuda o envio a cada 20 minutos sem o cliente perder o agente. O Arquiteto integra as branches `mia-ultima-banco`, `mia-ultima-tela` e `mia-estudo-20min`, roda a suíte e publica no staging.
-- [ ] MIA (008): com o ok do João, publicar `f321777s5285977` e ligá-lo em `f321777s5215545`: gravar `mia_inicio` na entrada e seguir para ele depois do bloco do agente `f321777n453400733` (hoje encerra por 24 h de inatividade). Depois, conferir um encerramento real por inatividade e uma falha do painel (não testados).
-- [ ] MIA (008): o João quer os dados a cada 20 minutos. Proposto baixar `idle_minutes` do bloco do agente de 1440 para 20 junto com a publicação; efeito: depois de 20 min parado, a conversa sai do agente e hoje precisa de `#one`/`#park` para voltar. Aguarda o ok.
+- [ ] MIA (008), em andamento: TASK-022 e TASK-023 mostram quando chegaram os últimos dados (`docs/plano-mia-atualizacao.md`); TASK-025 cria o teste repetível da tela; TASK-026, 027 e 028 fazem o botão "Atualizar" buscar as conversas na hora (`docs/plano-mia-botao-buscar.md`); TASK-029 escreve os tutoriais (`docs/plano-tutoriais.md`). O Arquiteto integra as branches, roda a suíte e publica no staging.
+- [ ] MIA (008): o envio pelo fluxo (`f321777s5285977`, rascunho) fica parado, porque junto com a busca pelo painel contaria cada conversa duas vezes. Não ligar na mesma empresa.
+- [ ] MIA (008): o João cadastra o segredo `CHATFLOW_CONVERSAS_CHAVES` na Cloudflare, no app de teste primeiro (nunca por mensagem). Depois, provar a busca com conversas reais e definir como classificar concluiu, desistiu e reclamou.
 - [ ] MIA (008): publicar em produção o botão "Atualizar" (subir a versão, ex. 0.3.2), só com pedido do João.
 - [ ] MIA (008): apagar de `chatflow-prod` as 5 conversas de teste da `empresa_1` (`conversa_id` começa com `f321777u1120603767-`), com o ok do João.
 - [ ] MIA (008): o João confere a aba com login de ADM e revisa as 6 premissas em `_reversa_forward/008-mia-modo-inteligente-analise/questions.md`.
