@@ -13,7 +13,7 @@
 // hash da senha) e membro_empresas. NÃO copia sessões, tentativas de login nem tokens de senha (e os apaga no teste).
 // Anexos do conhecimento (R2): só conta e registra a lacuna. Nada aqui lê ou grava segredo, e-mail ou token em log.
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -337,7 +337,11 @@ export function localizarWrangler(raiz, { path = process.env.PATH } = {}) {
   } catch { /* não instalado no projeto: tenta o npm global pelo PATH */ }
   for (const pasta of String(path ?? '').split(delimiter)) {
     if (!pasta) continue;
-    for (const pacote of [join(pasta, 'node_modules', 'wrangler'), join(pasta, '..', 'lib', 'node_modules', 'wrangler')]) {
+    // npm exec coloca node_modules/.bin no PATH, inclusive para pacotes em cache.
+    const candidatos = basename(pasta) === '.bin' && basename(dirname(pasta)) === 'node_modules'
+      ? [join(pasta, '..', 'wrangler')]
+      : [join(pasta, 'node_modules', 'wrangler'), join(pasta, '..', 'lib', 'node_modules', 'wrangler')];
+    for (const pacote of candidatos) {
       const bin = binDoPacote(pacote);
       if (bin) return bin;
     }
