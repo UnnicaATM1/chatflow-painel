@@ -1,9 +1,11 @@
 // MIA: o que cada empresa quer saber das conversas (parâmetros). Regras puras, sem Node, sem banco.
 // O painel guarda as perguntas, entrega ao fluxo um texto pronto para o prompt (instrucaoDe) e lê as respostas da IA (lerRespostas).
 // Contrato: docs/plano-mia-parametros.md
+import { LIMITES } from './mia.js';
+
 export const TIPOS = ['sim_nao', 'opcoes', 'texto'];
 export const LIMITES_PARAMETROS = Object.freeze({
-  porEmpresa: 10, nomeMax: 40, perguntaMax: 300, opcoesMin: 2, opcoesMax: 10, opcaoMax: 40, respostaMax: 200, brutoMax: 20000, ultimas: 10,
+  porEmpresa: LIMITES.parametrosMax, nomeMax: 40, perguntaMax: 300, opcoesMin: 2, opcoesMax: 10, opcaoMax: 40, respostaMax: 200, brutoMax: 20000, ultimas: 10,
 });
 const ID = /^p[1-9]\d{0,8}$/;
 

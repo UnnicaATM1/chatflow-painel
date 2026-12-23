@@ -1,5 +1,7 @@
 # Ligar a busca de conversas da MIA
 
+> **Busca direta suspensa. Não cadastre a chave por enquanto, nem no teste nem na produção.** O fluxo do ChatFlow faz a análise e envia os resultados. Guarde as instruções abaixo para uma eventual retomada.
+
 **Quem pode:** só o João cadastra as chaves na Cloudflare. Depois de ligada, a busca pode ser usada pelo ADM e pelo Gestor.
 
 > **Antes de cadastrar a chave**, confirme que a versão com o botão de busca já foi publicada naquele ambiente. Confira primeiro no teste e depois na produção.

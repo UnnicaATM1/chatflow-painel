@@ -218,7 +218,7 @@ for (const modo of ['memoria', 'sqlite', 'd1']) {
     const [a, b] = semP2.corpo.parametros;
     assert.deepEqual(await salvar([{ ...a, tipo: 'texto' }, b]), { status: 409, corpo: { erro: 'Este item já tem respostas. Crie outro no lugar.' } });
     assert.equal((await salvar([b, { ...a, nome: 'Fora', pergunta: 'Quis ficar fora?', ativo: false }])).status, 200, 'nome, pergunta, ativo e ordem são livres');
-    assert.deepEqual((await ler(gestor, e2)).corpo.parametros, [], 'outra empresa não é afetada');
+    assert.deepEqual((await ler(su.token, e2)).corpo.parametros, [], 'outra empresa não é afetada');
   });
 
   test(`MIA: respostas da IA nunca derrubam a conversa e a Equipe não vê texto livre (${modo})`, async (t) => {
