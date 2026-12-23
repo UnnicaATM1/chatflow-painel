@@ -39,8 +39,9 @@ Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. P
 
 - [ ] Acesso: a rota de contexto de acesso revela se um e-mail existe. Decidir se responde igual nos dois casos.
 - [ ] LGPD, decisão do João: apagar um contato limpa só a MIA; nome e contato da reserva continuam no Histórico mesmo depois de excluir a reserva, e não há caminho para apagar.
-- [ ] MIA (008): o envio pelo fluxo (`f321777s5285977`, rascunho) fica parado, porque junto com a busca pelo painel contaria cada conversa duas vezes. Não ligar na mesma empresa.
-- [ ] MIA (008): o João cadastra o segredo `CHATFLOW_CONVERSAS_CHAVES` na Cloudflare, no app de teste primeiro (nunca por mensagem). Depois, provar a busca com conversas reais e definir como classificar concluiu, desistiu e reclamou.
+- [ ] MIA (008): o envio pelo fluxo (`f321777s5285977`, rascunho) volta a ser o caminho principal. Falta ler os parâmetros da empresa, testar no staging e publicar com o ok do João.
+- [ ] MIA (008), em andamento: parâmetros por empresa, o que cada uma quer saber das conversas (`docs/plano-mia-parametros.md`): T002 banco, T004 API e tela, T003 testes e estudo do botão "Atualizar" acionando o fluxo.
+- [ ] MIA (008): a chave `CHATFLOW_CONVERSAS_CHAVES` NÃO deve ser cadastrada por enquanto. Decisão do João (23/12/2026): quem resume e classifica é a IA do fluxo no ChatFlow. Busca direta e fluxo juntos contam em dobro.
 - [ ] MIA (008): publicar em produção a busca, o botão "Atualizar", a migração 0011 e as correções de tela (subir a versão, ex. 0.3.2), só com pedido do João.
 - [ ] MIA (008): apagar de `chatflow-prod` as 5 conversas de teste da `empresa_1` (`conversa_id` começa com `f321777u1120603767-`), com o ok do João.
 - [ ] MIA (008): o João confere a aba com login de ADM e revisa as 6 premissas em `_reversa_forward/008-mia-modo-inteligente-analise/questions.md`.
