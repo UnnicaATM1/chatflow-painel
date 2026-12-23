@@ -248,6 +248,33 @@ caso(5, 'Esqueci minha senha: não diz que enviou e-mail e mostra 1 hora (redefi
   semMarcaAntiga(t); semMarcaAntiga(t2); void texto1;
 });
 
+caso(6, 'Excluir empresa: some para a Equipe e o campo diz de quem é a senha', async () => {
+  const equipe = await usuario('Eli', 'equipe', ['loja_a']);
+  const gestor = await usuario('Gina', 'gestor', ['loja_a']);
+  // Equipe: a recusa do servidor continua, e a tela não oferece o botão
+  const r = await chamar('POST', '/empresas/loja_a/excluir', { token: equipe, corpo: { senha: SENHA, confirmarNome: 'Loja Alfa' } });
+  igual(r.status, 403, 'o servidor deveria recusar a exclusão pela Equipe');
+  await abrir(equipe, { aba: 'Configuração' });
+  await digitar('Sua senha', SENHA); await clicar('Abrir');
+  await esperar((t) => /zona de risco|recursos desta empresa|ambiente/i.test(t), 'tela de configuração da Equipe');
+  await espera(500);
+  verdade(!(await existeBotao('Excluir empresa…')), 'a Equipe vê o botão "Excluir empresa…"');
+  // Gestor logado: a senha pedida é a PRÓPRIA senha de login
+  await abrir(gestor, { aba: 'Configuração' });
+  await digitar('Sua senha', SENHA); await clicar('Abrir');
+  await esperar(async () => existeBotao('Excluir empresa…'), 'botão de excluir para o gestor');
+  await clicar('Excluir empresa…');
+  let t = await esperar((x) => /nome da empresa para confirmar/i.test(x), 'formulário de exclusão (gestor)');
+  verdade(/sua senha/i.test(t) && !/senha do administrador/i.test(t), 'para quem entrou com e-mail e senha o campo deveria pedir a própria senha: ' + t.split('\n').filter((l) => /senha/i.test(l)).join(' | '));
+  // Chave de acesso do ambiente: vale a senha do administrador do servidor
+  await abrir(TOKENS.integracao, { aba: 'Configuração' });
+  await esperar(async () => existeBotao('Excluir empresa…'), 'botão de excluir para a chave de acesso');
+  await clicar('Excluir empresa…');
+  t = await esperar((x) => /nome da empresa para confirmar/i.test(x), 'formulário de exclusão (chave)');
+  verdade(/senha do administrador/i.test(t), 'para a chave de acesso o campo deveria pedir a senha do administrador do servidor');
+  semMarcaAntiga(t);
+});
+
 caso(99, 'exploração (não faz parte da suíte)', async () => {
   const T = TOKENS;
   const r1 = await chamar('POST', '/empresas/loja_a/reservas', { token: T.chat, corpo: reservaFalsa() });
