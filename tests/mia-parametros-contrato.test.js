@@ -1,12 +1,7 @@
 'use strict';
 
-// TASK-037 — contrato de docs/plano-mia-parametros.md (5a9069f), sem consultar a implementação.
+// TASK-037 — plano 5a9069f e revisões 7705f97 e 697a98f, sem consultar a implementação.
 // DÚVIDAS
-// - PUT não especifica corpo/status de sucesso nem ação de auditoria. Conferimos 2xx,
-//   leitura posterior e evento novo. Limites inválidos devem ser rejeitados como erro
-//   do cliente. Para id e conflito o plano fixa 400 e 409.
-// - Sem o campo respostas, o contador zerado seria obrigatório? O teste legado
-//   mia-api compara o retorno inteiro. Aqui só exigimos o contador com respostas.
 // - Não há ordem definida para valores nem regra para categorias sem ocorrências.
 //   Comparamos contagens positivas por valor e o conjunto das dez mais recentes.
 const test = require('node:test');
@@ -43,8 +38,9 @@ async function montar(modo, t) {
     });
   }
   const adm = 'integracao-teste';
-  const ctx = criarContexto({ store, plat, agora: plat.agora, adminSenha: 'admin-env',
-    tokens: { cliente: 'cliente-teste', integracao: adm } });
+  const opcoes = { store, plat, agora: plat.agora, adminSenha: 'admin-env',
+    tokens: { cliente: 'cliente-teste', integracao: adm } };
+  const ctx = criarContexto(opcoes);
   async function api(metodo, url, corpo, token = adm) {
     return tratar({ metodo, url, ip: '127.0.0.1', headers: token ? { authorization: 'Bearer ' + token } : {},
       corpo: corpo === undefined ? null : new TextEncoder().encode(JSON.stringify(corpo)) }, ctx);
@@ -61,8 +57,16 @@ async function montar(modo, t) {
     await ok('PUT', mia + 'acesso', { ativo: true, retencaoDias: 30 });
     return {
       id, raiz, mia,
-      put: (parametros, token) => api('PUT', mia + 'parametros', { parametros }, token),
-      salvar: (parametros, token) => ok('PUT', mia + 'parametros', { parametros }, token),
+      put: (parametros, token, versao) => api('PUT', mia + 'parametros', { parametros, versao }, token),
+      async salvar(parametros, token, versao) {
+        const r = await this.put(parametros, token, versao);
+        assert.equal(r.status, 200, 'PUT ' + mia + 'parametros');
+        assert.ok(Array.isArray(r.corpo.parametros));
+        assert.equal(typeof r.corpo.instrucao, 'string');
+        assert.ok(r.corpo.versao != null && r.corpo.versao !== '', 'PUT sem versão');
+        assert.deepEqual(r.corpo, await this.ler(), 'PUT deve retornar o mesmo corpo do GET administrativo');
+        return r.corpo;
+      },
       ler: token => ok('GET', mia + 'parametros', undefined, token),
       enviar: (conversas, token) => ok('POST', mia + 'conversas', { conversas }, token),
       respostas: async (filtro = 'de=2026-12-01&ate=2026-12-22', token) => {
@@ -86,8 +90,17 @@ async function montar(modo, t) {
     assert.ok(token);
     return token;
   }
-  return { a: await empresa('Alfa'), empresa, login, api, ok, store, arquivo,
+  return { opcoes, a: await empresa('Alfa'), empresa, login, api, ok, store, arquivo,
     dias: n => { agora += n * 86400000; } };
+}
+
+async function invalido(a, itens, motivo) {
+  const antes = await a.ler();
+  const r = await a.put(itens);
+  assert.equal(r.status, 400, motivo);
+  assert.equal(typeof r.corpo.erro, 'string');
+  assert.ok(r.corpo.erro.trim());
+  assert.deepEqual(await a.ler(), antes, motivo);
 }
 
 function contagens(p, esperado) {
@@ -101,21 +114,64 @@ module.exports = { montar, parametro, lista, texto, conv, contagens };
 if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
   const caso = (nome, executar) => test('MIA contrato | ' + nome + ' (' + modo + ')', async t => executar(await montar(modo, t)));
 
-  caso('lista completa, ids estáveis, exclusão total sem reciclar ids e auditoria', async ({ a, login }) => {
+  caso('lista completa, ids estáveis, exclusão total sem reciclar ids', async ({ a, login }) => {
     const adm = await login('adm', []);
     assert.deepEqual((await a.ler(adm)).parametros, []);
-    const antes = (await a.historico()).length;
     await a.salvar([parametro(), lista()], adm);
     const { parametros } = await a.ler(adm);
     assert.deepEqual(parametros, [parametro({ id: 'p1' }), { ...lista(), id: 'p2' }]);
-    assert.ok((await a.historico()).length > antes, 'PUT deve gerar evento de auditoria');
     await a.salvar([]);
     assert.deepEqual((await a.ler()).parametros, []);
     await a.salvar([texto()]);
     assert.deepEqual((await a.ler()).parametros.map(p => p.id), ['p3']);
-    assert.equal((await a.put([parametro({ id: 'p1' })])).status, 400);
-    assert.equal((await a.put([parametro({ id: 'p999' })])).status, 400);
-    assert.deepEqual((await a.ler()).parametros.map(p => p.id), ['p3']);
+    for (const id of ['p1', 'p999']) await invalido(a, [parametro({ id })], id);
+  });
+
+  caso('auditoria traz as duas listas e não registra PUT idêntico', async ({ a }) => {
+    const eventos = async () => (await a.historico()).filter(e => e.entidade === 'mia' &&
+      e.entidadeId === 'parametros' && e.acao === 'mia_parametros_alterados');
+    const inicial = (await eventos()).length;
+    const { parametros } = await a.salvar([parametro()]);
+    const novo = await a.salvar([{ ...parametros[0], nome: 'Área aberta' }, lista()]);
+    const registros = await eventos();
+    assert.equal(registros.length, inicial + 2);
+    const evento = registros.find(e => (e.depois?.parametros ?? e.depois)?.length === 2);
+    assert.ok(evento);
+    assert.deepEqual(evento.antes?.parametros ?? evento.antes, parametros);
+    assert.deepEqual(evento.depois?.parametros ?? evento.depois, novo.parametros);
+    const quantidade = (await a.historico()).length;
+    assert.deepEqual(await a.salvar(novo.parametros), novo);
+    assert.equal((await a.historico()).length, quantidade);
+  });
+
+  caso('ADM e Gestor editam a mesma versão e a gravação antiga não sobrescreve a nova', async ({ a, login }) => {
+    const adm = await login('adm', []);
+    const gestor = await login('gestor', [a.id]);
+    const inicial = await a.salvar([parametro(), lista()], adm);
+    const copia = await a.ler(gestor);
+    assert.deepEqual(copia, inicial);
+    const [p, q] = inicial.parametros;
+    const salvo = await a.salvar([{ ...p, nome: 'Jardim' }, q], adm, inicial.versao);
+    assert.notEqual(salvo.versao, inicial.versao);
+    const conflito = await a.put([q, p], gestor, copia.versao);
+    assert.equal(conflito.status, 409);
+    assert.equal(conflito.corpo.erro, 'As perguntas foram alteradas por outra pessoa. Recarregue antes de salvar.');
+    assert.deepEqual(await a.ler(adm), salvo);
+    const inativo = await a.salvar([{ ...salvo.parametros[0], ativo: false }, q], gestor, salvo.versao);
+    assert.notEqual(inativo.versao, salvo.versao);
+    const editado = await a.salvar([{ ...inativo.parametros[0], nome: 'Jardim B' }, q], gestor, inativo.versao);
+    assert.notEqual(editado.versao, inativo.versao, 'até os inativos entram na versão');
+    const ordem = await a.salvar([...editado.parametros].reverse(), adm, editado.versao);
+    assert.notEqual(ordem.versao, editado.versao);
+    assert.deepEqual(await a.salvar(ordem.parametros, gestor, ordem.versao), ordem);
+  });
+
+  caso('normaliza pontas antes de medir nome, pergunta e opções', async ({ a }) => {
+    const valor = { ...lista(), nome: 'N'.repeat(40), pergunta: 'P'.repeat(300), opcoes: ['A'.repeat(40), 'B'] };
+    const envolver = s => '  \n' + s + '\r\n  ';
+    const salvo = await a.salvar([{ ...valor, nome: envolver(valor.nome), pergunta: envolver(valor.pergunta),
+      opcoes: valor.opcoes.map(envolver) }]);
+    assert.deepEqual(salvo.parametros, [{ ...valor, id: 'p1' }]);
   });
 
   caso('aceita limites inclusivos de nome, pergunta, quantidade e opções', async ({ a }) => {
@@ -129,8 +185,9 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
 
   caso('rejeita limites inválidos sem substituir a configuração anterior', async ({ a }) => {
     await a.salvar([parametro()]);
-    const anterior = (await a.ler()).parametros;
+    const [atual] = (await a.ler()).parametros;
     const invalidos = [
+      ['id repetido', [atual, { ...atual, nome: 'Outra' }]],
       ['nome vazio', [parametro({ nome: '' })]], ['nome 41', [parametro({ nome: 'a'.repeat(41) })]],
       ['pergunta vazia', [parametro({ pergunta: '' })]], ['pergunta 301', [parametro({ pergunta: 'a'.repeat(301) })]],
       ['tipo inválido', [parametro({ tipo: 'numero' })]],
@@ -138,11 +195,9 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
       ...[[], ['A'], ['Café', 'CAFÉ'], ['A', 'b'.repeat(41)], Array.from({ length: 11 }, (_, i) => 'V' + i)]
         .map(opcoes => ['opções ' + JSON.stringify(opcoes), [{ ...lista(), opcoes }]]),
     ];
-    for (const [nome, itens] of invalidos) {
-      const { status } = await a.put(itens);
-      assert.ok(status >= 400 && status < 500 && ![401, 403, 404, 429].includes(status), nome + ': ' + status);
-      assert.deepEqual((await a.ler()).parametros, anterior, nome);
-    }
+    for (const [nome, itens] of invalidos) await invalido(a, itens, nome);
+    const salvo = await a.salvar([atual, texto()]);
+    assert.equal(salvo.parametros[1].id, 'p2', 'PUT inválido não consome a sequência');
   });
 
   caso('respostas travam tipo e opções, mas permitem editar e reordenar', async ({ a }) => {
@@ -197,7 +252,8 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
   caso('reenviar sem respostas preserva, com respostas substitui inclusive por objeto vazio', async ({ a }) => {
     await a.salvar([parametro(), lista()]);
     await a.enviar([conv('a', { p1: true, p2: 'cafe' })]);
-    await a.enviar([conv('a', undefined, { mensagens: 8 })]);
+    const semCampo = await a.enviar([conv('a', undefined, { mensagens: 8 })]);
+    assert.deepEqual(semCampo, { recebidas: 1, criadas: 0, atualizadas: 1 });
     let ps = await a.respostas();
     contagens(ps.find(p => p.id === 'p1'), { sim: 1 });
     contagens(ps.find(p => p.id === 'p2'), { 'Café': 1 });
@@ -207,6 +263,40 @@ if (require.main === module) for (const modo of ['memoria', 'sqlite']) {
     assert.equal(ps.find(p => p.id === 'p2').respondidas, 0);
     await a.enviar([conv('a', {})]);
     assert.ok((await a.respostas()).every(p => p.respondidas === 0));
+  });
+
+  caso('nulo, texto vazio e JSON ilegível não apagam respostas anteriores', async ({ a }) => {
+    await a.salvar([parametro()]);
+    const lote = await a.enviar([conv('b'), conv('a', { p1: true })]);
+    assert.equal(lote.respostasIgnoradas, 0);
+    for (const valor of [null, '', '{quebrado']) {
+      const r = await a.enviar([conv('a', valor)]);
+      assert.equal(r.atualizadas, 1);
+      assert.ok(Number.isInteger(r.respostasIgnoradas));
+      if (valor === '{quebrado') assert.equal(r.respostasIgnoradas, 1);
+      contagens((await a.respostas())[0], { sim: 1 });
+    }
+  });
+
+  caso('JSON da IA com aspas, quebra de linha e cerca de código preserva a conversa', async ({ a, ok }) => {
+    await a.salvar([texto()]);
+    const conteudo = JSON.stringify({ p1: 'Pediu "varanda"\ncom sombra' }, null, 2);
+    const r = await a.enviar([conv('ia', '```json\n' + conteudo + '\n```')], await a.chave());
+    assert.equal(r.criadas, 1);
+    assert.equal(r.respostasIgnoradas, 0);
+    assert.equal((await ok('GET', a.mia + 'conversas')).total, 1);
+    assert.equal((await a.respostas())[0].respondidas, 1);
+  });
+
+  caso('busca direta não expõe respostasIgnoradas', async ({ a, opcoes }) => {
+    const ctx = criarContexto({ ...opcoes, conversasBase: 'https://teste.invalid/api',
+      conversasChaves: JSON.stringify({ [a.id]: require('node:crypto').randomUUID() }),
+      conversasBuscar: async () => Response.json({ data: [] }) });
+    const r = await tratar({ metodo: 'POST', url: a.mia + 'buscar', ip: '127.0.0.1',
+      headers: { authorization: 'Bearer ' + opcoes.tokens.integracao },
+      corpo: new TextEncoder().encode(JSON.stringify({ pagina: 1 })) }, ctx);
+    assert.equal(r.status, 200);
+    assert.ok(!Object.hasOwn(r.corpo, 'respostasIgnoradas'));
   });
 
   caso('agregado respeita datas, canal e desfecho isolados e combinados', async ({ a }) => {
