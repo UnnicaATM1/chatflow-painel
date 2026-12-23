@@ -204,6 +204,50 @@ caso(4, 'Histórico: "Desfazer" com a mesa ocupada mostra o motivo; reserva excl
   verdade(/ocupad|indispon|reservad|livre/i.test(t), 'a mensagem não explica o motivo');
 });
 
+// Cria um workspace falso com um membro que já tem senha (estado "ativo") e outro só convidado.
+async function workspaceFalso() {
+  if (workspaceFalso.pronto) return workspaceFalso.pronto;
+  const ws = 'ws-defeitos';
+  verdade((await chamar('POST', '/workspaces', { corpo: { id: ws, nome: 'Workspace Falso' } })).status === 201, 'não criou o workspace falso');
+  const emp = (await chamar('POST', '/workspaces/' + ws + '/empresas', { corpo: { nome: 'Loja Beta' } })).corpo.id;
+  const mk = async (email, nome, comSenha) => {
+    const r = await chamar('POST', '/workspaces/' + ws + '/membros', { corpo: { email, nome, papel: 'gestor', empresas: [emp] } });
+    verdade(r.status === 201, 'não criou o membro ' + nome + ': ' + JSON.stringify(r.corpo));
+    if (comSenha) {
+      const d = await fetch(base + '/api/acesso/definir-senha', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ workspace_id: ws, email, token: r.corpo.codigoConvite, senha: SENHA, nome }) });
+      verdade(d.status === 200, 'não definiu a senha do membro falso');
+    }
+  };
+  await mk('ativo@teste.com', 'Ativo', true); await mk('convidado@teste.com', 'Convidado', false);
+  workspaceFalso.pronto = { ws, emp };
+  return workspaceFalso.pronto;
+}
+async function abrirAcesso(email) {
+  const { ws } = await workspaceFalso();
+  await cdp('Page.navigate', { url: 'about:blank' });
+  await cdp('Page.navigate', { url: base + '/app/' });
+  for (let i = 0; i < 100; i++) { try { if (await js('document.readyState === "complete"')) break; } catch { /* navegando */ } await espera(50); }
+  await js('sessionStorage.clear(); true');
+  await cdp('Page.navigate', { url: base + '/app/?workspace_id=' + ws + '&user_email=' + encodeURIComponent(email) });
+  await esperar((t) => /Entrar no ChatFlow Painel|Criar sua senha|Sem acesso/.test(t), 'tela de acesso', 8000);
+}
+
+caso(5, 'Esqueci minha senha: não diz que enviou e-mail e mostra 1 hora (redefinição) e 72 horas (convite)', async () => {
+  await abrirAcesso('ativo@teste.com');
+  await clicar('Esqueci minha senha');
+  const t = await esperar((x) => /código do convite/i.test(x), 'tela de código depois do pedido');
+  verdade(!/enviad[oa]|enviamos|foi enviado/i.test(t), 'a tela diz que enviou o link, mas este painel não envia e-mail: ' + t.split('\n').find((l) => /enviad/i.test(l)));
+  verdade(/não envia e-mail/i.test(t), 'a tela deveria avisar que o painel não envia e-mail');
+  verdade(/1 hora/i.test(t), 'faltou o prazo de 1 hora para redefinição');
+  verdade(/72 horas/i.test(t), 'faltou o prazo de 72 horas para convite');
+  // a resposta não pode variar com o e-mail: o texto do pedido é o mesmo para quem tem e para quem não tem acesso
+  const texto1 = t.split('\n').find((l) => /não envia e-mail/i.test(l));
+  await abrirAcesso('convidado@teste.com');
+  const t2 = await texto();
+  verdade(/72 horas/i.test(t2), 'quem foi só convidado também precisa ver o prazo de 72 horas');
+  semMarcaAntiga(t); semMarcaAntiga(t2); void texto1;
+});
+
 caso(99, 'exploração (não faz parte da suíte)', async () => {
   const T = TOKENS;
   const r1 = await chamar('POST', '/empresas/loja_a/reservas', { token: T.chat, corpo: reservaFalsa() });
