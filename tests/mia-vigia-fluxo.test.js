@@ -47,7 +47,7 @@ async function montar({ contatos = [], ia, permitido = 'todos' } = {}) {
   await chamar('PUT', `/empresas/${id}/mia/acesso`, { ativo: true });
   await chamar('PUT', `/empresas/${id}/mia/vigia`, { ativo: true, inicio: '16:00', fim: '02:00', dias: [1, 2, 3, 4, 5, 6, 7], intervaloMin: 20 });
   const s = { estado: '', instrucao: '', blocos: 0, morrer: 0, painelFora: false, lidos: [], enviados: [], analises: 0 };
-  const painel = async (rota, corpo) => (s.painelFora ? '' : (await chamar('POST', `/empresas/${id}/mia/${rota}`, corpo, chave)).corpo);
+  const painel = async (rota, corpo) => (s.painelFora || (s.envioFora && rota === 'conversas') ? '' : (await chamar('POST', `/empresas/${id}/mia/${rota}`, corpo, chave)).corpo);
   const hora = (ms) => new Date(ms - 3 * 3600000).toISOString().slice(0, 19).replace('T', ' ');
   // Um despertar do fluxo. Devolve a ação e os minutos até o próximo (null = a cadeia parou).
   // s.blocos conta os blocos percorridos: o ChatFlow corta a execução no 30º.
@@ -212,6 +212,32 @@ test('fluxo: lista recusada não avança a leitura; contato que falha sempre sai
   for (let i = 0; i < 6; i++) { relogio.agora += 20 * min + 20000; await acordar(); }
   assert.equal(s.analises, 3);
   assert.equal(s.enviados.length, 0);
+});
+
+test('fluxo: painel fora do ar no envio não descarta conversas nem gasta IA à toa', async () => {
+  const contatos = Array.from({ length: 12 }, (_, i) => ({ u: `f1u${i}`, p: String(i), msgs: [msg('22 15:50', 'in', 'oi')] }));
+  const { s, ate, chamar, id } = await montar({ contatos });
+  s.envioFora = true;
+  await ate(sp('22 18:00'));
+  assert.ok(s.analises <= 7, `${s.analises} análises`); // uma por rodada
+  assert.equal(s.estado.fila.length, 12);
+  s.envioFora = false;
+  await ate(sp('22 18:40'));
+  assert.equal((await chamar('GET', `/empresas/${id}/mia/conversas`)).corpo.itens.length, 12);
+  assert.equal(s.estado.fila.length, 0);
+});
+
+test('fluxo: IA fora do ar não esvazia a fila; conversa recusada pelo painel sai após 3 tentativas', async () => {
+  const contatos = Array.from({ length: 12 }, (_, i) => ({ u: `f1u${i}`, p: String(i), msgs: [msg('22 15:50', 'in', 'oi')] }));
+  let fora = true;
+  const { s, ate } = await montar({ contatos, ia: () => (fora ? {} : { desfecho: 'concluiu', resumo: 'ok' }) });
+  await ate(sp('22 17:00'));
+  fora = false;
+  await ate(sp('22 17:45'));
+  assert.equal(new Set(s.enviados.map((c) => c.id)).size, 12);
+  let estado = { fila: [], atual: { u: 'a', d: 1 }, desde: 1 };
+  for (let i = 0; i < 3; i++) { estado = B.registrar({ estado, dados: {}, resposta: { erro: 'conversas[0]: canal inválido' }, acao: 'enviar' }).estado; estado.atual = estado.fila.shift(); }
+  assert.equal(estado.atual, undefined);
 });
 
 test('fluxo: leitura cortada no meio é retomada em minutos, sem perder nem duplicar', async () => {

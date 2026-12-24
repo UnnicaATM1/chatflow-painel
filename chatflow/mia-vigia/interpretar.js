@@ -13,7 +13,7 @@ if (r.reagendar === true && prox) {
   if (r.executar === true) {
     acao = 'ler';
     e.rodada = r.rodada; e.desde = e.listaOk === false && e.desde > agora / 1000 - 86400 ? Math.min(e.desde, r.desdeUnix) : r.desdeUnix;
-    e.ocupadoMs = agora; e.listaOk = true; e.feitos = 0; e.falhas = 0;
+    e.ocupadoMs = agora; e.listaOk = true; e.feitos = 0; e.falhas = 0; e.seguidas = 0; e.pausa = false;
     e.fila = Array.isArray(e.fila) ? e.fila : [];
     if (e.atual && e.atual.u && (e.atual.k || 0) < 2) { e.atual.k = (e.atual.k || 0) + 1; e.fila.push(e.atual); }
     e.atual = null;

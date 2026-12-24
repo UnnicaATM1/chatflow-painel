@@ -16,7 +16,7 @@ else if (e.proximaMs && e.proximaMs - agora > 45000) {
   if (e.atual && e.atual.u && (e.atual.k || 0) < 2) { e.atual.k = (e.atual.k || 0) + 1; e.fila.push(e.atual); }
   e.atual = null;
   // Sobrou fila da última leitura: continua agora, 3 conversas por minuto (o ChatFlow corta a execução em 30 blocos ou 80 pontos).
-  if (e.fila.length && !e.aposErro) {
+  if (e.fila.length && !e.aposErro && !e.pausa) {
     acao = 'continuar'; e.passo = 1; e.ocupadoMs = agora;
     for (let i = 1; i <= Math.min(3, e.fila.length); i++) { lista.push(i); }
   }

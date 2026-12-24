@@ -80,3 +80,10 @@ Fluxo no ChatFlow (T00). A busca direta (`/mia/buscar`) e o Vigia não podem fic
 - Corrige a Revisão 3: em rascunho o fluxo TAMBÉM acorda, se o contato for de teste.
 - Provado com contato falso e dados inventados: análise da IA, respostas às perguntas, laço, continuação automática, segunda cadeia parada e lista de 8 páginas. NÃO provado: gravação aceita pelo painel, leitura real de contatos e mensagens (faltam as chaves) e uma noite inteira.
 - Trava: `mia_vigia_contatos` = `ninguem` (ninguém), um código de contato (só ele) ou `todos` (clientes reais, só com ok do João).
+- Falhas: se o painel não aceitar o envio (fora do ar, chave recusada), a conversa não gasta tentativa e a fila pausa até a próxima rodada. Três falhas seguidas de qualquer tipo também pausam. Conversa recusada pelo conteúdo, ou sem análise da IA, sai após 3 tentativas.
+
+### Roteiro do teste com as chaves
+
+1. Primeiro as chaves e a leitura ligada, com horário que cubra o teste. Só depois iniciar o fluxo: com o Vigia desligado ele dorme até a próxima abertura.
+2. São dois contatos falsos: um roda o fluxo (é ignorado na lista) e outro tem a conversa. `mia_vigia_contatos` recebe o código do segundo. Confirmar que ele aparece na lista de contatos da API; fila vazia não prova nada.
+3. Para repetir antes da próxima leitura, mudar de verdade a configuração do horário. Salvar igual não libera a vez, e o fluxo para com `reagendar: false`, o que não é defeito.
