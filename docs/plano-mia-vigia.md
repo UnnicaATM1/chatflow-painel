@@ -63,3 +63,10 @@ Fluxo no ChatFlow (T00). A busca direta (`/mia/buscar`) e o Vigia não podem fic
 - Agendar por data numa variável dá erro na plataforma. A resposta da rodada ganha `esperaMin`: minutos inteiros até `proximaEm`, arredondados para cima, mínimo 1 (texto, ex. `"20"`), e o fluxo usa esse valor.
 - `/mia/estado` devolve `buscaLigada: false` com o Vigia ativo (proposta do T004, aceita).
 - A tela avisa: ligar ou antecipar o horário só vale na próxima leitura marcada.
+
+## Revisão 3 (prova publicada no ChatFlow, 24/12/2026)
+
+- Publicado, o fluxo se reagenda sozinho com minutos FIXOS: marcado 1 min, acordou em 88 s, rodou de novo e parou no limite. Em rascunho não acorda.
+- Com os minutos numa variável (`{{var}}`) não acordou em 3 min e não registrou erro (uma tentativa). Não usar.
+- Por isso o fluxo guarda a hora da próxima leitura e dorme em passos fixos (60, 30, 20, 10, 5 ou 1 min), sempre o maior que cabe. Ao acordar antes da hora, só dorme de novo, SEM chamar a rodada: chamada adiantada é tratada como segunda cadeia e recebe `reagendar: false`.
+- Cada despertar atrasa até uns 30 s, então o intervalo real fica um pouco acima do configurado.
