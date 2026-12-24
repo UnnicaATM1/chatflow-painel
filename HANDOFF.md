@@ -1,5 +1,5 @@
 # 🔄 Handoff de Turno — ChatFlow Painel
-> Última atualização: 2026-12-23 — por: Claude Code
+> Última atualização: 2026-12-24 — por: Claude Code
 
 ## 📊 Status
 
@@ -14,7 +14,7 @@ worker-sites: 97%
 usuarios-camadas: 92%
 cardapio-link: 85%
 reversa-docs: 90%
-mia-analise: 93%
+mia-analise: 95%
 geral: 85%
 <!-- STATUS_END -->
 
@@ -34,7 +34,7 @@ MIA (feature 008) publicada em produção em 22/12/2026: versão 0.3.1, commit `
 Envio das conversas montado em RASCUNHO no canal `f321777`: fluxo `f321777s5285977` "MIA - Enviar conversa ao painel" e tarefa de IA `f321777at1068143`. Testado em 23/12/2026 com contato falso: 5 envios aceitos em produção, desfecho e motivo certos, sem reenvio quando não há mensagem nova. Não publicado nem ligado ao fluxo de conversa `f321777s5215545`.
 No staging desde 23/12/2026, aba MIA: com a chave cadastrada, "Atualizar" busca as conversas novas na hora (ADM e Gestor) e repete sozinha a cada 20 minutos com a tela aberta. Sem chave, só recarrega os números. Contato apagado não volta na busca (migração `0011_mia_apagados`, só tabela nova). Falta produção e falta provar com conversas reais. Também no staging: correções de tela da TASK-031 e mesa bloqueada identificada no Mapa (TASK-033). 546 testes e 21 casos de tela no Chrome, com dados falsos, passaram.
 Perguntas por empresa no staging (23/12/2026): na aba MIA, ADM e Gestor escrevem até 10 perguntas; o painel entrega o texto pronto ao fluxo e mostra as respostas (migração `0012_mia_parametros`, só tabelas novas). A Equipe deixou de ver controles do Gestor na aba MIA; em produção (0.3.1) esse defeito continua até a próxima publicação.
-Horário do MIA Vigia no staging (23/12/2026): em Ajustes da MIA, ADM e Gestor ligam a leitura automática e escolhem dias, intervalo e horário (padrão 16h às 2h). Migração `0013_mia_vigia`, só tabela nova. Ainda não lê nada: falta o fluxo no ChatFlow.
+Horário do MIA Vigia no staging (23/12/2026): em Ajustes da MIA, ADM e Gestor ligam a leitura automática e escolhem dias, intervalo e horário (padrão 16h às 2h). Migração `0013_mia_vigia`, só tabela nova. Fluxo montado em RASCUNHO no canal `f321777` em 24/12/2026: "MIA Vigia" (`f321777s5290613`) e "MIA Vigia - conversa" (`f321777s5290611`), código em `chatflow/mia-vigia/`. Provado só com dados inventados; faltam as chaves, o teste com o painel e o ok do João para publicar (Revisão 4 do plano). 774 testes JS.
 Guia visual para usuários em `docs/guia-visual/index.html` (6 telas e 4 vídeos, dados falsos; refazer com `scripts/gerar-guia-visual.mjs`). Só enviar a clientes depois do fluxo do Vigia no ar e da versão nova em produção. No staging `80a42af`, a linha técnica da aba Conhecimento aparece só para o ADM (TASK-041).
 Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. Passaram os 432 testes JS. Aba MIA não conferida com login real de ADM em produção. Rust e Postgres não têm a MIA (Postgres responde 501). Guia: `docs/mia.md`.
 
@@ -43,8 +43,8 @@ Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. P
 - [ ] Acesso: a rota de contexto de acesso revela se um e-mail existe. Decidir se responde igual nos dois casos.
 - [ ] LGPD, decisão do João: apagar um contato limpa só a MIA; nome e contato da reserva continuam no Histórico mesmo depois de excluir a reserva, e não há caminho para apagar.
 - [ ] MIA (008): o envio pelo fluxo (`f321777s5285977`, rascunho) volta a ser o caminho principal. Falta ler os parâmetros da empresa, testar no staging e publicar com o ok do João.
-- [ ] MIA (008), Vigia: montar o fluxo no ChatFlow conforme `docs/plano-mia-vigia.md` (painel pronto, TASK-038 a 040). Um contato técnico lê as conversas a cada 20 min no horário do painel e envia `respostas`. Em erro da rodada, esperar o intervalo e tentar de novo, nunca encerrar a cadeia.
-- [ ] MIA (008), Vigia no canal `f321777`: a prova passou (24/12/2026; ver Revisão 3 do plano): publicado, se reagenda com minutos fixos; minutos em variável não funcionam. `LOOP_ITEM` chega vazio com objetos (usar fila em variável). Variáveis do canal criadas: `mia_url` (staging), `mia_empresa`, `mia_chave` e `mia_chave_conversas` (o João preenche as chaves). Ao final, apagar pela tela os fluxos "TESTE MIA Vigia" `f321777s5287769` e `f321777s5287771`, publicados mas parados.
+- [ ] MIA (008), Vigia: com as chaves preenchidas e a leitura automática ligada na Empresa 1 do staging, testar com contato falso (`mia_vigia_contatos` = código dele). Depois, com ok do João: produção 0.3.2, `mia_url` de produção, chave nova de produção, publicar os dois fluxos e `mia_vigia_contatos` = `todos`. Se der certo, repetir nas outras empresas.
+- [ ] MIA (008), Vigia no canal `f321777`: o João preenche `mia_chave` e `mia_chave_conversas`. Ao final, apagar pela tela os fluxos "TESTE MIA Vigia" (`f321777s5287769`, `f321777s5287771`, publicados e parados) e os quatro "APAGAR - rascunho antigo MIA Vigia". Variáveis sem uso: `mia_vigia_estado`, `_resposta`, `_conversa`, `_envio`, `_log`, `_proxima`.
 - [ ] MIA (008), fase 2: botão "Atualizar" aciona a análise por `send-sub-flow`. Antes, provar com contato falso que o cliente continua com o agente (H1 em `docs/estudo-mia-acionar-analise.md`).
 - [ ] MIA (008): a chave `CHATFLOW_CONVERSAS_CHAVES` NÃO deve ser cadastrada por enquanto. Decisão do João (23/12/2026): quem resume e classifica é a IA do fluxo no ChatFlow. Busca direta e fluxo juntos contam em dobro.
 - [ ] MIA (008): publicar em produção as perguntas por empresa, o botão "Atualizar", o horário do Vigia, as migrações 0011, 0012 e 0013 e as correções de tela (subir a versão, ex. 0.3.2), só com pedido do João.

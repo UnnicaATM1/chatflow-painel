@@ -70,3 +70,13 @@ Fluxo no ChatFlow (T00). A busca direta (`/mia/buscar`) e o Vigia não podem fic
 - Com os minutos numa variável (`{{var}}`) não acordou em 3 min e não registrou erro (uma tentativa). Não usar.
 - Por isso o fluxo guarda a hora da próxima leitura e dorme em passos fixos (60, 30, 20, 10, 5 ou 1 min), sempre o maior que cabe. Ao acordar antes da hora, só dorme de novo, SEM chamar a rodada: chamada adiantada é tratada como segunda cadeia e recebe `reagendar: false`.
 - Cada despertar atrasa até uns 30 s, então o intervalo real fica um pouco acima do configurado.
+
+## Revisão 4 (fluxo montado no canal do Park Foz, 24/12/2026)
+
+- Em RASCUNHO no canal `f321777`: "MIA Vigia" (`f321777s5290613`), "MIA Vigia - conversa" (`f321777s5290611`) e a tarefa de IA `f321777at1070021`. Código em `chatflow/mia-vigia/`; `gerar.mjs` monta a definição. Depois de criar, trocar o destino dos 6 blocos "Acordar em N min" para o próprio fluxo.
+- Limites do ChatFlow por execução: 30 blocos seguidos e 80 pontos (ações pesam). Por isso várias ações por bloco, 2 conversas na primeira leitura e 3 por continuação, a cada 1 min até esvaziar a fila. Ritmo de umas 40 conversas a cada 20 min; o excedente espera na fila (até 140; acima disso relê).
+- O `fim` é enviado quando a lista de contatos fecha, antes de ler as conversas: a fila fica guardada no contato técnico e continua sozinha.
+- Variável vazia volta como lista (`[]`), não como objeto; usar o tipo JSON (o Long JSON não gravou). Chaves nos blocos pelo código da variável: pelo nome não são trocadas pelo valor.
+- Corrige a Revisão 3: em rascunho o fluxo TAMBÉM acorda, se o contato for de teste.
+- Provado com contato falso e dados inventados: análise da IA, respostas às perguntas, laço, continuação automática, segunda cadeia parada e lista de 8 páginas. NÃO provado: gravação aceita pelo painel, leitura real de contatos e mensagens (faltam as chaves) e uma noite inteira.
+- Trava: `mia_vigia_contatos` = `ninguem` (ninguém), um código de contato (só ele) ou `todos` (clientes reais, só com ok do João).
