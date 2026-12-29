@@ -26,6 +26,12 @@ Abra o painel pelo acesso fornecido pela empresa. Confira se você pode digitar 
 2. Em **Código do convite**, cole o código que o Gestor ou ADM entregou. O primeiro convite vale por 72 horas e só pode ser usado uma vez. Se venceu, peça um novo.
 3. Preencha **Nova senha (mínimo 10 caracteres)** e clique em **Criar senha e entrar**.
 
+## Entrar no ambiente de teste
+
+**Quem pode** · Quem já está cadastrado nos dois ambientes.
+
+No painel com a faixa vermelha, use a mesma senha do painel oficial. Não é preciso criar outra, e o campo **Como quer ser chamado** não aparece. Se você trocar a senha no oficial, use a nova também no teste.
+
 ## Recuperar a senha com o e-mail bloqueado para edição
 
 **Quem pode** · ADM, Gestor ou Equipe.

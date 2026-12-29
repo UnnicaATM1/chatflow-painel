@@ -12,6 +12,7 @@
 //  - o e-mail só é entregue ao Mailer (src/mailer.js), que por padrão não envia nada.
 import { conferirSenha, criarCredencial, normalizarEmail, emailValido, validarSenhaNova, PAPEIS_USUARIO, normalizarPapel } from './usuarios.js';
 import { registrar } from './historico.js';
+import { respostaSemDecisao } from './senha-producao.js';
 
 export const SESSAO_ACESSO_MS = 12 * 60 * 60 * 1000;
 export const CONVITE_MS = 72 * 60 * 60 * 1000;
@@ -93,6 +94,8 @@ export async function rotasAcessoPublicas(c) {
   if (rota === 'contexto') {
     if (!id.valido) return resp(200, SEM_ACESSO);
     const s = await situacao(c, id);
+    // Só no teste: quem já tem senha na produção entra com ela, sem criar outra.
+    if (s.estado === 'convidado' && s.membro && ctx.senhaProducao && await ctx.senhaProducao.temSenha(req, { workspace_id: id.ws, email: id.email })) s.estado = 'ativo';
     return resp(200, s.estado === 'sem_acesso' ? SEM_ACESSO : { estado: s.estado, nome: (s.membro && s.membro.nome) || null });
   }
 
@@ -106,8 +109,16 @@ export async function rotasAcessoPublicas(c) {
     const apto = Boolean(m && m.ativo && m.temSenha);
     // Sem membro, ainda gasta o mesmo tempo de derivação para não revelar se o e-mail existe.
     const credencialFalsa = { salt: '00'.repeat(16), iteracoes: 100000, senhaHash: '0'.repeat(64) };
-    const ok = await conferirSenha(typeof b.senha === 'string' ? b.senha : '', apto ? m : credencialFalsa, plat.iguaisTempoConstante);
-    if (!apto || !ok) {
+    let ok = await conferirSenha(typeof b.senha === 'string' ? b.senha : '', apto ? m : credencialFalsa, plat.iguaisTempoConstante) && apto;
+    // Só no ambiente de teste: a senha da produção também vale, inclusive para quem ainda não criou senha aqui.
+    if (!ok && ctx.senhaProducao && id.valido && typeof b.senha === 'string') {
+      const estado = await ctx.senhaProducao.conferir(req, '/api/acesso/entrar', { workspace_id: id.ws, email: id.email, senha: b.senha });
+      const semDecisao = respostaSemDecisao(resp, estado);
+      if (semDecisao) return semDecisao;
+      ok = estado === 'ok' && Boolean(m && m.ativo);
+      if (ok) await store.membroSenhaDefinir(id.workspaceId, m.id, await criarCredencial(b.senha));
+    }
+    if (!ok) {
       await falhaDeLogin(c, id.workspaceId, id.email);
       return resp(401, { erro: 'e-mail ou senha inválidos' });
     }

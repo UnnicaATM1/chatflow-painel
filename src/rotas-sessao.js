@@ -5,6 +5,7 @@
 // c = { req, ctx, store, plat, resp, semPermissao, limitarLogin, hashChave, lerCorpo, ip,
 //       auth, papel, partes, doUsuario, senhaDoUsuarioConfere }   (auth e seguintes só existem depois da autenticação)
 import { conferirSenha, criarCredencial, normalizarEmail, validarSenhaNova } from './usuarios.js';
+import { respostaSemDecisao } from './senha-producao.js';
 
 export const SESSAO_MS = 12 * 60 * 60 * 1000; // validade da sessão de usuário
 
@@ -19,7 +20,15 @@ export async function rotaLogin(c) {
   const u = email && typeof b.senha === 'string' ? await store.usuarioPorEmail(email) : null;
   // Sem usuário, ainda gasta o mesmo tempo de derivação para não revelar se o e-mail existe.
   const credencialFalsa = u ? null : { salt: '00'.repeat(16), iteracoes: 100000, senhaHash: '0'.repeat(64) };
-  const ok = await conferirSenha(b.senha, u || credencialFalsa, plat.iguaisTempoConstante);
+  let ok = await conferirSenha(b.senha, u || credencialFalsa, plat.iguaisTempoConstante);
+  // Só no ambiente de teste: a senha da produção também vale. Pergunta mesmo sem usuário local, para não revelar se o e-mail existe.
+  if (!ok && ctx.senhaProducao && email && typeof b.senha === 'string') {
+    const estado = await ctx.senhaProducao.conferir(req, '/login', { email, senha: b.senha });
+    const semDecisao = respostaSemDecisao(resp, estado);
+    if (semDecisao) return semDecisao;
+    ok = estado === 'ok';
+    if (ok && u && u.ativo) await store.usuarioSenhaDefinir(u.id, await criarCredencial(b.senha));
+  }
   if (!u || !ok || !u.ativo) return resp(401, { erro: 'e-mail ou senha inválidos' });
   const token = 's1_' + plat.aleatorio(32);
   const agoraMs = ctx.agora();

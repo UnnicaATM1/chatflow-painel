@@ -18,6 +18,7 @@ import { codigoReservaValido } from './plataforma.js';
 import { conferirSenha, ehAdm } from './usuarios.js';
 import { podeFazer } from './permissoes.js';
 import { rotaLogin, rotasSessao } from './rotas-sessao.js';
+import { criarSenhaProducao } from './senha-producao.js';
 import { rotasUsuarios } from './rotas-usuarios.js';
 import { rotasMia } from './rotas-mia.js';
 import { rotasAcessoPublicas, rotasAcessoAutenticadas, PREFIXO_SESSAO_ACESSO, COOKIE_ACESSO } from './rotas-acesso.js';
@@ -358,6 +359,8 @@ export function criarContexto(opcoes = {}) {
     // Ambiente (TASK-010): 'producao' (padrão) ou 'teste', e as URLs do outro lado. Tudo por variável, nenhum domínio no código.
     ambiente: ambienteDe(opcoes.ambiente), // CHATFLOW_AMBIENTE
     urlProducao: urlDeAmbiente(opcoes.urlProducao), // CHATFLOW_URL_PRODUCAO (usada no teste, para voltar)
+    // Só no teste: aceita a senha da produção (src/senha-producao.js); na produção é sempre null.
+    senhaProducao: criarSenhaProducao({ ambiente: ambienteDe(opcoes.ambiente), urlProducao: urlDeAmbiente(opcoes.urlProducao), buscar: opcoes.producaoBuscar || ((url, o) => fetch(url, o)) }),
     urlTeste: urlDeAmbiente(opcoes.urlTeste), // CHATFLOW_URL_TESTE (usada na produção, só para o ADM)
     adminSenha: opcoes.adminSenha || null, // CHATFLOW_ADMIN_SENHA: sem ela, excluir empresa fica desativado
     corsOrigens: new Set((opcoes.corsOrigens || []).map((o) => String(o).trim()).filter(Boolean)), // lista exata (CHATFLOW_CORS_ORIGENS)

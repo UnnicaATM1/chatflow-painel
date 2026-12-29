@@ -147,6 +147,8 @@
     var si = useState(''), info = si[0], setInfo = si[1];
     var sb = useState(false), ocupado = sb[0], setOcupado = sb[1];
     var corpoBase = { workspace_id: P.workspace, email: P.email };
+    // No ambiente de teste o nome não é perguntado: vale o do cadastro.
+    var nomeFinal = p.teste ? (ctxAcesso && ctxAcesso.nome) || P.email.split('@')[0].slice(0, 80) : nome.trim();
     function carregar() {
       chamarAcesso('contexto', corpoBase).then(function (c) { setCtxAcesso(c); setNome(c.nome || ''); if (c.estado === 'convidado') setModo('definir'); else if (c.estado === 'ativo' && !P.token) setModo('entrar'); })
         .catch(function () { setCtxAcesso({ estado: 'sem_acesso', nome: null }); });
@@ -159,13 +161,13 @@
     function entrar(ev) {
       ev.preventDefault(); setErro(''); setOcupado(true);
       chamarAcesso('entrar', Object.assign({ senha: senha }, corpoBase)).then(function (r) {
-        var trocou = nome.trim() && nome.trim() !== (ctxAcesso.nome || '');
+        var trocou = !p.teste && nome.trim() && nome.trim() !== (ctxAcesso.nome || '');
         return (trocou ? api(r.token, 'PATCH', '/api/acesso/nome', { nome: nome.trim() }) : Promise.resolve()).catch(function () {}).then(function () { depoisDeEntrar(r); });
       }).catch(function (e) { setErro(e.status === 401 ? 'E-mail ou senha inválidos.' : e.status === 429 ? 'Muitas tentativas. Aguarde alguns minutos.' : e.message); setOcupado(false); });
     }
     function definir(ev) {
       ev.preventDefault(); setErro(''); setOcupado(true);
-      chamarAcesso('definir-senha', Object.assign({ token: codigo.trim(), senha: senha, nome: nome.trim() }, corpoBase))
+      chamarAcesso('definir-senha', Object.assign({ token: codigo.trim(), senha: senha, nome: nomeFinal }, corpoBase))
         .then(function () { return chamarAcesso('entrar', Object.assign({ senha: senha }, corpoBase)); })
         .then(depoisDeEntrar)
         .catch(function (e) { setErro(e.message); setOcupado(false); });
@@ -187,7 +189,7 @@
           h('h1', null, definindo ? 'Criar sua senha' : 'Entrar no ChatFlow Painel'),
           h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'E-mail'),
             h('input', { type: 'email', value: P.email, readOnly: true, 'aria-readonly': 'true', style: { background: 'var(--surface-sunken)' } })),
-          h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'Como quer ser chamado (aparece no histórico)'),
+          !p.teste && h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'Como quer ser chamado (aparece no histórico)'),
             h('input', { type: 'text', value: nome, maxLength: 80, autoComplete: 'name', onChange: function (e) { setNome(e.target.value); } })),
           definindo && h('label', { className: 'campo' }, h('span', { className: 'rotulo' }, 'Código do convite'),
             h('input', { type: 'text', value: codigo, autoComplete: 'off', onChange: function (e) { setCodigo(e.target.value); } })),
@@ -196,7 +198,7 @@
           definindo && h('div', { className: 'rotulo' }, 'O código de redefinição de senha vale 1 hora e o de um convite novo vale 72 horas.'),
           info && h('div', { className: 'rotulo', role: 'status' }, info),
           erro && h('div', { className: 'erro', role: 'alert' }, erro),
-          h(K.Button, { type: 'submit', disabled: ocupado || !senha || (definindo && (!codigo.trim() || !nome.trim())) }, definindo ? 'Criar senha e entrar' : 'Entrar'),
+          h(K.Button, { type: 'submit', disabled: ocupado || !senha || (definindo && (!codigo.trim() || !nomeFinal)) }, definindo ? 'Criar senha e entrar' : 'Entrar'),
           h(K.Button, { variant: 'ghost', type: 'button', onClick: definindo ? function () { setModo('entrar'); setErro(''); setInfo(''); } : esqueci }, definindo ? 'Já tenho senha' : 'Esqueci minha senha'))));
   }
 
@@ -1929,7 +1931,7 @@
     var emailAtual = (PARAMS_ACESSO && PARAMS_ACESSO.email) || (eu && eu.email) || '';
     var rodape = h('div', { 'data-rodape': 'versao', className: 'rotulo', style: { textAlign: 'center', padding: '12px 0', textTransform: 'none' } }, textoVersao(ver) || 'versão desconhecida');
     var comTarja = function (el) { return h(R.Fragment, null, amb.ambiente === 'teste' && h(TarjaTeste, { urlProducao: amb.urlProducao, workspace: wsAtual, email: emailAtual, versao: ver, versaoOutro: versaoOutro }), el, rodape); };
-    if (!token || !empresas) return comTarja(token ? h('div', { className: 'pagina' }, h(K.EmptyState, null, 'Carregando…')) : h(PARAMS_ACESSO ? AcessoNico : Login, { onEntrar: function (t, l) { setToken(t); setEmpresas(l); setEmpresa(l[0] && l[0].id); } }));
+    if (!token || !empresas) return comTarja(token ? h('div', { className: 'pagina' }, h(K.EmptyState, null, 'Carregando…')) : h(PARAMS_ACESSO ? AcessoNico : Login, { teste: amb.ambiente === 'teste', onEntrar: function (t, l) { setToken(t); setEmpresas(l); setEmpresa(l[0] && l[0].id); } }));
     var nome = (empresas.filter(function (l) { return l.id === empresa; })[0] || {}).nome || '';
     if (empresas.length === 0) {
       return comTarja(h('div', null,
