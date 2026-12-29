@@ -9,19 +9,24 @@ const prox = Date.parse(r.proximaEm || '');
 if (r.reagendar === true && prox) {
   e.aposErro = false;
   e.proximaMs = prox;
-  e.fusoMs = Date.parse(String(r.proximaLocal).replace(' ', 'T') + 'Z') - Math.floor(prox / 1000) * 1000;
+  e.recusaMs = 0;
+  const fuso = Date.parse(String(r.proximaLocal).replace(' ', 'T') + 'Z') - Math.floor(prox / 1000) * 1000;
+  e.fusoMs = isFinite(fuso) ? fuso : (e.fusoMs || -3 * 3600000);
   if (r.executar === true) {
     acao = 'ler';
-    e.rodada = r.rodada; e.desde = e.listaOk === false && e.desde > agora / 1000 - 86400 ? Math.min(e.desde, r.desdeUnix) : r.desdeUnix;
+    e.rodada = r.rodada; e.desde = (e.listaOk === false || e.pag) && e.desde > agora / 1000 - 86400 ? Math.min(e.desde, r.desdeUnix) : r.desdeUnix;
     e.ocupadoMs = agora; e.listaOk = true; e.feitos = 0; e.falhas = 0; e.seguidas = 0; e.pausa = false;
     e.fila = Array.isArray(e.fila) ? e.fila : [];
+    e.pag = 0; e.pgIni = 1; e.sobrou = false; e.fila.forEach(function (f) { delete f.n; });
     if (e.atual && e.atual.u && (e.atual.k || 0) < 2) { e.atual.k = (e.atual.k || 0) + 1; e.fila.push(e.atual); }
     e.atual = null;
   }
-} else if (r.reagendar === false && !e.aposErro) {
+} else if (r.reagendar === false && (!e.aposErro || (e.recusaMs && agora - e.recusaMs > 9 * 86400000))) {
+  // Depois de um erro a recusa pode ser a própria vez, reservada numa resposta que se perdeu. A maior espera possível é de 8 dias.
   acao = 'parar';
 } else {
-  if (r.reagendar !== false) { e.erro = 'sem resposta do painel'; }
+  if (r.reagendar !== false) { e.erro = 'sem resposta do painel'; e.recusaMs = 0; }
+  else { e.recusaMs = e.recusaMs || agora; }
   e.aposErro = true;
   e.proximaMs = agora + 20 * 60000;
 }

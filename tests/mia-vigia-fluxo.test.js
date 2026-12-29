@@ -56,17 +56,21 @@ async function montar({ contatos = [], ia, permitido = 'todos' } = {}) {
     if (r.acao === 'parar') return { acao: 'parar', passo: null };
     if (r.acao === 'dormir') return r;
     if (r.acao === 'continuar') { s.blocos += 3; await ler(r.lista); return r; }
-    r = B.interpretar({ estado: s.estado, resposta: await painel('vigia/rodada', {}), antes: s.instrucao }); s.estado = r.estado; s.instrucao = r.instrucao; s.blocos += 5;
-    if (r.acao === 'parar') return { acao: 'parar', passo: null };
-    if (r.acao === 'dormir') return r;
+    if (r.acao === 'ler') { s.blocos += 3; } // a lista continua da página guardada na variável
+    else {
+      r = B.interpretar({ estado: s.estado, resposta: await painel('vigia/rodada', {}), antes: s.instrucao }); s.estado = r.estado; s.instrucao = r.instrucao; s.blocos += 5;
+      if (r.acao === 'parar') return { acao: 'parar', passo: null };
+      if (r.acao === 'dormir') return r;
+      s.pagina = r.pagina;
+    }
     const saida = r;
-    let { pagina } = r;
+    let { pagina } = s;
     let j;
     do {
       const data = contatos.slice((pagina - 1) * 100, pagina * 100).map((c) => ({ user_ns: c.u, phone: c.p, channel: 'waapi',
         last_message_at: hora(Math.max(...c.msgs.map((m) => m.ts * 1000))) }));
       j = B.juntar({ estado: s.estado, resposta: B.listaEnxugar({ payload: s.listaRuim ? { erro: 1 } : { data } }), pagina, permitido, eu: 'tecnico' });
-      s.estado = j.estado; pagina = j.pagina; s.blocos += 2;
+      s.estado = j.estado; pagina = s.pagina = j.pagina; s.blocos += 2;
     } while (j.acao === 'mais');
     s.fim = await painel('vigia/fim', j.corpo); s.blocos += 2;
     await ler(j.lista);
@@ -202,16 +206,21 @@ test('fluxo: conversa e fila enormes cabem na variável; o que passa do limite �
   assert.equal(new Set(s.enviados.map((c) => c.id)).size, 200);
 });
 
-test('fluxo: lista recusada não avança a leitura; contato que falha sempre sai após 3 tentativas', async () => {
-  const contatos = [{ u: 'f1u1', p: '1', msgs: [msg('22 15:50', 'in', 'oi')] }];
-  const { s, acordar } = await montar({ contatos, ia: () => ({}) });
+test('fluxo: lista recusada não avança a leitura; contato que falha sempre só sai quando os outros dão certo', async () => {
+  const contatos = [{ u: 'f1u1', p: '1', msgs: [msg('22 15:50', 'in', 'oi')] }, { u: 'f1u2', p: '2', msgs: [msg('22 15:50', 'in', 'oi')] }];
+  const { s, acordar } = await montar({ contatos, ia: (d, it) => (it.u === 'f1u1' ? {} : { desfecho: 'concluiu', resumo: 'ok' }) });
   s.listaRuim = true;
   await acordar();
   assert.deepEqual(s.fim, { ok: false });
   s.listaRuim = false;
-  for (let i = 0; i < 6; i++) { relogio.agora += 20 * min + 20000; await acordar(); }
-  assert.equal(s.analises, 3);
-  assert.equal(s.enviados.length, 0);
+  for (let i = 0; i < 8; i++) {
+    relogio.agora += 20 * min + 20000;
+    contatos[1].msgs.push(msg('22 16:00', 'in', 'mais uma', { ts: Math.floor(relogio.agora / 1000) - 60 }));
+    await acordar();
+  }
+  assert.equal(s.estado.descartados, 1);
+  assert.equal(s.estado.fila.length, 0);
+  assert.deepEqual([...new Set(s.enviados.map((c) => c.id))], ['vigia-f1u2-2026-12-22']);
 });
 
 test('fluxo: painel fora do ar no envio não descarta conversas nem gasta IA à toa', async () => {
@@ -263,4 +272,97 @@ test('fluxo: trava de teste: sem "todos", só lê o contato indicado', async () 
     await acordar();
     assert.deepEqual(s.lidos, esperado);
   }
+});
+
+// ---- Casos da revisão independente (TASK-044) ----
+
+test('revisão: plataforma recusando a leitura não descarta a conversa', () => {
+  let estado = { fila: [{ u: 'f1u1', p: '1', c: 'waapi', d: sp('22 15:50') / 1000, k: 0, t: 0 }], desde: sp('22 15:50') / 1000, fusoMs: -10800000 };
+  for (let i = 0; i < 9; i++) {
+    const g = B.pegar({ estado: { ...estado, pausa: false } });
+    const p = B.preparar({ estado: g.estado, item: g.item, conversa: B.msgEnxugar({ payload: { status: 429 } }) });
+    estado = B.registrar({ estado: g.estado, dados: p.dados, resposta: '', acao: p.acao }).estado;
+  }
+  assert.equal(estado.fila.length, 1);
+  assert.equal(estado.pausa, true);
+});
+
+test('revisão: IA fora do ar por 4 horas não perde ninguém nem gasta IA à toa', async () => {
+  const contatos = Array.from({ length: 12 }, (_, i) => ({ u: `f1u${i}`, p: String(i), msgs: [msg('22 15:50', 'in', 'oi')] }));
+  let fora = true;
+  const { s, ate, chamar, id } = await montar({ contatos, ia: () => (fora ? {} : { desfecho: 'concluiu', resumo: 'ok' }) });
+  await ate(sp('22 20:00'));
+  assert.ok(s.analises <= 13 * 3, `${s.analises} análises`); // no máximo 3 por rodada
+  fora = false;
+  await ate(sp('22 21:00'));
+  assert.equal((await chamar('GET', `/empresas/${id}/mia/conversas`)).corpo.itens.length, 12);
+  assert.equal(s.estado.fila.length, 0);
+});
+
+test('revisão: conversa que sempre falha não trava as outras', async () => {
+  const contatos = Array.from({ length: 12 }, (_, i) => ({ u: `f1u${i + 10}`, p: String(i), msgs: [msg(`22 15:${41 + i}`, 'in', 'oi')] }));
+  const { s, ate } = await montar({ contatos, ia: (d, it) => (it.u === 'f1u10' ? {} : { desfecho: 'concluiu', resumo: 'ok' }) });
+  await ate(sp('22 16:18'));
+  assert.equal(new Set(s.enviados.map((c) => c.id)).size, 11);
+});
+
+test('revisão: fila cheia alcança todos, mesmo com a mesma hora, sem reanalisar sem fala nova', async () => {
+  for (const total of [141, 330]) {
+    const contatos = [];
+    const { s, acordar, ate, chamar, id } = await montar({ contatos });
+    await acordar();
+    const antes = (await chamar('GET', `/empresas/${id}/mia/vigia`)).corpo.ultimaLeituraEm;
+    for (let i = 0; i < total; i++) contatos.push({ u: `f321777u${1122250000 + i}`, p: '+5511900000000', msgs: [msg('22 16:05', 'in', 'oi')] });
+    relogio.agora = sp('22 16:20');
+    await acordar();
+    assert.equal((await chamar('GET', `/empresas/${id}/mia/vigia`)).corpo.ultimaLeituraEm, antes, 'não confirma a leitura com gente de fora');
+    relogio.agora += 88000;
+    await ate(sp('22 21:00'));
+    const ids = s.enviados.map((c) => c.id);
+    assert.equal(new Set(ids).size, total);
+    assert.equal(ids.length, total, 'análise repetida');
+    assert.equal(s.estado.cur, null);
+    assert.deepEqual(s.fim, { ok: true });
+  }
+});
+
+test('revisão: mais de 800 contatos continuam na página seguinte e só então a leitura é confirmada', async () => {
+  const contatos = Array.from({ length: 1650 }, (_, i) => ({ u: `f1u${i}`, p: '', msgs: [msg(i % 800 < 799 && i < 1649 ? '22 10:00' : '22 15:50', 'in', 'oi')] }));
+  const { s, acordar, ate } = await montar({ contatos });
+  await acordar();
+  assert.deepEqual(s.fim, { ok: false });
+  assert.equal(s.estado.pag, 9);
+  relogio.agora += 88000;
+  await ate(sp('22 16:18'));
+  assert.deepEqual(s.enviados.map((c) => c.id).sort(), ['vigia-f1u1599-2026-12-22', 'vigia-f1u1649-2026-12-22', 'vigia-f1u799-2026-12-22']);
+  assert.deepEqual(s.fim, { ok: true });
+});
+
+test('revisão: painel fora do ar por mais de 24 horas não apaga a conversa que já estava na fila', () => {
+  const estado = { fila: [], desde: sp('23 16:00') / 1000, atual: { u: 'f1u1', p: '', c: 'waapi', d: sp('22 15:40') / 1000, k: 0, t: 0 } };
+  assert.equal(B.registrar({ estado, dados: {}, resposta: '', acao: 'enviar' }).estado.fila.length, 1);
+});
+
+test('revisão: leitura sem fala nova interrompe a sequência de falhas', () => {
+  const r = B.registrar({ estado: { fila: [], seguidas: 2, atual: { u: 'a', d: 1 } }, dados: {}, resposta: '', acao: 'nada' });
+  assert.equal(r.estado.seguidas, 0);
+});
+
+test('revisão: depois de um erro, a cadeia recusada espera a maior folga possível (8 dias) e então encerra', () => {
+  relogio.agora = sp('01 20:00');
+  let estado = { aposErro: true, passo: 20 };
+  let dias = 0;
+  for (;; dias += 1) {
+    const r = B.interpretar({ estado, resposta: { executar: false, reagendar: false, proximaEm: null }, antes: '' });
+    if (r.acao === 'parar') break;
+    estado = r.estado; relogio.agora += 24 * 60 * min;
+    assert.ok(dias < 12, 'nunca encerra');
+  }
+  assert.ok(dias > 8);
+});
+
+test('revisão: resposta sem a hora local usa o fuso do Brasil', () => {
+  relogio.agora = sp('22 16:00');
+  const r = B.interpretar({ estado: {}, resposta: { executar: true, reagendar: true, rodada: 'r', desdeUnix: 1, proximaEm: new Date(sp('22 16:20')).toISOString() }, antes: '' });
+  assert.equal(r.estado.fusoMs, -10800000);
 });

@@ -15,11 +15,13 @@ else if (e.proximaMs && e.proximaMs - agora > 45000) {
   // O leitor morreu no meio de uma conversa: ela volta para a fila.
   if (e.atual && e.atual.u && (e.atual.k || 0) < 2) { e.atual.k = (e.atual.k || 0) + 1; e.fila.push(e.atual); }
   e.atual = null;
+  // Mais de 800 contatos: a lista continua da página em que parou, antes de ler conversas.
+  if (e.pag && !e.aposErro) { acao = 'ler'; e.passo = 1; e.ocupadoMs = agora; e.pgIni = e.pag; }
   // Sobrou fila da última leitura: continua agora, 3 conversas por minuto (o ChatFlow corta a execução em 30 blocos ou 80 pontos).
-  if (e.fila.length && !e.aposErro && !e.pausa) {
+  else if (e.fila.length && !e.aposErro && !e.pausa) {
     acao = 'continuar'; e.passo = 1; e.ocupadoMs = agora;
     for (let i = 1; i <= Math.min(3, e.fila.length); i++) { lista.push(i); }
   }
 }
-if (acao === 'dormir' || acao === 'continuar') { e.despertarMs = agora + e.passo * 60000; }
+if (acao !== 'parar' && acao !== 'perguntar') { e.despertarMs = agora + e.passo * 60000; }
 return { acao: acao, passo: e.passo || 1, estado: e, lista: lista };
