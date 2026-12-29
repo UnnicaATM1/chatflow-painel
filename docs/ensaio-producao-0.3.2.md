@@ -47,3 +47,8 @@ node scripts/ensaio-subida-producao.cjs ../chatflow-v031
 - O Worker publicado (bundle) não foi testado; o ensaio usa o repositório D1 e o núcleo das rotas dos dois códigos.
 - Não houve dados reais; volume de produção não medido (as migrações só criam tabelas vazias, então o custo esperado é desprezível).
 - Suíte completa não rodada (fica com o T00).
+
+## Validação do T00 (29/12/2026)
+
+- Ensaio repetido pelo T00: `ENSAIO COMPLETO`, exit 0.
+- `d1_migrations` da produção lida (só SELECT): 0001 a 0010 registradas e nenhuma tabela nova presente. O `migrations apply` deve encontrar exatamente 0011, 0012 e 0013.
