@@ -294,6 +294,25 @@ caso(8, 'Conhecimento: a linha técnica da API aparece só para o ADM', async ()
   }
 });
 
+caso(9, 'Histórico: perguntas e leitura automática da MIA em frases, sem corte (--print <arquivo> salva a tela)', async () => {
+  const mia = async (rota, corpo) => { const r = await chamar(corpo ? 'PUT' : 'GET', '/empresas/loja_a/mia/' + rota, { corpo }); verdade(r.status === 200, rota + ': ' + r.status + ' ' + JSON.stringify(r.corpo)); return r.corpo; };
+  await mia('acesso', { ativo: true, retencaoDias: 180 });
+  const longa = 'O cliente contou qual era a ocasião da visita, como aniversário, encontro de família, jantar a dois ou reunião de trabalho, e pediu alguma decoração?';
+  const [area, musica] = (await mia('parametros', { parametros: [
+    { nome: 'Área externa', pergunta: 'O cliente pediu mesa na área externa?', tipo: 'sim_nao', opcoes: [], ativo: true },
+    { nome: 'Música ao vivo', pergunta: 'O cliente perguntou sobre música ao vivo?', tipo: 'sim_nao', opcoes: [], ativo: true }] })).parametros;
+  await mia('parametros', { parametros: [{ ...area, ativo: false }, { nome: 'Ocasião', pergunta: longa, tipo: 'opcoes', opcoes: ['Aniversário', 'Família', 'Jantar a dois'], ativo: true }] });
+  await mia('vigia', { ativo: true, inicio: '11:00', fim: '23:00', dias: [5, 6, 7], intervaloMin: 30 });
+  void musica;
+  await abrir(await usuario('Hugo', 'gestor', ['loja_a']), { aba: 'Histórico' });
+  const t = await esperar((x) => /Leitura automática da MIA alterada/i.test(x), 'evento do Vigia no Histórico');
+  for (const f of ['Leitura automática: desligada → ligada', 'Horário: 16:00 às 02:00 do dia seguinte → 11:00 às 23:00', 'Dias: todos os dias → Sex, Sáb, Dom', 'Ler a cada: 20 minutos → 30 minutos',
+    'Incluída: “Ocasião” · ' + longa, 'Removida: “Música ao vivo”', 'Mudada “Área externa”, situação: ligada → desligada']) verdade(t.includes(f), 'faltou no Histórico: ' + f);
+  verdade(!/intervaloMin|"parametros"|parametros:|sim_nao/.test(t), 'o Histórico ainda mostra nomes internos');
+  if (opc('--print')) writeFileSync(opc('--print'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 1400, height: 1100, scale: 1 } })).data, 'base64'));
+  semMarcaAntiga(t);
+});
+
 caso(7, 'Mapa de mesas: mesa bloqueada para reserva fica desabilitada, com rótulo Bloqueada e erro próprio', async () => {
   const bloquear = (mesa, reservavel) => chamar('PATCH', '/empresas/loja_a/mesas/' + mesa, { corpo: { reservavel } });
   verdade((await bloquear('S2', false)).status === 200, 'não bloqueou a mesa S2');

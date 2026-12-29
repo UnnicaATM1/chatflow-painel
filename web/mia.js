@@ -625,5 +625,45 @@
       msg && h('div', { className: /ligada|desligada|Salvando/i.test(msg) ? 'rotulo' : 'erro', role: 'status' }, msg));
   }
 
-  window.ChatFlowMia = { Tela: Tela, Interruptor: Interruptor };
+  // Linhas legíveis dos eventos da MIA no Histórico (só exibição; o evento gravado não muda). null = evento sem texto próprio.
+  function mudancas(e) {
+    var antes = e.antes || {}, depois = e.depois || {}, linhas = [];
+    function aspas(t) { return '“' + t + '”'; }
+    function ligada(v) { return v ? 'ligada' : 'desligada'; }
+    function comparar(rotulo, a, d) { if (a !== d) linhas.push(rotulo + ': ' + a + ' → ' + d); }
+    if (e.acao === 'mia_vigia_alterado') {
+      var horario = function (v) { return v.inicio ? v.inicio + ' às ' + v.fim + (v.fim < v.inicio ? ' do dia seguinte' : '') : 'não informado'; };
+      var dias = function (v) { var ds = v.dias || []; return ds.length === 7 ? 'todos os dias' : ds.map(function (n) { return DIAS_SEMANA[n - 1]; }).join(', ') || 'não informado'; };
+      var intervalo = function (v) { return v.intervaloMin ? v.intervaloMin + ' minutos' : 'não informado'; };
+      comparar('Leitura automática', ligada(antes.ativo), ligada(depois.ativo));
+      comparar('Horário', horario(antes), horario(depois));
+      comparar('Dias', dias(antes), dias(depois));
+      comparar('Ler a cada', intervalo(antes), intervalo(depois));
+      return linhas;
+    }
+    if (e.acao !== 'mia_parametros_alterados') return null;
+    var velhas = antes.parametros || [], novas = depois.parametros || [];
+    var achar = function (lista, id) { return lista.filter(function (q) { return q.id === id; })[0]; };
+    var tipo = function (q) { return TIPOS_RESPOSTA[q.tipo] || q.tipo; };
+    var opcoes = function (q) { return (q.opcoes || []).join(', ') || 'nenhuma'; };
+    var completa = function (q) { return aspas(q.nome) + ' · ' + q.pergunta + ' · ' + tipo(q) + (q.tipo === 'opcoes' ? ': ' + opcoes(q) : '') + (q.ativo ? '' : ' · desligada'); };
+    novas.forEach(function (q) { if (!achar(velhas, q.id)) linhas.push('Incluída: ' + completa(q)); });
+    velhas.forEach(function (q) { if (!achar(novas, q.id)) linhas.push('Removida: ' + completa(q)); });
+    novas.forEach(function (q) {
+      var v = achar(velhas, q.id);
+      if (!v) return;
+      var rotulo = 'Mudada ' + aspas(q.nome) + ', ';
+      comparar(rotulo + 'nome', aspas(v.nome), aspas(q.nome));
+      comparar(rotulo + 'pergunta', aspas(v.pergunta), aspas(q.pergunta));
+      comparar(rotulo + 'resposta', tipo(v), tipo(q));
+      comparar(rotulo + 'opções', opcoes(v), opcoes(q));
+      comparar(rotulo + 'situação', ligada(v.ativo), ligada(q.ativo));
+    });
+    // Ordem: só entre as perguntas que já existiam e continuam; incluir ou remover não conta como mudança de ordem.
+    var ficaram = velhas.filter(function (q) { return achar(novas, q.id); }), agora = novas.filter(function (q) { return achar(velhas, q.id); });
+    if (ficaram.some(function (q, i) { return q.id !== agora[i].id; })) linhas.push('Nova ordem: ' + novas.map(function (q) { return q.nome; }).join(', '));
+    return linhas;
+  }
+
+  window.ChatFlowMia = { Tela: Tela, Interruptor: Interruptor, mudancas: mudancas };
 })();
