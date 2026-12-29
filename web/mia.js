@@ -647,6 +647,11 @@
       comparar('Ler a cada', intervalo(antes), intervalo(depois));
       return linhas;
     }
+    if (e.acao === 'mia_ligada' || e.acao === 'mia_desligada') { // o ADM também grava aqui ao mudar só o prazo
+      comparar('MIA', ligada(antes.ativo), ligada(depois.ativo));
+      comparar('Guardar conversas por', antes.retencaoDias + ' dias', depois.retencaoDias + ' dias');
+      return linhas.length ? linhas : ['Salvo sem mudança.'];
+    }
     if (e.acao !== 'mia_parametros_alterados') return null;
     var velhas = antes.parametros || [], novas = depois.parametros || [];
     var achar = function (lista, id) { return lista.filter(function (q) { return q.id === id; })[0]; };
