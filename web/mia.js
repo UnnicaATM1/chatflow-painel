@@ -237,7 +237,7 @@
     var sv = useState(false), salvando = sv[0], setSalvando = sv[1];
     var sm = useState(null), msg = sm[0], setMsg = sm[1]; // { erro, texto }
     var stq = useState(0), setTique = stq[1]; // redesenha quando a hora vence, mesmo sem resposta do servidor
-    var montado = R.useRef(false), ocupado = R.useRef(false), gravacoes = R.useRef(0);
+    var montado = R.useRef(false), ocupado = R.useRef(false), pedidos = R.useRef(0); // só vale a resposta do último pedido
     function lerHoras(r) { setLeitura({ ativo: Boolean(r.ativo), ultima: r.ultimaLeituraEm, proxima: r.proximaLeituraEm, lidaEm: Date.now() }); }
     function receber(r) {
       if (!r || !Array.isArray(r.dias)) throw new Error('resposta sem a configuração');
@@ -253,23 +253,28 @@
         .catch(function (e) { if (vivo) setErroCarga(motivoDoErro(e, 'Não foi possível carregar a leitura automática agora.')); });
       return function () { vivo = false; };
     }, [p.empresa, p.token, tentativa]);
-    // Com a tela aberta, a próxima leitura vence sozinha: relê só as horas (nunca o formulário), para não acusar atraso falso.
+    // Relê só as horas, nunca o formulário: o que a pessoa está editando fica como está.
+    function relerHoras() {
+      if (ocupado.current) return; // a resposta da gravação em curso já traz as horas
+      var meu = pedidos.current += 1;
+      p.api(p.token, 'GET', caminho(p.empresa, 'vigia')).then(function (r) { if (montado.current && meu === pedidos.current) lerHoras(r); })
+        .catch(function () { /* fica o que já estava na tela; tenta de novo no próximo minuto */ });
+    }
+    useEffect(function () { if (p.releitura) relerHoras(); }, [p.releitura]); // botão Atualizar
+    // Com a tela aberta, relê a cada minuto e quando a próxima leitura vence. Não espera o vencimento: a última leitura só é
+    // gravada no fim da rodada, depois que a próxima já avançou.
     useEffect(function () {
       if (!leitura || !leitura.ativo) return undefined;
-      var vivo = true;
       function conferir() {
-        if (document.hidden || ocupado.current) return;
+        if (document.hidden) return;
         setTique(function (n) { return n + 1; });
-        if (leitura.proxima && Date.parse(leitura.proxima) > Date.now()) return;
-        var antes = gravacoes.current;
-        p.api(p.token, 'GET', caminho(p.empresa, 'vigia')).then(function (r) { if (vivo && antes === gravacoes.current) lerHoras(r); })
-          .catch(function () { /* fica o que já estava na tela; tenta de novo no próximo minuto */ });
+        relerHoras();
       }
       var relogio = setInterval(conferir, 60 * 1000);
       var falta = leitura.proxima ? Date.parse(leitura.proxima) - Date.now() : 0;
       var vencimento = falta > 0 ? setTimeout(conferir, falta + 500) : null;
       document.addEventListener('visibilitychange', conferir);
-      return function () { vivo = false; clearInterval(relogio); clearTimeout(vencimento); document.removeEventListener('visibilitychange', conferir); };
+      return function () { clearInterval(relogio); clearTimeout(vencimento); document.removeEventListener('visibilitychange', conferir); };
     }, [p.empresa, p.token, leitura]);
     function mudar(campos) { setF(Object.assign({}, f, campos)); setMudou(true); setMsg(null); }
     function alternarDia(n) { mudar({ dias: f.dias.indexOf(n) >= 0 ? f.dias.filter(function (d) { return d !== n; }) : f.dias.concat([n]).sort() }); }
@@ -277,7 +282,7 @@
       if (ocupado.current) return;
       var falta = !f.inicio || !f.fim ? 'Informe a hora de começar e a de terminar.' : f.inicio === f.fim ? 'O início e o fim não podem ser iguais.' : !f.dias.length ? 'Escolha ao menos um dia da semana.' : '';
       if (falta) { setMsg({ erro: true, texto: falta }); return; }
-      ocupado.current = true; gravacoes.current += 1; setSalvando(true); setMsg(null);
+      ocupado.current = true; pedidos.current += 1; setSalvando(true); setMsg(null);
       p.api(p.token, 'PUT', caminho(p.empresa, 'vigia'), { ativo: f.ativo, inicio: f.inicio, fim: f.fim, dias: f.dias, intervaloMin: Number(f.intervaloMin) }).then(function (r) {
         // Ligar a leitura automática muda o que a tela pode fazer (buscaLigada). Se esta releitura falhar, a gravação continua valendo.
         p.api(p.token, 'GET', caminho(p.empresa, 'estado')).then(p.aoMudar).catch(function () { /* o estado se acerta na próxima abertura da tela */ });
@@ -327,7 +332,7 @@
       h('h2', null, 'Ajustes da MIA'),
       p.nivel === 'adm' && h(PrazoMia, { empresa: p.empresa, token: p.token, api: p.api, estado: p.estado, aoMudar: p.aoMudar }),
       // Keys diferentes entre irmãos: com a mesma, o React pode manter na tela o bloco da empresa anterior.
-      h(VigiaMia, { key: 'vigia-' + p.empresa, empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, aoMudar: p.aoMudar }),
+      h(VigiaMia, { key: 'vigia-' + p.empresa, empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, aoMudar: p.aoMudar, releitura: p.releitura }),
       h(ParametrosMia, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, aoSalvar: p.aoSalvarParametros }));
   }
 
@@ -454,7 +459,7 @@
     var podeBuscar = p.buscaLigada && p.nivel !== 'equipe';
     var iv = intervalo(dias);
     var filtros = dias + '|' + canal;
-    function atualizar() { setVersao(function (v) { return v + 1; }); }
+    function atualizar() { setVersao(function (v) { return v + 1; }); p.aoAtualizar(); }
     // Trocar de empresa ou sair da aba desmonta esta tela (key = empresa): a busca em curso para de paginar e não mostra nada.
     useEffect(function () { montado.current = true; return function () { montado.current = false; }; }, []);
     useEffect(function () {
@@ -583,6 +588,7 @@
     injetarCss();
     var se = useState(null), estado = se[0], setEstado = se[1];
     var sp = useState(0), versaoParametros = sp[0], setVersaoParametros = sp[1]; // salvar as perguntas recarrega os cartões
+    var sr = useState(0), releitura = sr[0], setReleitura = sr[1]; // atualizar a análise relê também as horas da leitura automática
     useEffect(function () {
       var vivo = true;
       setEstado(null);
@@ -594,10 +600,10 @@
     function ajustado(novo) { setEstado(function (atual) { return atual && atual.empresa === p.empresa ? Object.assign({}, atual, novo) : atual; }); }
     var nivel = p.ehAdm ? 'adm' : (p.papel === 'equipe' ? 'equipe' : 'gestor');
     return h('div', { className: 'k1-stack' },
-      nivel !== 'equipe' && estado.ativo && h(AjustesMia, { empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel, estado: estado, aoMudar: ajustado,
+      nivel !== 'equipe' && estado.ativo && h(AjustesMia, { empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel, estado: estado, aoMudar: ajustado, releitura: releitura,
         aoSalvarParametros: function () { setVersaoParametros(function (v) { return v + 1; }); } }),
       estado.ativo
-        ? h(Analise, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel, versaoParametros: versaoParametros, buscaLigada: Boolean(estado.buscaLigada) })
+        ? h(Analise, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel, versaoParametros: versaoParametros, buscaLigada: Boolean(estado.buscaLigada), aoAtualizar: function () { setReleitura(function (v) { return v + 1; }); } })
         : h(K.EmptyState, null, p.ehAdm ? 'A MIA está desligada nesta empresa. Ligue em Configuração, em "MIA nesta empresa".' : 'A MIA não está liberada para esta empresa.'));
   }
 
