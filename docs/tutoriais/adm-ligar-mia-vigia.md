@@ -1,8 +1,6 @@
 # Ligar o MIA Vigia em uma empresa
 
-O MIA Vigia lê sozinho as conversas novas, no horário que você escolher, e atualiza os números da aba **MIA**.
-
-**Quem pode:** o ADM. Comece pelo painel de teste. **Usar com clientes reais só depois do ok do João.**
+O MIA Vigia lê sozinho as conversas novas, no horário que você escolher, e atualiza a aba **MIA**. **Quem pode:** o ADM. Comece pelo painel de teste. **Usar com clientes reais só depois do ok do João.**
 
 ## Antes de começar
 
@@ -14,8 +12,7 @@ O MIA Vigia lê sozinho as conversas novas, no horário que você escolher, e at
 
 1. Escolha a empresa e abra **Configuração**. Em **Recursos desta empresa**, marque **MIA, análise de conversas**. Espere **MIA ligada para esta empresa.**
 2. Abra a aba **API** e veja o primeiro endereço em **Endereços desta empresa**. Exemplo: `https://painel.exemplo.com/empresas/empresa_1/agente`.
-   - Antes de `/empresas/` está o endereço do painel: `https://painel.exemplo.com`.
-   - Entre `/empresas/` e `/agente` está o código da empresa: `empresa_1`.
+   O endereço do painel é a parte antes de `/empresas/`. O código da empresa é `empresa_1`.
 3. Ainda na aba **API**, veja a situação da chave:
    - **Sem chave:** clique em **Gerar chave** e em **Copiar**. Ela aparece uma única vez.
    - **Chave ativa:** não gere outra. Use a mesma que já está no canal, no campo `one_chave`. Se ninguém a tiver, pare e fale com a equipe técnica.
@@ -29,10 +26,8 @@ Abra o canal da empresa, clique em **Conteúdo** e em **Campos do Bot**. Use o l
 | `mia_url` | O endereço do painel, sem barra no fim |
 | `mia_empresa` | O código da empresa |
 | `mia_chave` | A chave do painel, que começa com `k1_` |
-| `mia_chave_conversas` | A chave do canal, criada no ChatFlow em **Chaves de API** para este canal. Não começa com `k1_` |
+| `mia_chave_conversas` | A chave do canal, criada no ChatFlow em **Chaves de API**, com a permissão **Manage Flow**. Também aparece uma única vez |
 | `mia_vigia_contatos` | `ninguem` por enquanto |
-
-A chave do canal também aparece uma única vez e precisa da permissão **Manage Flow**.
 
 ## Passo 3: no painel, escolher o horário
 
@@ -44,17 +39,18 @@ Faça isso **antes** de iniciar o fluxo. Se ele começar com a leitura desligada
 
 ## Passo 4: testar com um contato seu
 
-1. Peça à equipe técnica o código de um contato de teste e coloque-o em `mia_vigia_contatos`. Não use o contato que roda o fluxo: ele é ignorado.
-2. Com esse contato, mande ao canal uma frase comum, como "Quero uma mesa para duas pessoas".
+1. Com um contato de teste seu, mande ao canal uma frase comum, como "Quero uma mesa para duas pessoas".
+2. Peça à equipe técnica o código desse contato, já confirmado na lista de contatos do canal, e coloque-o em `mia_vigia_contatos`. Não pode ser o contato que roda o fluxo: ele é ignorado.
 3. Peça à equipe técnica para iniciar o fluxo **MIA Vigia**.
 
-**Funcionou quando os três aparecem na aba MIA:**
+**Funcionou quando tudo isto aparece na aba MIA:**
 
-- **Última leitura** com a hora de agora;
-- **Próxima leitura** com um horário à frente;
-- a conversa de teste no **Histórico das conversas**. Ela pode levar alguns minutos; clique em **Atualizar**.
+- **Última leitura** com a hora de agora e **Próxima leitura** com um horário à frente;
+- a conversa de teste no **Histórico das conversas**. Pode levar alguns minutos; clique em **Atualizar**.
 
 A **Última leitura** sozinha não basta: ela mostra que a lista de contatos foi lida, não que a conversa chegou.
+
+Para testar de novo, mande outra mensagem e espere a **Próxima leitura**. Se a equipe técnica reiniciar o fluxo antes dela, ele para sozinho, e isso não é defeito.
 
 Com o teste certo e o ok do João, troque `mia_vigia_contatos` para `todos` e acerte o horário definitivo.
 
@@ -62,27 +58,24 @@ Com o teste certo e o ok do João, troque `mia_vigia_contatos` para `todos` e ac
 
 | O que aparece | O que conferir |
 |---|---|
-| A aba **MIA** não aparece | Passo 1: a MIA está desligada nesta empresa |
-| **Última leitura: nenhuma ainda** e **Próxima leitura: aguardando o fluxo do ChatFlow** | O fluxo não foi iniciado, ou `mia_url`, `mia_empresa` ou `mia_chave` está errado |
-| Há **Próxima leitura**, mas a última continua em **nenhuma ainda** | Se já passou do horário de início, confira `mia_chave_conversas` |
-| **Última leitura** em dia, mas a conversa não chega | `mia_vigia_contatos` está em `ninguem` ou com o código errado. Se estiver certo, avise a equipe técnica |
-| **Leitura atrasada: era esperada em…** | O fluxo parou. Avise a equipe técnica |
-| Salvei e voltou **aguardando o fluxo do ChatFlow** | Normal depois de mudar o horário. Some na próxima vez que o fluxo falar com o painel |
+| A aba **MIA** não aparece | A MIA está desligada nesta empresa (passo 1) |
+| **Próxima leitura: aguardando o fluxo do ChatFlow** | Depois de mudar o horário é normal: some quando o fluxo falar de novo com o painel. Se nunca sumiu, o fluxo não foi iniciado ou `mia_url`, `mia_empresa` ou `mia_chave` está errado |
+| Há **Próxima leitura**, mas a última continua em **nenhuma ainda** | Fora do horário escolhido é normal. Dentro dele, a lista de contatos não foi lida: confira primeiro `mia_chave_conversas` |
+| **Última leitura** em dia, mas a conversa não chega | Confira `mia_vigia_contatos`: em `ninguem` ou com código errado, nada chega. Se estiver certo, avise a equipe técnica |
+| **Leitura atrasada: era esperada em…** | O fluxo não voltou na hora. Clique em outra aba, volte e confira; se continuar, avise a equipe técnica |
 
-**Para pausar:** desmarque **Ligada** e salve. As conversas já recebidas continuam na MIA.
+**Para pausar:** desmarque **Ligada** e salve. As conversas que já estavam na fila ainda podem chegar. Para parar na hora, peça à equipe técnica para parar o fluxo. Nada do que já chegou é apagado.
 
 ## Repetir em outra empresa
 
-Nada é reaproveitado: cada empresa tem o seu canal, o seu código e as suas chaves. O mesmo vale ao passar do teste para a produção.
+Cada empresa tem o seu canal, o seu código e as suas chaves: não copie os de outra. O mesmo vale ao passar do teste para a produção.
 
-- [ ] Fluxos instalados no canal desta empresa pela equipe técnica
-- [ ] MIA ligada em **Configuração**
-- [ ] Endereço e código anotados na aba **API** desta empresa
+- [ ] Fluxos instalados no canal desta empresa
+- [ ] MIA ligada; endereço e código anotados
 - [ ] Chave do painel: usei a que já existe, ou gerei porque estava **Sem chave**
-- [ ] Chave do canal criada para este canal
-- [ ] Cinco campos preenchidos, com `mia_vigia_contatos` em `ninguem`
+- [ ] Chave criada para este canal e cinco campos preenchidos, com `mia_vigia_contatos` em `ninguem`
 - [ ] Horário salvo com **Ligada** marcada, antes de iniciar o fluxo
-- [ ] Teste com um contato meu: os três sinais apareceram
+- [ ] Teste com um contato meu: leitura e conversa apareceram
 - [ ] Ok do João, e só então `todos`
 
 Para o dia a dia, veja [Como usar a MIA](mia.md).
