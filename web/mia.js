@@ -604,7 +604,7 @@
         aoSalvarParametros: function () { setVersaoParametros(function (v) { return v + 1; }); } }),
       estado.ativo
         ? h(Analise, { key: p.empresa, empresa: p.empresa, token: p.token, api: p.api, fmt: p.fmt, nivel: nivel, versaoParametros: versaoParametros, buscaLigada: Boolean(estado.buscaLigada), aoAtualizar: function () { setReleitura(function (v) { return v + 1; }); } })
-        : h(K.EmptyState, null, p.ehAdm ? 'A MIA está desligada nesta empresa. Ligue em Configuração, em "MIA nesta empresa".' : 'A MIA não está liberada para esta empresa.'));
+        : h(K.EmptyState, null, p.ehAdm ? 'A MIA está desligada nesta empresa. Ligue em Configuração, em "MIA, análise de conversas".' : 'A MIA não está liberada para esta empresa.'));
   }
 
   // Caixinha "MIA" em Configuração > Recursos desta empresa (só ADM), no mesmo formato de Reservas e Base de conhecimento.
