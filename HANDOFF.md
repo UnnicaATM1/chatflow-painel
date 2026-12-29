@@ -41,6 +41,7 @@ Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. P
 
 ## ✅ Pendências ativas
 
+- [ ] TASK-048 (pedido do João, 29/12/2026; rodar só DEPOIS do teste do MIA Vigia): no ambiente de teste, tirar o campo "Como quer ser chamado (aparece no histórico)" e aceitar a mesma senha já cadastrada na produção; a senha vale nos dois ambientes. Definir antes como manter as senhas iguais quando mudarem na produção (hoje os ADMs foram só copiados uma vez).
 - [ ] Acesso: a rota de contexto de acesso revela se um e-mail existe. Decidir se responde igual nos dois casos.
 - [ ] LGPD, decisão do João: apagar um contato limpa só a MIA; nome e contato da reserva continuam no Histórico mesmo depois de excluir a reserva, e não há caminho para apagar.
 - [ ] MIA (008): o envio pelo fluxo (`f321777s5285977`, rascunho) volta a ser o caminho principal. Falta ler os parâmetros da empresa, testar no staging e publicar com o ok do João.
