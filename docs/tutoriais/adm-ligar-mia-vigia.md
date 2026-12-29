@@ -10,7 +10,7 @@ O MIA Vigia lê sozinho as conversas novas, no horário que você escolher, e at
 
 ## Passo 1: no painel, ligar a MIA e anotar o endereço
 
-1. Escolha a empresa e abra **Configuração**. Em **Recursos desta empresa**, marque **MIA, análise de conversas**. Espere **MIA ligada para esta empresa.**
+1. Escolha a empresa nos botões do topo e abra **Configuração**. Em **Recursos desta empresa**, marque **MIA, análise de conversas**. Espere **MIA ligada para esta empresa.**
 2. Abra a aba **API** e veja o primeiro endereço em **Endereços desta empresa**. Exemplo: `https://painel.exemplo.com/empresas/empresa_1/agente`.
    O endereço do painel é a parte antes de `/empresas/`. O código da empresa é `empresa_1`.
 3. Ainda na aba **API**, veja a situação da chave:
@@ -43,7 +43,7 @@ Faça isso **antes** de iniciar o fluxo. Se ele começar com a leitura desligada
 2. Peça à equipe técnica o código desse contato, já confirmado na lista de contatos do canal, e coloque-o em `mia_vigia_contatos`. Não pode ser o contato que roda o fluxo: ele é ignorado.
 3. Peça à equipe técnica para iniciar o fluxo **MIA Vigia**.
 
-**Funcionou quando tudo isto aparece na aba MIA:**
+**Funcionou quando tudo isto aparece na aba MIA.** Antes de conferir, clique em outra aba e volte: o botão **Atualizar** não atualiza as horas de leitura.
 
 - **Última leitura** com a hora de agora e **Próxima leitura** com um horário à frente;
 - a conversa de teste no **Histórico das conversas**. Pode levar alguns minutos; clique em **Atualizar**.
@@ -56,13 +56,15 @@ Com o teste certo e o ok do João, troque `mia_vigia_contatos` para `todos` e ac
 
 ## Se algo der errado
 
+Primeiro, clique em outra aba e volte para a **MIA**, para ver as horas certas.
+
 | O que aparece | O que conferir |
 |---|---|
 | A aba **MIA** não aparece | A MIA está desligada nesta empresa (passo 1) |
-| **Próxima leitura: aguardando o fluxo do ChatFlow** | Depois de mudar o horário é normal: some quando o fluxo falar de novo com o painel. Se nunca sumiu, o fluxo não foi iniciado ou `mia_url`, `mia_empresa` ou `mia_chave` está errado |
-| Há **Próxima leitura**, mas a última continua em **nenhuma ainda** | Fora do horário escolhido é normal. Dentro dele, a lista de contatos não foi lida: confira primeiro `mia_chave_conversas` |
+| **Próxima leitura: aguardando o fluxo do ChatFlow** | Depois de mudar o horário é normal: some quando o fluxo falar de novo com o painel. Se já passou da hora em que a leitura estava marcada antes da mudança, avise a equipe técnica. Se nunca sumiu, o fluxo não foi iniciado ou `mia_url`, `mia_empresa` ou `mia_chave` está errado |
+| Há **Próxima leitura**, mas a última está em **nenhuma ainda** ou ficou velha | Fora do horário escolhido é normal. Dentro dele, a lista de contatos não foi lida: confira primeiro `mia_chave_conversas` |
 | **Última leitura** em dia, mas a conversa não chega | Confira `mia_vigia_contatos`: em `ninguem` ou com código errado, nada chega. Se estiver certo, avise a equipe técnica |
-| **Leitura atrasada: era esperada em…** | O fluxo não voltou na hora. Clique em outra aba, volte e confira; se continuar, avise a equipe técnica |
+| **Leitura atrasada: era esperada em…** | O fluxo não voltou na hora. Se continuar assim, avise a equipe técnica |
 
 **Para pausar:** desmarque **Ligada** e salve. As conversas que já estavam na fila ainda podem chegar. Para parar na hora, peça à equipe técnica para parar o fluxo. Nada do que já chegou é apagado.
 
