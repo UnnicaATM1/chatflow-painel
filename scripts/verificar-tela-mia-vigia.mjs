@@ -120,6 +120,7 @@ const HARNESS = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><
       if (rota === 'conversas') return ok({ total: 0, itens: [], porPagina: 50 });
       if (rota === 'parametros') return ok({ parametros: [], instrucao: '', versao: 'v1' });
       if (rota === 'respostas') return ok({ parametros: [] });
+      if (rota === 'buscar') return ok({ criadas: 0, atualizadas: 0, proxima: null });
       if (rota === 'vigia' && metodo === 'GET') {
         if (cfg.falhaVigia) return falha('Falha de rede no Vigia (falsa)');
         return ok(copia(cfg.vigia));
@@ -273,6 +274,9 @@ async function clicar(re, onde = 'bloco') {
   if (r !== 'ok') throw new Error('não deu para clicar em ' + re + ' (' + (onde === 'bloco' ? 'no bloco' : 'na linha de ' + onde) + '): ' + r);
   await espera(80);
 }
+const clicarAtualizar = async () => { // o botão da análise fica fora do bloco
+  verdade(await js('(() => { const b = [...document.querySelectorAll("button")].find((x) => !x.disabled && x.innerText.trim() === "Atualizar"); if (b) b.click(); return !!b; })()'), 'não achei o botão Atualizar habilitado');
+};
 const existeBotao = (re, onde = 'bloco') => js('(() => { const t = window.__t; const esc = ' + (onde === 'bloco' ? 't.bloco()' : 't.linha(' + JSON.stringify(onde) + ')') + ';'
   + ' if (!esc) return null; const re = new RegExp(' + JSON.stringify(re.source) + ', "i"); const b = t.botoes(esc).find((x) => t.casa(x, re)); return b ? { desabilitado: b.disabled } : null; })()');
 // preenche o campo (input/textarea/select) cujo aria-label/placeholder casa com a regex, preferindo o primeiro VAZIO; nome: linha onde procurar
@@ -496,6 +500,45 @@ const casos = [
     const antes = await putsN(); await ligar(true); await salvarN(antes);
     await esperar((t) => tem(t, 'Desligue a busca direta antes de ligar o Vigia.'), 'o motivo do 409 (busca direta ligada)');
     igual(await aceitosN(), 0, 'nada foi gravado'); igual((await ligadoEstado()).on, true, 'o digitado (ligado) continua na tela até a pessoa decidir');
+  } },
+  { n: 18, nome: 'Atualizar relê a última e a próxima leitura sem apagar o que está sendo editado', requer: BLOCO, async rodar() {
+    await abrir('gestor', { vigia: V() }); await esperar((t) => tem(t, 'nenhuma ainda') && tem(t, 'Última atualização'), 'tela carregada'); await inst2();
+    await preencher(/começa/, '17:45');
+    await js('Object.assign(window.__cfg.vigia, { ultimaLeituraEm: new Date(Date.now()).toISOString() })');
+    verdade(tem(await textoBloco(), 'nenhuma ainda'), 'antes do clique a hora ainda é a velha');
+    await clicarAtualizar();
+    await esperar(async () => /última leitura:.*\d\d:\d\d/i.test(await textoBloco()), 'a última leitura nova depois de Atualizar');
+    igual(await valorCampo(/começa/), '17:45', 'o horário digitado e não salvo continua');
+    igual((await existeBotao(/^salvar/)).desabilitado, false, 'ainda dá para salvar o que foi digitado');
+    igual(await putsN(), 0, 'Atualizar não grava nada');
+  } },
+  { n: 19, nome: 'Atualizar também relê as horas quando busca as conversas', requer: BLOCO, async rodar() {
+    await abrir('gestor', { vigia: V(), buscaLigada: true }); // leitura desligada: aqui nenhum relógio relê sozinho
+    await esperar((t) => tem(t, 'Última atualização') && tem(t, 'nenhuma ainda'), 'tela carregada'); await inst2();
+    const buscas = await js('window.__rota("A", "buscar")');
+    await js('Object.assign(window.__cfg.vigia, { ultimaLeituraEm: new Date(Date.now()).toISOString() })');
+    await clicarAtualizar();
+    await esperar(async () => /última leitura:.*\d\d:\d\d/i.test(await textoBloco()), 'a última leitura nova depois da busca');
+    igual(await js('window.__rota("A", "buscar")'), buscas + 1, 'o clique buscou as conversas');
+  } },
+  { n: 20, nome: 'a última leitura aparece sozinha quando a releitura cai entre a rodada e o fim', requer: BLOCO, async rodar() {
+    await abrir('gestor', { vigia: V({ ativo: true }) });
+    await esperar((t) => tem(t, 'aguardando o fluxo'), 'tela à espera do fluxo'); await inst2();
+    await js('Object.assign(window.__cfg.vigia, { proximaLeituraEm: new Date(Date.now() + 20 * 60000).toISOString() })'); // a rodada começou
+    await js('window.__relogio.avancar(61000)');
+    await esperar(async () => { const b = await textoBloco(); return /próxima leitura:.*\d\d:\d\d/i.test(b) && tem(b, 'nenhuma ainda'); }, 'a próxima avançou e a última ainda não');
+    await preencher(/começa/, '17:45');
+    await js('Object.assign(window.__cfg.vigia, { ultimaLeituraEm: new Date(Date.now()).toISOString() })'); // a rodada terminou
+    await js('window.__relogio.avancar(61000)');
+    await esperar(async () => /última leitura:.*\d\d:\d\d/i.test(await textoBloco()), 'a última leitura em até 1 minuto, sem clicar');
+    igual(await valorCampo(/começa/), '17:45', 'o horário digitado e não salvo continua');
+  } },
+  { n: 21, nome: 'Atualizar da Equipe não pede /mia/vigia', requer: BLOCO, async rodar() {
+    await abrir('equipe', { vigia: V({ ativo: true }), buscaLigada: true }); await esperar((t) => tem(t, 'Última atualização'), 'análise da Equipe');
+    const antes = await js('window.__rota("A", "resumo")');
+    await clicarAtualizar(); await js('window.__relogio.avancar(3 * 60000)');
+    verdade((await js('window.__rota("A", "resumo")')) > antes, 'o clique atualizou os números');
+    igual(await js('window.__rota("A", "vigia")'), 0, 'a Equipe não pode pedir /mia/vigia');
   } },
 ];
 

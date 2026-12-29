@@ -43,10 +43,10 @@ Faça isso **antes** de iniciar o fluxo. Se ele começar com a leitura desligada
 2. Peça à equipe técnica o código desse contato, já confirmado na lista de contatos do canal, e coloque-o em `mia_vigia_contatos`. Não pode ser o contato que roda o fluxo: ele é ignorado.
 3. Peça à equipe técnica para iniciar o fluxo **MIA Vigia**.
 
-**Funcionou quando tudo isto aparece na aba MIA.** Antes de conferir, clique em outra aba e volte: o botão **Atualizar** não atualiza as horas de leitura.
+**Funcionou quando tudo isto aparece na aba MIA.** Para ver na hora, clique em **Atualizar**.
 
 - **Última leitura** com a hora de agora e **Próxima leitura** com um horário à frente;
-- a conversa de teste no **Histórico das conversas**. Pode levar alguns minutos; clique em **Atualizar**.
+- a conversa de teste no **Histórico das conversas**. Pode levar alguns minutos.
 
 A **Última leitura** sozinha não basta: ela mostra que a lista de contatos foi lida, não que a conversa chegou.
 
@@ -56,7 +56,7 @@ Com o teste certo e o ok do João, troque `mia_vigia_contatos` para `todos` e ac
 
 ## Se algo der errado
 
-Primeiro, clique em outra aba e volte para a **MIA**, para ver as horas certas.
+Primeiro, clique em **Atualizar**, na aba **MIA**, para ver as horas certas.
 
 | O que aparece | O que conferir |
 |---|---|

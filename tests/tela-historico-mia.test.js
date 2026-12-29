@@ -24,6 +24,14 @@ test('Vigia: mostra só o que mudou, antes e depois', () => {
   assert.deepEqual(linhas('mia_vigia_alterado', antes, { ...antes, ativo: true }), ['Leitura automática: desligada → ligada']);
 });
 
+test('MIA ligada e desligada: situação e prazo em frases', () => {
+  const a = (ativo, retencaoDias) => ({ ativo, retencaoDias });
+  assert.deepEqual(linhas('mia_ligada', a(false, 180), a(true, 180)), ['MIA: desligada → ligada']);
+  assert.deepEqual(linhas('mia_desligada', a(true, 180), a(false, 180)), ['MIA: ligada → desligada']);
+  assert.deepEqual(linhas('mia_ligada', a(true, 180), a(true, 90)), ['Guardar conversas por: 180 dias → 90 dias']);
+  assert.deepEqual(linhas('mia_ligada', a(true, 90), a(true, 90)), ['Salvo sem mudança.']);
+});
+
 test('perguntas: incluídas, removidas e mudadas', () => {
   const antes = { parametros: [p('p1', 'Área externa'), p('p2', 'Música')] };
   const depois = { parametros: [p('p1', 'Varanda', { pergunta: 'Pediu varanda?', ativo: false }), p('p3', 'Ocasião', { tipo: 'opcoes', opcoes: ['Aniversário', 'Família'] })] };
@@ -53,6 +61,6 @@ test('nada é cortado: 10 perguntas com textos no tamanho máximo', () => {
 });
 
 test('outros eventos seguem como antes, e a base de conhecimento não fala de API', () => {
-  assert.equal(janela.ChatFlowMia.mudancas({ entidade: 'mia', acao: 'mia_ligada', depois: {} }), null);
+  assert.equal(janela.ChatFlowMia.mudancas({ entidade: 'mia', acao: 'acao_criada', depois: {} }), null);
   assert.match(ler('app.js'), /opcao\('conhecimento', 'Base de conhecimento', '(?:(?!API)[^'])*'\)/);
 });

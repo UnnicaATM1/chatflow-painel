@@ -313,6 +313,25 @@ caso(9, 'Histórico: perguntas e leitura automática da MIA em frases, sem corte
   semMarcaAntiga(t);
 });
 
+caso(10, 'Histórico: "Empresas excluídas" aparece só para quem a API autoriza; ligar a MIA e mudar o prazo em frases', async () => {
+  const criada = await chamar('POST', '/empresas', { corpo: { nome: 'Loja Encerrada' } }); igual(criada.status, 201, 'criar a empresa falsa');
+  const fora = await chamar('POST', '/empresas/' + criada.corpo.id + '/excluir', { corpo: { senha: SENHA_ADMIN, confirmarNome: 'Loja Encerrada' } }); igual(fora.status, 200, 'excluir a empresa falsa: ' + JSON.stringify(fora.corpo));
+  for (const corpo of [{ ativo: true, retencaoDias: 180 }, { ativo: true, retencaoDias: 90 }]) igual((await chamar('PUT', '/empresas/loja_a/mia/acesso', { corpo })).status, 200, 'ajustar a MIA');
+  await abrir(await usuario('Davi', 'adm', []), { aba: 'Histórico' });
+  const t = await esperar((x) => /empresas excluídas/i.test(x), 'bloco Empresas excluídas para o ADM');
+  verdade(t.includes('Loja Encerrada') && /0 ambiente\(s\), 0 mesa\(s\), 0 reserva\(s\)/.test(t), 'o bloco mostra o nome e o que a empresa continha');
+  verdade(t.includes('Guardar conversas por: 180 dias → 90 dias'), 'a mudança de prazo em frase');
+  verdade(!/retencaoDias|ativo: (true|false)/.test(t), 'o Histórico ainda mostra nomes internos');
+  if (opc('--print')) writeFileSync(opc('--print'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  const gestor = await usuario('Semgestor', 'gestor', ['loja_a']), equipe = await usuario('Semequipe', 'equipe', ['loja_a']);
+  for (const token of [gestor, equipe]) igual((await chamar('GET', '/historico/excluidas', { token })).status, 403, 'a API recusa Gestor e Equipe');
+  await abrir(gestor, { aba: 'Histórico' });
+  await esperar((x) => /MIA ligada/i.test(x), 'Histórico do Gestor'); await espera(400);
+  verdade(!/empresas excluídas|Loja Encerrada/i.test(await texto()), 'o Gestor não pode ver as empresas excluídas');
+  await abrir(equipe); await esperar((x) => /Workspace/.test(x), 'painel da Equipe'); await espera(400);
+  verdade(!(await existeBotao('Histórico')), 'a Equipe não tem a aba Histórico');
+});
+
 caso(7, 'Mapa de mesas: mesa bloqueada para reserva fica desabilitada, com rótulo Bloqueada e erro próprio', async () => {
   const bloquear = (mesa, reservavel) => chamar('PATCH', '/empresas/loja_a/mesas/' + mesa, { corpo: { reservavel } });
   verdade((await bloquear('S2', false)).status === 200, 'não bloqueou a mesa S2');
