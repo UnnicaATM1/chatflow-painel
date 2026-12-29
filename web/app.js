@@ -794,7 +794,7 @@
     return h('div', { className: 'k1-stack', style: { borderBottom: '1px solid var(--border)', paddingBottom: 16 } },
       h('div', { className: 'rotulo' }, 'Recursos desta empresa'),
       opcao('reservas', 'Reservas e mapa de mesas', 'Para negócios com mesas. Desligado, somem as abas Reservas e Mapa de mesas e a API deixa de oferecer disponibilidade e reservas.'),
-      opcao('conhecimento', 'Base de conhecimento', 'Tabelas de preços, textos e documentos que o sistema de conversa lê pela API.'),
+      opcao('conhecimento', 'Base de conhecimento', 'Tabelas de preços, textos e documentos que o atendimento usa para responder aos clientes.'),
       p.ehAdm && window.ChatFlowMia && h(window.ChatFlowMia.Interruptor, { empresa: p.empresa, token: p.token, api: api, aoMudar: p.aoMiaMudar }),
       h('div', { style: { color: 'var(--ink-muted)', fontSize: 12 } }, 'Desligar um recurso não apaga nada: os dados ficam guardados e voltam quando ele for ligado de novo.'),
       msg && h('div', { className: msg === 'Salvo.' || msg === 'Salvando…' ? 'rotulo' : 'erro', role: 'status' }, msg));
@@ -1104,6 +1104,8 @@
   }
   var PAPEL = { chat: 'Chat do agente', cliente: 'Equipe da empresa', integracao: 'Equipe de integração', equipe: 'Equipe', gestor: 'Gestor', adm: 'ADM', admin: 'Gestor', superadmin: 'ADM' };
   function mudancas(e, fmt) {
+    var linhas = e.entidade === 'mia' && window.ChatFlowMia && window.ChatFlowMia.mudancas(e);
+    if (linhas) return h('div', { className: 'k1-stack', style: { gap: 4, fontFamily: 'var(--font-sans)', overflowWrap: 'anywhere' } }, linhas.map(function (l, i) { return h('div', { key: i }, l); }));
     var ks = Object.keys(e.depois || {});
     function curto(k, v) {
       if (e.entidade === 'reserva' && v) {
