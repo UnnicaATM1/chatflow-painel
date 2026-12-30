@@ -112,7 +112,12 @@ export async function rotasAcessoPublicas(c) {
     let ok = await conferirSenha(typeof b.senha === 'string' ? b.senha : '', apto ? m : credencialFalsa, plat.iguaisTempoConstante) && apto;
     // Só no ambiente de teste: a senha da produção também vale, inclusive para quem ainda não criou senha aqui.
     if (!ok && ctx.senhaProducao && id.valido && typeof b.senha === 'string') {
-      const estado = await ctx.senhaProducao.conferir(req, '/api/acesso/entrar', { workspace_id: id.ws, email: id.email, senha: b.senha });
+      // A pessoa tem uma senha na tela normal e outra aqui; no teste vale qualquer das duas (mesmo e-mail). A deste acesso vai por
+      // último porque a recusa dela conta para o bloqueio de 15 minutos na produção.
+      const u = await store.usuarioPorEmail(id.email);
+      let estado = u && u.ativo && await conferirSenha(b.senha, u, plat.iguaisTempoConstante) ? 'ok'
+        : await ctx.senhaProducao.conferir(req, '/login', { email: id.email, senha: b.senha });
+      if (estado === 'recusada') estado = await ctx.senhaProducao.conferir(req, '/api/acesso/entrar', { workspace_id: id.ws, email: id.email, senha: b.senha });
       const semDecisao = respostaSemDecisao(resp, estado);
       if (semDecisao) return semDecisao;
       ok = estado === 'ok' && Boolean(m && m.ativo);

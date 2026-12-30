@@ -85,6 +85,22 @@ for (const modo of ['memoria', 'd1']) {
   });
 }
 
+for (const modo of ['memoria', 'd1']) {
+  test(`por dentro do ChatFlow também vale a senha da tela normal, local ou da produção (${modo})`, async (t) => {
+    const { prod, teste, pedidos } = await montar(t, { modo });
+    await usuario(prod, NOVA); await membro(prod, 'senha-do-acesso-1');
+    await usuario(teste, ANTIGA); await membro(teste, 'senha-esquecida-1');
+    assert.equal((await teste.entrar('senha-errada-1')).status, 401);
+    pedidos.length = 0;
+    assert.equal((await teste.entrar(ANTIGA)).status, 200, 'cópia local da tela normal');
+    assert.equal(pedidos.length, 0);
+    assert.equal((await teste.entrar(NOVA)).status, 200, 'tela normal da produção');
+    assert.ok(!pedidos.some((p) => p.url.endsWith('/entrar')), 'não gasta tentativa do acesso na produção');
+    assert.equal((await teste.entrar('senha-do-acesso-1')).status, 200, 'a deste acesso na produção continua valendo');
+    assert.equal((await prod.entrar(NOVA)).status, 401, 'na produção nada muda');
+  });
+}
+
 test('recusas: senha errada, e-mail só na produção e usuário desativado no teste', async (t) => {
   const { prod, teste, pedidos } = await montar(t);
   await usuario(prod, NOVA); await usuario(prod, NOVA, 'so-prod@teste.invalid');
@@ -104,6 +120,7 @@ test('membro desativado no teste não entra com a senha da produção', async (t
   const { prod, teste } = await montar(t);
   await membro(prod, NOVA);
   const m = await membro(teste, ANTIGA);
+  await usuario(prod, NOVA); await usuario(teste, NOVA);
   assert.equal((await teste.chamar('PATCH', `/workspaces/${WS}/membros/${m.id}`, { ativo: false }, teste.su)).status, 200);
   assert.equal((await teste.entrar(NOVA)).status, 401);
   assert.deepEqual((await teste.chamar('POST', '/api/acesso/contexto', { workspace_id: WS, email: EMAIL })).corpo, { estado: 'sem_acesso', nome: null });

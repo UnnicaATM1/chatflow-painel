@@ -30,7 +30,7 @@ Abra o painel pelo acesso fornecido pela empresa. Confira se você pode digitar 
 
 **Quem pode** · Quem já está cadastrado nos dois ambientes.
 
-No painel com a faixa vermelha, use a mesma senha do painel oficial. Não é preciso criar outra, e o campo **Como quer ser chamado** não aparece. Se você trocar a senha no oficial, use a nova também no teste.
+No painel com a faixa vermelha, use a mesma senha do painel oficial, na tela normal ou por dentro do ChatFlow. Não é preciso criar outra, e o campo **Como quer ser chamado** não aparece. Se você trocar a senha no oficial, use a nova também no teste.
 
 ## Recuperar a senha com o e-mail bloqueado para edição
 

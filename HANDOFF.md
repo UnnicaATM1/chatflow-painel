@@ -42,7 +42,7 @@ Os textos da tela dizem ChatFlow; o nome NicoChat fica só no código interno. P
 
 ## ✅ Pendências ativas
 
-- [ ] TASK-048, conferência do João: entrar no painel de teste com a senha do oficial, pela tela normal e por dentro do ChatFlow (são dois cadastros de senha separados, também na produção).
+- [ ] TASK-048, conferência do João: entrar no painel de teste com a senha do oficial, pela tela normal e por dentro do ChatFlow (no teste, a senha da tela normal vale nas duas; na produção ainda são dois cadastros separados: decidir se unifica).
 - [ ] Acesso: a rota de contexto de acesso revela se um e-mail existe. Decidir se responde igual nos dois casos.
 - [ ] LGPD, decisão do João: apagar um contato limpa só a MIA; nome e contato da reserva continuam no Histórico mesmo depois de excluir a reserva, e não há caminho para apagar.
 - [ ] MIA (008): o envio pelo fluxo (`f321777s5285977`, rascunho) volta a ser o caminho principal. Falta ler os parâmetros da empresa, testar no staging e publicar com o ok do João.
